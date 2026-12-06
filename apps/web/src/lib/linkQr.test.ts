@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { cleanQr, cleanQrLook, inkOnWhite, qrItems, qrOrder, qrPaint, qrPath, qrSoftLayers, sliceAngles, sliceAt, sliceLabel } from './linkQr';
+import type { LinkBlock } from './linkPage';
+
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+const block = (n: number, extra: Partial<LinkBlock> = {}) =>
+  ({ id: id(n), kind: 'link', title: `Link ${n}`, url: `https://x${n}.example/`, visible: true, position: n, subtitle: '', media_id: null, ...extra }) as unknown as LinkBlock;
+
+describe('QR wheel', () => {
+  it('keeps the page and block ids, once each, at most six', () => {
+    expect(cleanQr(['page', id(1), id(1), 'nope', 3])).toEqual(['page', id(1)]);
+    expect(cleanQr([])).toBeUndefined();
+    expect(cleanQr('page')).toBeUndefined();
+    expect(cleanQr(['page', id(1), id(2), id(3), id(4), id(5), id(6)])?.length).toBe(6);
+  });
+
+  it('draws the page first, then the picked links that still exist', () => {
+    const blocks = [block(1), block(2, { kind: 'header', url: null }), block(3, { url: 'https://instagram.com/maya', title: '' })];
+    expect(qrItems([id(1), id(2), id(3), id(9)], blocks, 'https://sosial.app/@maya').map((i) => [i.label, i.brand])).toEqual([
+      ['My page', null],
+      ['Link 1', null],
+      ['Instagram', 'instagram'],
+    ]);
+    expect(qrItems(undefined, blocks, 'https://sosial.app/@maya', 'Maya')).toEqual([{ id: 'page', label: 'Maya', url: 'https://sosial.app/@maya', brand: null }]);
+    // The page turned off: only the links, and nothing at all when none are picked.
+    expect(qrItems([id(1)], blocks, 'https://sosial.app/@maya', 'Maya', { page: false }).map((i) => i.id)).toEqual([id(1)]);
+    expect(qrItems(undefined, blocks, 'https://sosial.app/@maya', 'Maya', { page: false })).toEqual([]);
+  });
+
+  it('orders the slices: the page where it was placed, else first, at most six', () => {
+    expect(qrOrder([id(1), 'page'], undefined)).toEqual([id(1), 'page']);
+    expect(qrOrder([id(1)], {})).toEqual(['page', id(1)]);
+    expect(qrOrder(['page', id(1)], { page: false })).toEqual([id(1)]);
+    expect(qrOrder([id(1), id(2), id(3), id(4), id(5), id(6)], undefined)).toHaveLength(6);
+  });
+
+  it('keeps known look settings only', () => {
+    expect(cleanQrLook({ color: 'brand', dots: true, caption: 'top', text: '  Scan\n to chat ', logo: true, page: false, junk: 1 })).toEqual({
+      color: 'brand',
+      dots: true,
+      caption: 'top',
+      text: 'Scan to chat',
+      logo: true,
+      page: false,
+    });
+    expect(cleanQrLook({ color: '#25d366' })).toEqual({ color: '#25D366' });
+    expect(cleanQrLook({ color: 'red', caption: 'bottom', dots: 'yes', page: true, text: '   ' })).toBeUndefined();
+    expect(cleanQrLook(null)).toBeUndefined();
+    expect(cleanQrLook({ text: 'x'.repeat(80) })?.text).toHaveLength(40);
+  });
+
+  it('paints the chosen slice in the accent, the brand or a custom colour', () => {
+    expect(qrPaint(undefined, '#25D366', '#FFC62E', '#17150F')).toEqual({ fill: '#FFC62E', ink: '#17150F', code: '#22201B' });
+    const wa = qrPaint({ color: 'brand' }, '#25D366', '#FFC62E', '#17150F');
+    expect(wa.fill).toBe('#25D366');
+    expect(wa.code).toBe('#22201B');
+    // A plain link has no brand: the accent stays.
+    expect(qrPaint({ color: 'brand' }, null, '#FFC62E', '#17150F').fill).toBe('#FFC62E');
+    expect(qrPaint({ color: '#0A2540' }, null, '#FFC62E', '#17150F')).toMatchObject({ fill: '#0A2540', ink: '#FFFFFF' });
+    // Coloured dots are darkened until they scan on white.
+    const dots = qrPaint({ color: 'brand', dots: true }, '#25D366', '#FFC62E', '#17150F').code;
+    expect(dots).not.toBe('#25D366');
+    expect(dots).toBe(inkOnWhite('#25D366'));
+    expect(inkOnWhite('#0A2540')).toBe('#0A2540');
+  });
+
+  it('clears a square in the middle for the logo, with the highest error correction', () => {
+    const plain = qrSoftLayers('https://sosial.app/@maya');
+    const withLogo = qrSoftLayers('https://sosial.app/@maya', 7, true);
+    expect(plain.hole).toBe(0);
+    expect(withLogo.hole % 2).toBe(1);
+    expect(withLogo.hole).toBeGreaterThanOrEqual(5);
+    // Level H needs more modules for the same text.
+    expect(withLogo.n).toBeGreaterThanOrEqual(plain.n);
+  });
+
+  it('puts two slices left and right, more from the top, and finds the slice under a point', () => {
+    expect([sliceAngles(0, 2).mid, sliceAngles(1, 2).mid]).toEqual([270, 90]);
+    expect([0, 1, 2, 3].map((i) => sliceAngles(i, 4).mid)).toEqual([0, 90, 180, 270]);
+    expect(sliceAt(-50, 0, 2)).toBe(0); // left
+    expect(sliceAt(50, 0, 2)).toBe(1); // right
+    expect(sliceAt(0, -50, 4)).toBe(0); // top
+    expect(sliceAt(50, 0, 4)).toBe(1);
+    expect(sliceAt(0, 50, 4)).toBe(2);
+    expect(sliceAt(-50, 0, 4)).toBe(3);
+    expect(sliceAt(10, 10, 1)).toBe(0);
+  });
+
+  it('shortens long names and draws a square code', () => {
+    expect(sliceLabel('My online store front')).toBe('My online s…');
+    const q = qrPath('https://sosial.app/@maya');
+    expect(q.n).toBeGreaterThanOrEqual(21);
+    expect(q.d.startsWith('M0 0h7')).toBe(true); // the top-left finder pattern
+  });
+});
+
+describe('soft QR', () => {
+  it('draws the three eyes as rings and the rest as dots', async () => {
+    const { qrSoftPath, qrPath } = await import('./linkQr');
+    const soft = qrSoftPath('https://sosial.app/@maya');
+    expect(soft.n).toBe(qrPath('https://sosial.app/@maya').n);
+    // 3 eyes × 3 rounded rects, then one per remaining dark module
+    expect(soft.d.match(/z/g)!.length).toBeGreaterThan(9);
+    expect(soft.d.startsWith('M2.2 0')).toBe(true);
+  });
+});
+
+describe('soft QR layers', () => {
+  it('splits the dots into rings from the middle out, same picture as the flat path', async () => {
+    const { qrSoftLayers, qrSoftPath } = await import('./linkQr');
+    const l = qrSoftLayers('https://sosial.app/@maya');
+    expect(l.rings).toHaveLength(7);
+    expect(l.rings.every((r) => r.length > 0)).toBe(true);
+    expect(l.eyes + l.rings.join('')).toBe(qrSoftPath('https://sosial.app/@maya').d);
+  });
+});

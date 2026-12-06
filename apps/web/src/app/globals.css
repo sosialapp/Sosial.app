@@ -1,0 +1,2539 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.theme-dark, .theme-dark *));
+
+/* Global scale — every rem-based size (Tailwind spacing + typography) renders
+   10% larger, like a browser zoom stuck at 110%. Hairline borders stay 1px. */
+html {
+  font-size: 110%;
+}
+
+@theme {
+  /* Surfaces — strict brand trio: white canvas, ink text, bolt accent. */
+  --color-ink: #1C1A14;
+  --color-soft: #1C1A14;
+  --color-muted: #1C1A14;
+  --color-faint: #1C1A14;
+  --color-paper: #FFFFFF;
+  --color-bone: #FFFFFF;
+  --color-paper-dim: #FFFFFF;
+  --color-surface: #F4F4F4;
+  --color-card: #FFFFFF;
+  --color-line: #E6E6E6;
+  --color-line-soft: #F0F0F0;
+
+  /* Brand — bolt yellow on black and white. */
+  --color-bolt: #FFC62E;
+  --color-bolt-deep: #F2A400;
+  --color-accent: #FFC62E;
+  /* Chart marks + axis text. The brand yellow is too pale on white (fails
+   * 3:1), so light charts draw a deeper gold; dark keeps the yellow. */
+  --color-chart: #C28B00;
+  --color-chart-tick: #6B675F;
+  --color-accent-bright: #F2A400;
+  --color-accent-ink: #1C1A14;
+  --color-accent-soft: #FDF3D7;
+  /* Text on top of bolt/accent fills — pinned dark in BOTH themes (unlike
+   * --color-ink, which flips to near-white in .theme-dark and would vanish
+   * on the bright yellow). Never override this inside .theme-dark. */
+  --color-on-accent: #1C1A14;
+
+  /* Dashboard dark surfaces. */
+  --color-night: #141210;
+  --color-nightcard: #1C1A18;
+
+  /* Playful support hues for illustrations + tags. */
+  --color-berry: #d6249f;
+  --color-sky: #1d7fe0;
+  --color-leaf: #2f8f5b;
+  --color-gold: #e6a417;
+
+  /* One face across the site: Plus Jakarta Sans (variable, 200-800) for both
+     body and display. The display alias stays so existing classes keep their
+     meaning if the pairing ever comes back. */
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+
+  /* Three weights in use (both faces are variable):
+       450  body text
+       500  headlines, navigation, buttons, accents
+       700  small uppercase labels (see .uppercase at the end)
+     Every weight utility collapses onto 450 or 500. */
+  --font-weight-thin: 450;
+  --font-weight-extralight: 450;
+  --font-weight-light: 450;
+  --font-weight-normal: 450;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+  --font-weight-extrabold: 500;
+  --font-weight-black: 500;
+
+  --radius-card: 20px;
+}
+
+/* Marketing surfaces (landing, blog, library, pricing, about) get a real
+   weight ladder: headings 700, labels/nav/buttons 600, body 400. The app UI
+   keeps the 450/500 scale above, where dense screens read better light.
+   Headings opt into 700 with font-[700] so they stay put either way. */
+.mkt {
+  font-weight: 400;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 700;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+  overscroll-behavior: none;
+  background-color: var(--color-paper);
+  /* No page-level horizontal pan on touch devices: a single wide descendant
+     (canvas, entrance transform, edge-bleed strip) otherwise lets the whole
+     viewport drag sideways. `clip` — not `hidden` — so sticky headers keep
+     working. */
+  overflow-x: clip;
+}
+
+::selection {
+  background: var(--color-bolt);
+  color: var(--color-ink);
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-weight: 450;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+  overflow-x: clip;
+}
+
+/* ------------------------------- motion ------------------------------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  12% {
+    transform: scale(1.14);
+  }
+  24% {
+    transform: scale(1);
+  }
+  36% {
+    transform: scale(1.1);
+  }
+  48% {
+    transform: scale(1);
+  }
+}
+
+@keyframes sheen {
+  0% {
+    transform: translateX(-160%) skewX(-20deg);
+  }
+  55%,
+  100% {
+    transform: translateX(280%) skewX(-20deg);
+  }
+}
+
+/* Orbit duration comes from --d so sibling layers can share one clock. */
+.animate-orbit {
+  animation: orbit var(--d, 48s) linear infinite;
+}
+.animate-orbit-rev {
+  animation: orbit-rev var(--d, 48s) linear infinite;
+}
+.animate-heartbeat {
+  animation: heartbeat 1.8s ease-in-out infinite;
+  transform-origin: center;
+}
+.animate-sheen {
+  animation: sheen 2.8s ease-in-out infinite;
+}
+
+.animate-rise {
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-rise-1 {
+  animation-delay: 0.08s;
+}
+.animate-rise-2 {
+  animation-delay: 0.16s;
+}
+.animate-rise-3 {
+  animation-delay: 0.24s;
+}
+.animate-float {
+  animation: float-slow 5s ease-in-out infinite;
+}
+
+/* CSS-only scroll reveal — the no-JS floor. GSAP layers on top when present. */
+.reveal {
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-timeline: view();
+  animation-range: entry 0% cover 25%;
+}
+
+.marquee-track {
+  animation: marquee 34s linear infinite;
+}
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+/* Logo dock: two endless rows (Integrate, Channels), the second runs the other way. */
+.dock-marquee {
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.dock-track {
+  animation: marquee 40s linear infinite;
+}
+.dock-track-rev {
+  animation: marquee 40s linear infinite reverse;
+}
+.dock-marquee:hover .dock-track,
+.dock-marquee:hover .dock-track-rev {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-track,
+  .dock-track-rev {
+    animation: none;
+  }
+}
+
+/* GSAP-driven elements start hidden only when JS is going to reveal them. */
+.js-prep {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-rise,
+  .animate-rise-1,
+  .animate-rise-2,
+  .animate-rise-3,
+  .animate-float,
+  .animate-bounce,
+  .animate-spin,
+  .animate-orbit,
+  .animate-orbit-rev,
+  .animate-heartbeat,
+  .animate-sheen,
+  .reveal,
+  .marquee-track {
+    animation: none;
+  }
+  .js-prep {
+    opacity: 1;
+  }
+}
+
+/* ------------------------------ components ---------------------------- */
+
+@layer components {
+  /* Cards separate from the page by fill, not by an outline. The border stays
+   * (transparent) so a `border-ink` / `border-bolt` selected state still shows
+   * without shifting the layout. */
+  .card {
+    background: var(--color-paper-dim);
+    border: 1px solid transparent;
+    border-radius: var(--radius-card);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 999px;
+    font-weight: 500;
+    font-size: 0.875rem;
+    padding: 0.625rem 1.25rem;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease,
+      background 0.15s ease,
+      opacity 0.15s ease;
+  }
+  /* The hero lift: every button rises and casts the same hard shadow. */
+  .btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 0 -2px rgba(28, 26, 20, 0.18);
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: none;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #2a261d;
+  }
+  .btn-bolt {
+    background: var(--color-bolt);
+    color: var(--color-on-accent);
+  }
+  /* Compact card-list actions — same pill language, small footprint. */
+  .btn-sm {
+    font-size: 0.75rem;
+    padding: 0.375rem 0.875rem;
+  }
+  .btn-bolt:hover:not(:disabled) {
+    background: var(--color-bolt-deep);
+  }
+  /* Secondary button: a soft filled pill, no outline. Hover steps one shade
+   * toward the ink (darker in light mode, lighter in dark mode). */
+  .btn-ghost {
+    background: var(--color-surface);
+    color: var(--color-soft);
+    border-color: transparent;
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-surface) 88%, var(--color-ink));
+  }
+  .btn-lg {
+    font-size: 1rem;
+    padding: 0.85rem 1.6rem;
+  }
+  .field {
+    width: 100%;
+    background: var(--color-paper);
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+    padding: 0.625rem 0.875rem;
+    font-size: 0.9rem;
+    color: var(--color-ink);
+    outline: none;
+  }
+  .field:focus {
+    border-color: color-mix(in srgb, var(--color-ink) 55%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bolt) 35%, transparent);
+  }
+  .field::placeholder {
+    color: var(--color-ink);
+    opacity: 0.5;
+  }
+  /* Eyebrow: small bold label, body case, no tracked-out ALL-CAPS. */
+  .eyebrow {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 0.75rem;
+    letter-spacing: 0.01em;
+    text-transform: none;
+    color: var(--color-muted);
+    opacity: 0.7;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 500;
+    padding: 0.15rem 0.6rem;
+    white-space: nowrap;
+  }
+  /* Channel pill — small chip per network, one vocabulary everywhere. */
+  .channel-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 999px;
+    background: var(--color-surface);
+    border: 1px solid transparent;
+    padding: 0.2rem 0.6rem 0.2rem 0.45rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+  .channel-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+  /* Image placeholder slot — empty until real assets upload. */
+  .image-slot {
+    background: var(--color-paper-dim);
+    border: 1px dashed rgba(28, 26, 20, 0.2);
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(28, 26, 20, 0.35);
+  }
+  /* Tighter editorial measure for long-form blog copy. */
+  .prose-sosial p {
+    margin-top: 1rem;
+    line-height: 1.75;
+    color: var(--color-soft);
+  }
+  .prose-sosial p:first-child {
+    margin-top: 0;
+  }
+  .prose-sosial strong {
+    color: var(--color-ink);
+    font-weight: 500;
+  }
+  .prose-sosial ul {
+    margin-top: 1rem;
+    padding-left: 1.1rem;
+    list-style: disc;
+    line-height: 1.75;
+    color: var(--color-soft);
+  }
+  .prose-sosial li {
+    margin-top: 0.4rem;
+  }
+
+  /* ----------------------- blog: TipTap + rich body ----------------------- */
+  /* The .doc-sheet keeps its paper look; TipTap fills it seamlessly. */
+  .blog-doc .tiptap-wrap {
+    font-family: var(--font-sans);
+  }
+  .blog-doc .tiptap-bars {
+    position: sticky;
+    top: 128px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: var(--color-paper);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    padding: 6px;
+    margin-bottom: 10px;
+    box-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.35);
+  }
+  .blog-doc .tiptap-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+  }
+  .blog-doc .tiptap-bar-table {
+    background: var(--color-paper-dim);
+    border-radius: 10px;
+    padding: 4px;
+  }
+  .blog-doc .tiptap-group-label {
+    font-size: 0.68rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-muted);
+    padding-inline: 4px;
+  }
+  .blog-doc .tiptap-sep {
+    width: 1px;
+    height: 20px;
+    background: var(--color-line);
+    margin-inline: 3px;
+    flex-shrink: 0;
+  }
+  .blog-doc .tiptap-color {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    min-width: 2rem;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .blog-doc .tiptap-color:hover {
+    background: var(--color-paper-dim);
+  }
+  .blog-doc .tiptap-color-dot {
+    width: 1rem;
+    height: 1rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-line);
+  }
+  .blog-doc .tiptap-color-custom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--color-muted);
+  }
+  .blog-doc .tiptap-doc {
+    outline: none;
+    min-height: 320px;
+    color: #1c1a14;
+    font-size: 15px;
+    line-height: 1.8;
+  }
+  .blog-doc .tiptap-doc > :first-child {
+    margin-top: 0;
+  }
+  .blog-doc .tiptap-doc p {
+    margin-top: 0.75rem;
+  }
+  .blog-doc .tiptap-doc h1 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.6rem;
+    letter-spacing: -0.01em;
+    margin-top: 1.4rem;
+  }
+  .blog-doc .tiptap-doc h2 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.3rem;
+    margin-top: 1.25rem;
+  }
+  .blog-doc .tiptap-doc h3 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.12rem;
+    margin-top: 1.1rem;
+  }
+  .blog-doc .tiptap-doc blockquote {
+    border-left: 4px solid var(--color-bolt);
+    padding-left: 1rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.05rem;
+    margin-top: 1rem;
+  }
+  .blog-doc .tiptap-doc ul,
+  .blog-doc .tiptap-doc ol {
+    margin-top: 0.75rem;
+    padding-left: 1.25rem;
+  }
+  .blog-doc .tiptap-doc ul {
+    list-style: disc;
+  }
+  .blog-doc .tiptap-doc ol {
+    list-style: decimal;
+  }
+  .blog-doc .tiptap-doc li > p {
+    margin-top: 0.2rem;
+  }
+  .blog-doc .tiptap-doc a {
+    color: var(--color-accent-ink);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .blog-doc .tiptap-doc img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 12px;
+    border: 1px solid var(--color-line);
+  }
+  .blog-doc .tiptap-doc img.ProseMirror-selectednode {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  .blog-doc .tiptap-doc table {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin-top: 0.75rem;
+    overflow: hidden;
+  }
+  .blog-doc .tiptap-doc td,
+  .blog-doc .tiptap-doc th {
+    min-width: 3rem;
+    border: 1px solid var(--color-line);
+    padding: 0.45rem 0.65rem;
+    vertical-align: top;
+    font-size: 0.85rem;
+  }
+  .blog-doc .tiptap-doc th {
+    font-weight: 500;
+    background: var(--color-paper-dim);
+    text-align: left;
+  }
+  .blog-doc .tiptap-doc td > p,
+  .blog-doc .tiptap-doc th > p {
+    margin-top: 0;
+  }
+  .blog-doc .tiptap-doc .selectedCell:after {
+    background: rgba(242, 164, 0, 0.25);
+  }
+  .blog-doc .tiptap-doc .column-resize-handle {
+    background: var(--color-ink);
+  }
+  .blog-doc .tiptap-doc pre {
+    position: relative;
+    margin-top: 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-paper-dim);
+    padding: 0.75rem 1rem;
+    font-size: 0.8rem;
+    overflow-x: auto;
+  }
+  .blog-doc .tiptap-doc hr {
+    margin-top: 1.5rem;
+    border-color: var(--color-line);
+  }
+  .blog-doc .tiptap-doc p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
+    color: rgba(28, 26, 20, 0.35);
+  }
+
+  /* Article editor (composer) — same TipTap node styling as the blog editor, but
+   * bound to the app's theme tokens instead of a paper sheet, so the writing
+   * surface flips with dark mode. */
+  .article-editor .tiptap-doc {
+    min-height: 220px;
+  }
+  .theme-dark .article-editor .tiptap-doc {
+    color: var(--color-ink);
+  }
+  .theme-dark .article-editor .tiptap-doc a {
+    color: var(--color-bolt);
+  }
+  .theme-dark .article-editor .tiptap-doc p.is-editor-empty:first-child::before {
+    color: rgba(245, 241, 228, 0.32);
+  }
+  .theme-dark .article-editor .tiptap-doc pre {
+    background: var(--color-surface);
+  }
+  .theme-dark .article-editor .tiptap-doc th {
+    background: var(--color-surface);
+  }
+  .theme-dark .article-editor .tiptap-doc img.ProseMirror-selectednode {
+    outline-color: var(--color-ink);
+  }
+  .theme-dark .article-editor .tiptap-doc .column-resize-handle {
+    background: var(--color-soft);
+  }
+  .theme-dark .article-editor .tiptap-imghandle {
+    border-color: var(--color-paper);
+  }
+  .theme-dark .article-editor .tiptap-imghandle::after {
+    border-color: var(--color-paper);
+  }
+
+  /* Floating format bar (tippy wrapper stays invisible — the pill is the UI). */
+  .tippy-box {
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  .tippy-arrow {
+    display: none !important;
+  }
+  .tiptap-bubble {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    background: #1c1a14;
+    border-radius: 14px;
+    padding: 5px;
+    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.45);
+  }
+  .tbubble-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    min-width: 2rem;
+    border-radius: 9px;
+    padding-inline: 6px;
+    color: rgba(255, 255, 255, 0.75);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .tbubble-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+  .tbubble-on {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+  .tbubble-sep {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.18);
+    margin-inline: 3px;
+    flex-shrink: 0;
+  }
+
+  /* Resizable image node: drag handle + size presets. */
+  .blog-doc .tiptap-imgview {
+    position: relative;
+    display: block;
+    max-width: 100%;
+  }
+  .blog-doc .tiptap-imgview img {
+    display: block;
+    height: auto;
+  }
+  .blog-doc .tiptap-imghandle {
+    position: absolute;
+    right: -9px;
+    bottom: -9px;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--color-ink);
+    border: 2px solid #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    cursor: nwse-resize;
+    display: none;
+    touch-action: none;
+  }
+  .blog-doc .tiptap-imghandle::after {
+    content: '';
+    position: absolute;
+    inset: 5px;
+    border-right: 2px solid #fff;
+    border-bottom: 2px solid #fff;
+    border-bottom-right-radius: 3px;
+  }
+  .blog-doc .tiptap-imgview:hover .tiptap-imghandle,
+  .blog-doc .tiptap-imgview.ProseMirror-selectednode .tiptap-imghandle {
+    display: block;
+  }
+  .blog-doc .tiptap-imgpresets {
+    display: flex;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .blog-doc .tiptap-imgpreset {
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-paper);
+    padding: 2px 8px;
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  .blog-doc .tiptap-imgpreset:hover {
+    color: var(--color-ink);
+    border-color: var(--color-ink);
+  }
+  .blog-doc .tiptap-imgpreset-on {
+    background: var(--color-ink);
+    border-color: var(--color-ink);
+    color: var(--color-paper);
+  }
+
+  /* ---------------- editor visual themes (Notion / Document / Minimal) ---------------- */
+  /* The theme only restyles the editing surface — never the document or output. */
+  .tiptap-theme-switch {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    padding: 2px;
+    background: var(--color-paper);
+  }
+  .tiptap-theme-opt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .tiptap-theme-opt:hover {
+    color: var(--color-ink);
+  }
+  .tiptap-theme-on {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  .tiptap-theme-on:hover {
+    color: var(--color-paper);
+  }
+
+  /* Notion: flat sheet, narrower measure, quiet toolbar, sans headings. */
+  .blog-doc:has(.tiptap-theme-notion) {
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 0.5rem;
+  }
+  .tiptap-theme-notion .tiptap-bars {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--color-line);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 4px 0;
+  }
+  .tiptap-theme-notion .tiptap-bar-table {
+    border: 1px dashed var(--color-line);
+    border-radius: 10px;
+    background: transparent;
+    margin-top: 6px;
+  }
+  .tiptap-theme-notion .tiptap-doc {
+    max-width: 708px;
+    margin-inline: auto;
+    font-size: 15.5px;
+  }
+  .tiptap-theme-notion .tiptap-doc h1,
+  .tiptap-theme-notion .tiptap-doc h2,
+  .tiptap-theme-notion .tiptap-doc h3 {
+    font-family: var(--font-sans);
+    letter-spacing: -0.01em;
+  }
+  .tiptap-theme-notion .tiptap-doc blockquote {
+    border-left-color: var(--color-line);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    font-size: 1rem;
+  }
+
+  /* Minimal: no chrome at all, editorial serif headings, airy measure. */
+  .blog-doc:has(.tiptap-theme-minimal) {
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 0.5rem;
+  }
+  .tiptap-theme-minimal .tiptap-bars {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 4px 0;
+  }
+  .tiptap-theme-minimal .tiptap-bar-table {
+    border: 1px dashed var(--color-line);
+    border-radius: 10px;
+    background: transparent;
+    margin-top: 6px;
+  }
+  .tiptap-theme-minimal .tiptap-doc {
+    max-width: 640px;
+    margin-inline: auto;
+    line-height: 1.9;
+  }
+  .tiptap-theme-minimal .tiptap-doc h1,
+  .tiptap-theme-minimal .tiptap-doc h2,
+  .tiptap-theme-minimal .tiptap-doc h3 {
+    font-family: var(--font-display);
+    font-weight: 500;
+  }
+  .tiptap-theme-minimal .tiptap-doc blockquote {
+    border-left-color: var(--color-line);
+    font-family: var(--font-display);
+    font-weight: 400;
+  }
+
+  /* Serialized blog body (public page + preview). */
+  .blog-rich > :first-child {
+    margin-top: 0;
+  }
+  .blog-rich .rich-h2 {
+    margin-top: 2.2rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.3rem;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+  }
+  .blog-rich .rich-h3 {
+    margin-top: 1.8rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.12rem;
+    color: var(--color-ink);
+  }
+  .blog-rich .rich-h4 {
+    margin-top: 1.5rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1rem;
+    color: var(--color-ink);
+  }
+  .blog-rich blockquote {
+    margin-top: 1.25rem;
+    border-left: 4px solid var(--color-bolt);
+    padding-left: 1rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.1rem;
+    line-height: 1.5;
+    color: var(--color-ink);
+  }
+  .blog-rich .rich-figure {
+    margin-top: 1.5rem;
+  }
+  .blog-rich .rich-figure img {
+    width: 100%;
+    border-radius: 1rem;
+    border: 1px solid var(--color-line);
+    margin-inline: auto;
+  }
+  .blog-rich figcaption {
+    margin-top: 0.5rem;
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+  .blog-rich .rich-table-wrap {
+    position: relative;
+    margin-top: 1.5rem;
+    overflow-x: auto;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+  }
+  .blog-rich table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+  .blog-rich th {
+    padding: 0.625rem 1rem;
+    text-align: left;
+    background: var(--color-paper-dim);
+    border-bottom: 1px solid var(--color-line);
+    font-family: var(--font-display);
+    font-weight: 500;
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+  .blog-rich td {
+    padding: 0.625rem 1rem;
+    vertical-align: top;
+    color: var(--color-soft);
+  }
+  .blog-rich tbody tr + tr {
+    border-top: 1px solid var(--color-line);
+  }
+  .blog-rich .rich-cell-img {
+    width: 100%;
+    border-radius: 0.5rem;
+    display: block;
+  }
+  .blog-rich .embed-box {
+    margin-top: 1.5rem;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+  }
+  .blog-rich .embed-box iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+  }
+  .blog-rich .embed-card {
+    margin-top: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+    padding: 0.875rem 1rem;
+    text-decoration: none;
+  }
+  .blog-rich .embed-card:hover {
+    border-color: var(--color-ink);
+  }
+  .blog-rich .embed-card-host {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 0.85rem;
+    color: var(--color-ink);
+  }
+  .blog-rich .embed-card-url {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8rem;
+    color: var(--color-muted);
+  }
+  .blog-rich .sosial-chart {
+    margin-top: 1.5rem;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+    padding: 1rem 1rem 0.5rem;
+  }
+  .blog-rich .sosial-chart figcaption {
+    text-align: left;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 0.9rem;
+    color: var(--color-ink);
+    margin: 0 0 0.5rem;
+  }
+  .blog-rich ol {
+    margin-top: 1rem;
+    padding-left: 1.4rem;
+    list-style: decimal;
+    line-height: 1.75;
+    color: var(--color-soft);
+  }
+  .blog-rich hr {
+    margin-top: 2rem;
+    border-color: var(--color-line);
+  }
+  .blog-rich .rich-pre {
+    position: relative;
+    margin-top: 1.5rem;
+    border: 1px solid var(--color-line);
+    border-radius: 1rem;
+    background: var(--color-paper-dim);
+    padding: 1rem 1.25rem;
+    font-size: 0.82rem;
+    overflow-x: auto;
+  }
+  .blog-rich .rich-btn-wrap {
+    margin-top: 1.5rem;
+  }
+  .blog-rich .rich-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    border-radius: 999px;
+    background: var(--color-ink);
+    color: var(--color-paper);
+    padding: 0.6rem 1.25rem;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 0.875rem;
+    text-decoration: none;
+    transition: opacity 0.15s ease;
+  }
+  .blog-rich .rich-btn:hover {
+    opacity: 0.85;
+  }
+  .blog-rich .rich-btn-outline {
+    background: transparent;
+    color: var(--color-ink);
+    border: 1px solid var(--color-ink);
+  }
+  .blog-rich .rich-btn-img {
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 0.5rem;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+
+  /* Editor-side chrome for the button block. */
+  .blog-btn {
+    margin-block: 0.4rem;
+  }
+  .blog-btn-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .blog-btn-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px dashed rgba(28, 26, 20, 0.3);
+    border-radius: 10px;
+    color: rgba(28, 26, 20, 0.4);
+    cursor: pointer;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .blog-btn-preview:hover {
+    border-color: var(--color-ink);
+    color: var(--color-ink);
+  }
+  .blog-btn-label,
+  .blog-btn-href {
+    flex: 1;
+    min-width: 8rem;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-paper);
+    padding: 0.45rem 0.65rem;
+    font-size: 0.78rem;
+    color: var(--color-ink);
+    outline: none;
+  }
+  .blog-btn-href {
+    flex: 1.2;
+  }
+  .blog-btn-label:focus,
+  .blog-btn-href:focus {
+    border-color: var(--color-ink);
+  }
+  .blog-btn-variant {
+    flex-shrink: 0;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-paper);
+    padding: 0.3rem 0.4rem;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .blog-btn-live {
+    margin-top: 0.55rem;
+  }
+
+  /* Editor-side chrome for the custom blocks (inside TipTap). */
+  .blog-embed {
+    margin-block: 0.4rem;
+  }
+  .blog-embed-edit {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .blog-embed-input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-paper);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8rem;
+    color: var(--color-ink);
+    outline: none;
+  }
+  .blog-embed-input:focus {
+    border-color: var(--color-ink);
+  }
+  .blog-embed-clear {
+    flex-shrink: 0;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  .blog-embed-clear:hover {
+    color: var(--color-ink);
+  }
+  .blog-embed-box {
+    margin-top: 0.5rem;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+  }
+  .blog-embed-box iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+  }
+  .blog-embed-card {
+    margin-top: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+    padding: 0.625rem 0.75rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    text-decoration: none;
+  }
+  .blog-embed-caption {
+    margin-top: 0.4rem;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    outline: none;
+    font-size: 0.72rem;
+    color: var(--color-muted);
+  }
+  .blog-embed-caption::placeholder {
+    color: rgba(28, 26, 20, 0.35);
+  }
+  .blog-chart {
+    margin-block: 0.4rem;
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+    background: var(--color-paper);
+    padding: 0.875rem;
+  }
+  .blog-chart-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .blog-chart-title {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    outline: none;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 0.9rem;
+    color: var(--color-ink);
+  }
+  .blog-chart-title::placeholder {
+    color: rgba(28, 26, 20, 0.35);
+  }
+  .blog-chart-kind {
+    flex-shrink: 0;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-paper);
+    padding: 0.25rem 0.5rem;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .blog-chart-rows {
+    margin-top: 0.625rem;
+    display: grid;
+    gap: 0.375rem;
+  }
+  .blog-chart-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .blog-chart-cell {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-paper);
+    padding: 0.35rem 0.55rem;
+    font-size: 0.75rem;
+    color: var(--color-ink);
+    outline: none;
+  }
+  .blog-chart-cell:focus {
+    border-color: var(--color-ink);
+  }
+  .blog-chart-del {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  .blog-chart-del:hover {
+    color: #9f2f2d;
+  }
+  .blog-chart-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 1px dashed rgba(28, 26, 20, 0.25);
+    border-radius: 8px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  .blog-chart-add:hover {
+    color: var(--color-ink);
+    border-color: var(--color-ink);
+  }
+}
+
+/* ------------------------------ scrollbars ---------------------------- */
+/* Slim, rounded, brand-tinted — replaces the default OS scrollbar. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(28, 26, 20, 0.22) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(28, 26, 20, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(28, 26, 20, 0.38);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.theme-dark * {
+  scrollbar-color: rgba(245, 241, 228, 0.22) transparent;
+}
+.theme-dark ::-webkit-scrollbar-thumb {
+  background: rgba(245, 241, 228, 0.22);
+}
+.theme-dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 241, 228, 0.38);
+}
+
+/* Scrollable but chrome-less — for compact popover lists (timezone picker). */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ------------------------- dashboard dark mode ------------------------ */
+/* Near-black brand marks (TikTok, X, Threads) vanish on night surfaces —
+   flip them white. CSS fill beats the svg presentation attribute, so light
+   mode keeps the real brand colours untouched. A mono mark already takes its
+   text colour (on a yellow chip, dark), so it's left alone. */
+.theme-dark svg[data-brand='tiktok']:not([fill='currentColor']) path,
+.theme-dark svg[data-brand='x']:not([fill='currentColor']) path,
+.theme-dark svg[data-brand='threads']:not([fill='currentColor']) path {
+  fill: #ffffff;
+}
+/* The studio canvas computes its own contrast per card colour —
+   the night override must never leak inside it. */
+.theme-dark [data-studio-canvas] svg[data-brand='tiktok'] path,
+.theme-dark [data-studio-canvas] svg[data-brand='x'] path,
+.theme-dark [data-studio-canvas] svg[data-brand='threads'] path,
+.theme-dark [data-link-page] svg[data-brand='tiktok'] path,
+.theme-dark [data-link-page] svg[data-brand='x'] path,
+.theme-dark [data-link-page] svg[data-brand='threads'] path {
+  fill: currentColor;
+}
+/* Gated on .theme-dark, which only exists inside a ThemeScope (dashboard +
+   login) — the marketing site never renders one, so it always stays light.
+   Every dashboard surface is built from these tokens, so one override flips
+   the whole scope — including .card/.btn/.field/.eyebrow/.pill. */
+.theme-dark {
+  /* Page a touch deeper, cards a touch lifted: with no outlines, the step
+   * between the two is what separates a panel from the page. */
+  --color-paper: #121110;
+  --color-paper-dim: #1D1B18;
+  --color-bone: #121110;
+  --color-card: #1D1B18;
+  --heat-0: #2A2723;
+  --heat-1: #2D2745;
+  --heat-2: #3F3470;
+  --heat-3: #5744A0;
+  --heat-4: #7557D1;
+  --heat-5: #9A78F2;
+  --heat-chip-bg: #2D2745;
+  --heat-chip-ink: #D2C4FF;
+  --color-surface: #292622;
+  --color-line: #2A2724;
+  --color-line-soft: #221F1D;
+  --color-ink: #F5F1E4;
+  --color-soft: #D6D0BE;
+  --color-muted: #A8A29E;
+  --color-faint: #78716C;
+  --color-chart: #FFC62E;
+  --color-chart-tick: #A8A29E;
+  --color-accent-soft: #2A2620;
+  --color-accent-ink: #F0B98A;
+}
+
+/* ---------------------------- app: borderless ---------------------------- */
+/* Inside the app (dashboard + admin shells) nothing draws a grey line: panels
+ * separate from the page by fill (the page sits a shade off-white, cards stay
+ * white in light mode and a step lighter in dark), floating chrome carries a
+ * shadow, and rows inside a card are told apart by spacing and hover fills.
+ *
+ * Components draw boxes and dividers with `border-line`, `border-line-soft`,
+ * `divide-line*` (~600 class lists), so the two line tokens resolve to
+ * transparent here instead of editing each one. Borders keep their 1px width,
+ * so nothing shifts, and `hover:` / selected `border-ink`, `border-bolt` etc.
+ * still paint because they read other tokens.
+ *
+ * Kept on purpose, with the real line colour: text inputs, selects, textareas
+ * and `.field` (a faint outline shows where to type, plus a yellow focus
+ * ring), and dashed drop zones / "add" boxes. */
+.app-shell:not(.theme-dark) {
+  --color-bone: #F4F4F2;
+  --color-surface: #EEEEEC;
+  --line-real: #E4E4E1;
+  --line-soft-real: #ECECE9;
+}
+/* Dark app: the page behind the shell matches, so nothing that runs past
+ * the shell (an overscroll, a tall panel) shows a white strip. */
+html:has(> body .app-shell.theme-dark),
+html:has(> body .app-shell.theme-dark) body {
+  background-color: #121110;
+}
+.app-shell.theme-dark {
+  --line-real: #2E2B27;
+  --line-soft-real: #262320;
+}
+.app-shell.app-shell {
+  --color-line: transparent;
+  --color-line-soft: transparent;
+}
+.app-shell :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea, .field, .border-dashed) {
+  --color-line: var(--line-real);
+  --color-line-soft: var(--line-soft-real);
+}
+.app-shell :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea):is(.border, .field):focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--color-ink) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bolt) 35%, transparent);
+}
+/* An outlined box with no fill of its own (ghost buttons, chips, inner
+ * panels) would turn into bare text once the outline goes: give it the soft
+ * surface fill instead. Anything naming a bg-* class (or .card) keeps its own;
+ * images and video need no fill. */
+.app-shell :is(.border, .border-2):is(.border-line, .border-line-soft):not(input, select, textarea, img, video, .border-dashed, .card, [class*='bg-']) {
+  background-color: var(--color-surface);
+}
+/* Same problem one level down: a white (card / paper) chip, field wrapper or
+ * sub-panel sitting inside a white card used to show only by its outline.
+ * Nested like that it takes the surface fill, and hover steps one shade
+ * further. Floating layers (they carry a shadow-* class) keep their card fill. */
+.app-shell :is(.card, .bg-card, .bg-paper-dim, .border.border-line) :is(.border, .border-2):is(.border-line, .border-line-soft):is(.bg-card, .bg-paper, .bg-paper-dim):not(input, select, textarea, .border-dashed, [class^='shadow-'], [class*=' shadow-']) {
+  background-color: var(--color-surface);
+}
+.app-shell :is(.card, .bg-card, .bg-paper-dim, .border.border-line) :is(a, button, label):is(.border, .border-2):is(.border-line, .border-line-soft):is(.bg-card, .bg-paper, .bg-paper-dim):not(.border-dashed, [class^='shadow-'], [class*=' shadow-'], :disabled):hover {
+  background-color: color-mix(in srgb, var(--color-surface) 88%, var(--color-ink));
+}
+
+/* Floating layers (menus, popovers, dialogs: card fill plus a shadow-* class)
+ * in dark mode: a shadow barely reads on a near-black page, so they sit one
+ * tone above the cards instead. */
+.app-shell.theme-dark :is(.border, .border-2):is(.border-line, .border-line-soft):is(.bg-card, .bg-paper):is([class^='shadow-'], [class*=' shadow-']) {
+  background-color: #252320;
+}
+
+/* Dark-mode outline treatment: heavy control outlines go bolt yellow while
+ * text (text-ink) and faint border-ink/* variants stay as they are. Marketing
+ * never renders .theme-dark, so this only touches the app surfaces. */
+.theme-dark .border-ink {
+  border-color: var(--color-bolt);
+}
+
+/* Document sheet — a Google-Docs-style white page that stays light in both
+ * themes, so editor chrome, fields and the Prose preview all render exactly
+ * as the published (light) article will. */
+.doc-sheet {
+  --color-paper: #FFFFFF;
+  --color-paper-dim: #F4F4F4;
+  --color-bone: #FFFFFF;
+  --color-card: #FFFFFF;
+  --color-surface: #F4F4F4;
+  --color-line: #E6E6E6;
+  --color-line-soft: #F0F0F0;
+  --color-ink: #1C1A14;
+  --color-soft: #33302A;
+  --color-muted: #6B675F;
+  --color-faint: #9A958B;
+  --color-accent-soft: #FDF3D7;
+  --color-accent-ink: #1C1A14;
+}
+
+/* =============================== calendar ============================== */
+/* Schedule-X skin. The library ships a Material-Design chrome — tinted
+ * surfaces, dashed rules, pastel blocks — which reads generic next to the
+ * rest of the dashboard. This rebuild strips it back to the brand's own
+ * vocabulary: hairline rules, tabular numerals, one accent, and provider
+ * colour used only as a thin edge on the cards.
+ *
+ * Two structural notes:
+ *  - Schedule-X paints day names and date numbers with `--sx-color-neutral`,
+ *    which it derives from `--sx-color-outline`. Our outline maps to the
+ *    hairline colour, so those labels rendered almost invisible. `neutral`
+ *    is now pointed at real text.
+ *  - `--sx-border` was dashed; every rule in the grid inherited it. Solid. */
+
+.cal-eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-ink) 42%, var(--color-card));
+}
+.cal-hint {
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--color-ink) 45%, var(--color-card));
+}
+.cal-count {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--color-ink) 55%, var(--color-card));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Trial cards on content pages (components/site/TrialCta.tsx): the caret
+ * in the drawn composer blinks like a real text box. */
+.trial-caret { animation: trial-caret 1.05s steps(1) infinite; }
+@keyframes trial-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .trial-caret { animation: none; }
+}
+
+/* Hour-slot board (week/day). Past hours fade back, a drop target lights in
+ * the brand yellow, and the empty-slot "+" is a soft dashed tile. */
+.cal-slot-past {
+  background: color-mix(in srgb, var(--color-surface) 55%, var(--color-card));
+}
+.cal-slot-drop {
+  background: color-mix(in srgb, var(--color-bolt) 14%, var(--color-card));
+  box-shadow: inset 0 0 0 2px var(--color-bolt-deep);
+}
+.cal-slot-add {
+  border: 1.5px dashed color-mix(in srgb, var(--color-bolt-deep) 70%, transparent);
+  background: color-mix(in srgb, var(--color-bolt) 10%, var(--color-card));
+}
+.cal-ticket {
+  transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+.cal-ticket:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px -10px rgba(28, 26, 20, 0.5) !important;
+}
+.cal-peek {
+  animation: cal-peek-in 140ms ease-out;
+}
+@keyframes cal-peek-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+/* Phone agenda: the day list slides in from the side it was swiped to. */
+.cal-swipe-next { animation: cal-swipe-next 220ms ease-out; }
+.cal-swipe-prev { animation: cal-swipe-prev 220ms ease-out; }
+@keyframes cal-swipe-next { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+@keyframes cal-swipe-prev { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .cal-ticket, .cal-peek, .cal-swipe-next, .cal-swipe-prev { animation: none; transition: none; }
+  .cal-ticket:hover { transform: none; }
+}
+
+/* Host: fill the page under our own header (masthead 68 + board header ~85 +
+ * toolbar ~46 + body padding 16 + hint 24). */
+.sx-react-calendar-wrapper {
+  width: 100%;
+  height: calc(100dvh - 224px);
+  min-height: 520px;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+}
+.sx-react-calendar-wrapper .sx__calendar-header {
+  display: none;
+}
+/* Month view sizes to its content — no fixed height, no blank space below. */
+.sx-height-auto .sx-react-calendar-wrapper {
+  height: auto;
+  min-height: 0;
+}
+/* Compact embed (dashboard card): shorter scrollable week grid that blends
+ * into the host card — no inner frame, tighter type. */
+.sx-compact .sx-react-calendar-wrapper {
+  height: 430px;
+  min-height: 0;
+}
+.sx-compact .sx__calendar {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.sx-react-calendar-wrapper .sx__calendar {
+  border: 1px solid transparent;
+  border-radius: 18px;
+  background: var(--color-card);
+  overflow: hidden;
+}
+
+/* Material vars mapped onto brand tokens. The tokens flip inside .theme-dark,
+ * so one block covers both themes. */
+.sx-react-calendar-wrapper,
+.sx-react-calendar-wrapper.is-dark,
+.sx-react-calendar-wrapper .is-dark {
+  --sx-border: 1px solid var(--color-line-soft);
+  --sx-color-primary: var(--color-bolt);
+  --sx-color-on-primary: var(--color-on-accent);
+  --sx-color-primary-container: var(--color-accent-soft);
+  --sx-color-on-primary-container: var(--color-bolt-deep);
+  --sx-color-secondary: var(--color-muted);
+  --sx-color-on-secondary: var(--color-card);
+  --sx-color-secondary-container: var(--color-paper-dim);
+  --sx-color-on-secondary-container: var(--color-ink);
+  --sx-color-tertiary: var(--color-bolt-deep);
+  --sx-color-on-tertiary: var(--color-on-accent);
+  --sx-color-tertiary-container: var(--color-accent-soft);
+  --sx-color-on-tertiary-container: var(--color-bolt-deep);
+  --sx-color-surface: var(--color-card);
+  --sx-color-surface-dim: var(--color-surface);
+  --sx-color-surface-bright: var(--color-card);
+  --sx-color-on-surface: var(--color-ink);
+  --sx-color-surface-container: var(--color-surface);
+  --sx-color-surface-container-low: var(--color-card);
+  --sx-color-surface-container-high: var(--color-surface);
+  --sx-color-background: var(--color-card);
+  --sx-color-on-background: var(--color-ink);
+  --sx-color-outline: var(--color-line);
+  --sx-color-outline-variant: var(--color-line-soft);
+  --sx-color-surface-tint: var(--color-bolt);
+  /* See the note at the top: `neutral` drives every day label in the grid. */
+  --sx-color-neutral: color-mix(in srgb, var(--color-ink) 52%, var(--color-card));
+  --sx-color-neutral-variant: var(--color-line);
+  --sx-internal-color-text: var(--color-ink);
+  --sx-internal-color-light-gray: var(--color-surface);
+  --sx-internal-color-gray-ripple-background: var(--color-line-soft);
+  --sx-rounding-small: 18px;
+  --sx-rounding-extra-small: 8px;
+  --sx-calendar-week-grid-padding-left: 64px;
+}
+
+/* The library gives every event wrapper its own background, a 4px
+ * calendar-colour edge and 4px padding, all as inline styles — and it keeps
+ * setting the width that way, so the overlap maths stays untouched. Only the
+ * paint is stripped: colour moves onto our card's own edge. */
+.sx-react-calendar-wrapper .sx__time-grid-event,
+.sx-react-calendar-wrapper .sx__month-grid-event {
+  border-inline-start-width: 0 !important;
+  background-color: transparent !important;
+  color: inherit !important;
+}
+.sx-react-calendar-wrapper .sx__time-grid-event {
+  padding: 0;
+  overflow: visible;
+  /* The library outlines overlapping events in white; with them side by side
+   * that outline only drew harsh boxes, worst in dark mode. */
+  border: 0 !important;
+}
+.sx-react-calendar-wrapper .sx__month-grid-event {
+  padding: 0 !important;
+  overflow: visible;
+}
+
+/* ------------------------------- month -------------------------------- */
+
+.sx-react-calendar-wrapper .sx__month-grid-week {
+  border-top: 1px solid var(--color-line-soft);
+}
+.sx-react-calendar-wrapper .sx__month-grid-week:first-child {
+  border-top: 0;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day {
+  position: relative;
+  padding: 0;
+  min-height: 108px;
+  transition: background-color 140ms ease;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day:not(:last-child) {
+  border-inline-end: 1px solid var(--color-line-soft);
+}
+.sx-react-calendar-wrapper .sx__month-grid-day:hover {
+  background-color: color-mix(in srgb, var(--color-surface) 70%, var(--color-card));
+}
+/* Weekend columns sit a shade back so the working week reads as the subject. */
+.sx-react-calendar-wrapper .sx__month-grid-day.sx__saturday,
+.sx-react-calendar-wrapper .sx__month-grid-day.sx__sunday {
+  background-color: color-mix(in srgb, var(--color-surface) 55%, var(--color-card));
+}
+.sx-react-calendar-wrapper .sx__month-grid-day.is-leading-or-trailing {
+  background-color: transparent;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day.is-leading-or-trailing .sx__month-grid-day__events {
+  opacity: 0.42;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__header {
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-height: 30px;
+  padding: 7px 8px 2px;
+}
+/* Date number leads, weekday label trails it — the reverse of the library's
+ * centred column, which is what made every cell look like a mini calendar.
+ * The weekday only prints in the first row, where it still teaches the grid. */
+.sx-react-calendar-wrapper .sx__month-grid-day__header-date {
+  order: 1;
+  margin: 0;
+  height: 22px;
+  width: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__header-day-name {
+  order: 2;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--sx-color-neutral);
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__header-date.sx__is-today {
+  background: var(--color-bolt);
+  color: var(--color-on-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bolt) 22%, transparent);
+}
+.sx-react-calendar-wrapper .sx__month-grid-day.is-leading-or-trailing .sx__month-grid-day__header-date {
+  color: color-mix(in srgb, var(--color-ink) 32%, var(--color-card));
+  font-weight: 450;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day.is-leading-or-trailing .sx__month-grid-day__header-day-name {
+  opacity: 0.5;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__events {
+  display: grid;
+  grid-gap: 2px;
+  padding: 0 6px 6px;
+}
+.sx-react-calendar-wrapper .sx__month-grid-cell {
+  height: 22px;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__events-more {
+  width: fit-content;
+  margin: 1px 6px 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--color-ink) 52%, var(--color-card));
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.sx-react-calendar-wrapper .sx__month-grid-day__events-more:hover {
+  background-color: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+
+/* ----------------------------- week / day ----------------------------- */
+
+.sx-react-calendar-wrapper .sx__week-grid__date-axis {
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-card);
+}
+/* The library draws its own header rule offset by a hard-coded 250px; the
+ * date axis already carries the line, so drop the duplicate. */
+.sx-react-calendar-wrapper .sx__week-header-border {
+  display: none;
+}
+.sx-react-calendar-wrapper .sx__week-grid__date {
+  padding: 9px 0 8px;
+  gap: 4px;
+}
+.sx-react-calendar-wrapper .sx__week-grid__day-name {
+  font-size: 9px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--sx-color-neutral);
+}
+.sx-react-calendar-wrapper .sx__week-grid__date-number {
+  height: 28px;
+  width: 28px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+.sx-react-calendar-wrapper .sx__week-grid__date--is-today .sx__week-grid__date-number {
+  background-color: var(--color-bolt);
+  color: var(--color-on-accent);
+  border-radius: 999px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bolt) 22%, transparent);
+}
+.sx-react-calendar-wrapper .sx__week-grid__date--is-today .sx__week-grid__day-name {
+  color: var(--color-ink);
+}
+.sx-react-calendar-wrapper .sx__week-grid__date.sx__saturday,
+.sx-react-calendar-wrapper .sx__week-grid__date.sx__sunday {
+  background-color: color-mix(in srgb, var(--color-surface) 55%, var(--color-card));
+}
+/* Hour rules: solid hairlines, a label every second hour. Printing all
+ * twenty-four numbers made the axis noisy without adding information. The
+ * axis is offset by the library at a hard-coded 60px while the columns start
+ * at the padding var, so its rules were landing 4px off the day borders. */
+.sx-react-calendar-wrapper .sx__week-grid__time-axis {
+  width: calc(100% - var(--sx-calendar-week-grid-padding-left));
+}
+.sx-react-calendar-wrapper .sx__week-grid__hour {
+  border-top: 1px solid var(--color-line-soft);
+}
+.sx-react-calendar-wrapper .sx__week-grid__hour-text {
+  left: -46px;
+  top: -0.6em;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--color-ink) 40%, var(--color-card));
+}
+.sx-react-calendar-wrapper .sx__week-grid__hour:nth-child(even) .sx__week-grid__hour-text {
+  visibility: hidden;
+}
+.sx-react-calendar-wrapper .sx__time-grid-day {
+  border-left: 1px solid var(--color-line-soft);
+}
+.sx-react-calendar-wrapper .sx__time-grid-day.sx__saturday,
+.sx-react-calendar-wrapper .sx__time-grid-day.sx__sunday {
+  background-color: color-mix(in srgb, var(--color-surface) 35%, var(--color-card));
+}
+
+/* Current-hour band: one soft accent strip across every column + the axis. */
+.sx-react-calendar-wrapper.sx-show-now-hour .sx__time-grid-day,
+.sx-react-calendar-wrapper.sx-show-now-hour .sx__week-grid__time-axis {
+  background-image: linear-gradient(
+    to bottom,
+    transparent calc(var(--sx-now-hour, 0) / var(--sx-day-hours, 24) * 100%),
+    color-mix(in srgb, var(--color-bolt) 8%, transparent)
+      calc(var(--sx-now-hour, 0) / var(--sx-day-hours, 24) * 100%),
+    color-mix(in srgb, var(--color-bolt) 8%, transparent)
+      calc((var(--sx-now-hour, 0) + 1) / var(--sx-day-hours, 24) * 100%),
+    transparent calc((var(--sx-now-hour, 0) + 1) / var(--sx-day-hours, 24) * 100%)
+  );
+}
+.sx-react-calendar-wrapper .sx__current-time-indicator {
+  background-color: var(--color-bolt-deep);
+  box-shadow: 0 0 0 1px var(--color-bolt-deep);
+}
+.sx-react-calendar-wrapper .sx__current-time-indicator::before {
+  background-color: var(--color-bolt-deep);
+  box-shadow: 0 0 0 2px var(--color-card);
+}
+
+/* ------------------------------- cards -------------------------------- */
+
+/* Neutral surface; the provider reads as a 3px edge (time grid) or a 6px dot
+ * (month chips). The pastel fills were the loudest cheap-looking element. */
+.sx-react-calendar-wrapper .sx-event-card {
+  background: var(--color-card);
+  border-color: var(--color-line);
+}
+.sx-react-calendar-wrapper .sx__month-grid-event .sx-event-card {
+  background: transparent;
+  border-color: transparent;
+}
+.sx-react-calendar-wrapper .sx__month-grid-event .sx-event-card:hover {
+  background: var(--color-surface);
+}
+.sx-react-calendar-wrapper .sx__time-grid-event .sx-event-card {
+  height: 100%;
+  width: calc(100% - 6px);
+  box-sizing: border-box;
+  border-left: 3px solid var(--sx-evt-accent, var(--color-ink));
+  box-shadow: 0 1px 1px rgba(20, 18, 14, 0.03);
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+.sx-react-calendar-wrapper .sx__time-grid-event .sx-event-card:hover {
+  border-color: color-mix(in srgb, var(--color-ink) 22%, var(--color-line));
+  border-left-color: var(--sx-evt-accent, var(--color-ink));
+  box-shadow: 0 2px 4px rgba(20, 18, 14, 0.06), 0 8px 20px -14px rgba(20, 18, 14, 0.35);
+}
+/* Time stamp recedes, title holds the ink. */
+.sx-react-calendar-wrapper .sx-event-card .sx-event-title {
+  color: color-mix(in srgb, var(--color-ink) 52%, var(--color-card));
+}
+.sx-react-calendar-wrapper .sx-event-card .sx-event-text {
+  color: var(--color-ink);
+}
+.sx-react-calendar-wrapper .sx-event-card .sx-event-sub {
+  color: color-mix(in srgb, var(--color-ink) 45%, var(--color-card));
+}
+.sx-react-calendar-wrapper.is-dark .sx__time-grid-event .sx-event-card {
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.4);
+}
+.sx-react-calendar-wrapper.is-dark .sx__time-grid-event .sx-event-card:hover {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), 0 10px 24px -16px rgba(0, 0, 0, 0.8);
+}
+
+/* Pills: one per post, tinted by status (sent green, queued amber, failed
+ * red, draft grey) so a week reads at a glance. Same tints as the status
+ * badges; the account stack carries the channels. Used by the library's
+ * week/day cards and by the month grid. */
+.sx-pill {
+  --pill-bg: #F1EFE9;
+  --pill-line: #E2DED5;
+  --pill-ink: #57534E;
+  background: var(--pill-bg) !important;
+  border-color: var(--pill-line) !important;
+  border-width: 1px !important;
+  color: var(--pill-ink);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+.sx-pill[data-st='queued'] { --pill-bg: #FDF3D7; --pill-line: #F4DE9E; --pill-ink: #92400E; }
+.sx-pill[data-st='sent'] { --pill-bg: #DFF2E6; --pill-line: #B7E2C6; --pill-ink: #0C6B36; }
+.sx-pill[data-st='failed'] { --pill-bg: #FBE3E3; --pill-line: #F2BDBD; --pill-ink: #9F2F2D; }
+.theme-dark .sx-pill, .sx-react-calendar-wrapper.is-dark .sx-pill { --pill-bg: #292524; --pill-line: #3A3532; --pill-ink: #E7E5E4; }
+.theme-dark .sx-pill[data-st='queued'], .sx-react-calendar-wrapper.is-dark .sx-pill[data-st='queued'] { --pill-bg: #3A2E12; --pill-line: #57441A; --pill-ink: #FDE9C0; }
+.theme-dark .sx-pill[data-st='sent'], .sx-react-calendar-wrapper.is-dark .sx-pill[data-st='sent'] { --pill-bg: #0F2E1D; --pill-line: #1B4A30; --pill-ink: #B9EACD; }
+.theme-dark .sx-pill[data-st='failed'], .sx-react-calendar-wrapper.is-dark .sx-pill[data-st='failed'] { --pill-bg: #3A1A1A; --pill-line: #5A2828; --pill-ink: #F5C1C1; }
+.sx-pill .sx-pill-text { color: var(--pill-ink); }
+.sx-pill .sx-pill-sub { color: var(--pill-ink); opacity: 0.75; }
+.sx-pill:hover { background: color-mix(in srgb, var(--pill-bg) 84%, var(--pill-ink)) !important; }
+/* Avatar rings blend into the pill instead of the card. */
+.sx-pill .ring-card { --tw-ring-color: var(--pill-bg); }
+.sx-react-calendar-wrapper .sx__time-grid-event .sx-event-card.sx-pill { width: calc(100% - 4px); border-left-width: 1px !important; }
+
+/* Compact embed: the dashboard card sits inside its own frame, so the
+ * grid's chrome tightens up and the cards drop their media thumbnails. */
+.sx-compact .sx-react-calendar-wrapper .sx__week-grid__date {
+  padding: 6px 0 5px;
+}
+.sx-compact .sx-react-calendar-wrapper .sx__week-grid__date-number {
+  height: 22px;
+  width: 22px;
+  font-size: 12px;
+}
+.sx-compact .sx-react-calendar-wrapper .sx__week-grid__day-name {
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+}
+.sx-compact .sx-react-calendar-wrapper .sx__week-grid__hour-text {
+  font-size: 9px;
+}
+/* No thumbnails in the compact embed — at 430px they crowd out the titles. */
+.sx-compact .sx-react-calendar-wrapper .sx__time-grid-event .sx-event-card img {
+  display: none;
+}
+
+
+
+/* ------------------------------ pill switches ------------------------------ */
+/* SegmentedPills (every single-choice pill row): soft track, raised thumb.
+ * Dark theme: the card colour is darker than the surface, so the thumb gets
+ * its own lifted tone to stay the brightest thing in the row. */
+.seg-track {
+  background: var(--color-surface);
+}
+.seg-thumb {
+  background: var(--color-card);
+  box-shadow: 0 1px 4px rgba(28, 26, 20, 0.16), 0 0 0 0.5px rgba(28, 26, 20, 0.04);
+}
+.theme-dark .seg-thumb {
+  background: #3a3731;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Publish progress: indeterminate sweep on a channel's row while it posts. */
+/* Publishing card: a soft arc orbiting the icon while it works. The ring
+ * itself stays put (same rounded shape as the icon's tile, 4px out); only
+ * the gradient's start angle turns, so the arc glides evenly around it
+ * instead of a rotating rounded square swinging its corners out. */
+@property --pub-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes pub-ring {
+  to { --pub-angle: 360deg; }
+}
+.pub-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: calc(1rem + 4px);
+  padding: 2px;
+  background: conic-gradient(from var(--pub-angle), transparent 0deg, transparent 200deg, currentColor 360deg);
+  opacity: 0.55;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: pub-ring 1.4s linear infinite;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pub-ring { animation: none; opacity: 0.25; }
+}
+
+/* Posting heatmap colours (light); the dark set lives in the .theme-dark tokens. */
+:root {
+  --heat-0: #F1F0EE;
+  --heat-1: #EDE7FB;
+  --heat-2: #D9CCF6;
+  --heat-3: #C0A8F0;
+  --heat-4: #A27DE6;
+  --heat-5: #8656DB;
+  --heat-chip-bg: #EDE7FB;
+  --heat-chip-ink: #4B2A9E;
+}
+
+
+/* Hero audience word: the brand's bolt gold as text. The deeper gold keeps
+ * it vivid on white; dark mode uses the brighter bolt yellow. */
+.hero-word { color: var(--color-bolt-deep); }
+.theme-dark .hero-word { color: var(--color-bolt); }
+
+/* Library banner illustration: a quiet loop so the sticker art feels alive. */
+.art-spin,
+.art-float,
+.art-twinkle,
+.art-sway,
+.art-bob,
+.art-wiggle,
+.art-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.art-spin { animation: art-spin 18s linear infinite; }
+.art-float { animation: art-float 5s ease-in-out infinite; }
+.art-twinkle { animation: art-twinkle 2.8s ease-in-out infinite; }
+.art-sway { animation: art-sway 6s ease-in-out infinite; }
+.art-bob { animation: art-bob 4.5s ease-in-out infinite; }
+.art-wiggle { animation: art-wiggle 3.2s ease-in-out infinite; }
+.art-glow { animation: art-glow 4s ease-in-out infinite; }
+@keyframes art-spin { to { transform: rotate(360deg); } }
+@keyframes art-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes art-twinkle { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.78); } }
+@keyframes art-sway { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.6deg); } }
+@keyframes art-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes art-wiggle { 0%, 100% { transform: rotate(-2.5deg); } 50% { transform: rotate(2.5deg); } }
+@keyframes art-glow { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.03); } }
+@media (prefers-reduced-motion: reduce) {
+  .art-spin, .art-float, .art-twinkle, .art-sway, .art-bob, .art-wiggle, .art-glow { animation: none; }
+}
+
+/* ------------------------------ type weights ------------------------------ */
+/* Navigation and buttons are 500 unless a utility says otherwise. */
+@layer base {
+  nav a,
+  button,
+  [role='button'] {
+    font-weight: 500;
+  }
+}
+/* Small uppercase labels are 700. Unlayered on purpose, so it wins over the
+   font-weight utilities, which collapse onto 450/500. */
+.uppercase {
+  font-weight: 700;
+}
+
+/* Post card swap in the landing bento (PostCardCycle). */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Landing price compare: the tapped tool's name and claim lift in. */
+/* No blur here on purpose: this fires on five chips at once, and animating a
+   filter re-rasterises each one every frame — it was the main mobile stutter. */
+@keyframes pc-swap {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*='animate-[pc-swap'] { animation: none !important; }
+}
+
+/* Hero post deck: the card that loops round from one side to the other dips
+   below the stack for the trip, so the middle card stays on top. Percentages
+   are of the card itself (-27cqw over a 46cqw card = -58.7%), which keeps the
+   path independent of the container unit inside keyframes. */
+@keyframes deck-wrap {
+  0% { transform: translate3d(-58.7%, 6.1%, 0) rotate(-6.5deg) scale(0.95); }
+  50% { transform: translate3d(0, 30.4%, 0) rotate(0deg) scale(0.9); }
+  100% { transform: translate3d(58.7%, 6.1%, 0) rotate(6.5deg) scale(0.95); }
+}
+@keyframes deck-wrap-back {
+  0% { transform: translate3d(58.7%, 6.1%, 0) rotate(6.5deg) scale(0.95); }
+  50% { transform: translate3d(0, 30.4%, 0) rotate(0deg) scale(0.9); }
+  100% { transform: translate3d(-58.7%, 6.1%, 0) rotate(-6.5deg) scale(0.95); }
+}
+
+/* Landing hive (HiveCta): paper hexes lift off the board on hover. */
+.hive .hive-cell {
+  transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.hive .hive-cell:hover {
+  transform: translate(-2px, -6px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hive .hive-cell { transition: none; }
+}
+
+/* Article reading column (ArticleShell): a calmer, larger editorial measure,
+   like Buffer's resources. Unlayered, so it wins over the prose utilities. */
+.article-clean .prose-sosial p,
+.article-clean .prose-sosial ul,
+.article-clean .prose-sosial ol {
+  font-size: 1.0625rem;
+  line-height: 1.75;
+  color: rgba(28, 26, 20, 0.82);
+}
+.article-clean .prose-sosial h2,
+.article-clean .blog-rich .rich-h2 {
+  margin-top: 2.75rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.4vw, 1.9rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+  scroll-margin-top: 7rem;
+}
+.article-clean .blog-rich .rich-h3,
+.article-clean .prose-sosial h3 {
+  margin-top: 2rem;
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+/* Links in running text only: the call-to-action cards inside articles keep their buttons. */
+.article-clean .prose-sosial :is(p, li) a {
+  text-decoration: underline;
+  text-decoration-color: rgba(28, 26, 20, 0.3);
+  text-underline-offset: 3px;
+}
+.article-clean .prose-sosial :is(p, li) a:hover {
+  text-decoration-color: currentColor;
+}
+.article-clean .prose-sosial img {
+  border-radius: 14px;
+}
+
+/* ------------------------------ pricing order form ------------------------------ */
+/* PricingPlans: one compact white form. The chosen plan is framed by
+ * four corner marks that settle in with a spring, its dot fills, and prices
+ * roll digit by digit (Digits). */
+.pr-frame {
+  --pr-pad: clamp(18px, 2.4vw, 26px);
+  --pr-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #ffffff;
+  color: #1c1a14;
+  border: 1px solid #e8e6e1;
+  box-shadow: 0 1px 2px rgba(28, 26, 20, 0.04), 0 18px 48px -24px rgba(28, 26, 20, 0.18);
+}
+.pr-frame::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 20%;
+  right: 20%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #f2a400, transparent);
+  opacity: 0.6;
+}
+.pr-half {
+  min-width: 0;
+  padding: var(--pr-pad);
+}
+.pr-half-detail {
+  border-top: 1px solid #efeeeb;
+}
+@media (min-width: 1024px) {
+  .pr-half-detail {
+    border-top: 0;
+    border-left: 1px solid #efeeeb;
+  }
+}
+.pr-summary {
+  border-top: 1px solid #efeeeb;
+  background: #fafaf8;
+}
+.pr-yearly {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #2f8f5b;
+  box-shadow: inset 0 0 0 1px rgba(47, 143, 91, 0.3);
+  transition: background-color 0.3s ease;
+}
+.pr-yearly[data-active] {
+  background: rgba(47, 143, 91, 0.1);
+  animation: pr-pop 0.3s var(--pr-spring) 80ms both;
+}
+@keyframes pr-pop {
+  50% { transform: scale(1.1); }
+}
+.pr-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a5a00;
+  background: #fdf3d7;
+}
+.pr-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid #ecebe7;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.3s ease, background-color 0.3s ease;
+}
+.pr-choice:hover {
+  border-color: #d9d6cf;
+}
+.pr-choice[data-checked] {
+  border-color: rgba(242, 164, 0, 0.45);
+  background: #fffaeb;
+}
+.pr-choice:has(input:focus-visible) {
+  outline: 2px solid #ffc62e;
+  outline-offset: 2px;
+}
+/* The corner marks: four L shapes just outside the chosen row. */
+.pr-choice::before {
+  --m: linear-gradient(#1c1a14 0 0);
+  content: '';
+  position: absolute;
+  inset: -4px;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1.04);
+  transition: opacity 0.3s ease, transform 0.3s var(--pr-spring);
+  background:
+    var(--m) left top / 10px 1.5px, var(--m) left top / 1.5px 10px,
+    var(--m) right top / 10px 1.5px, var(--m) right top / 1.5px 10px,
+    var(--m) left bottom / 10px 1.5px, var(--m) left bottom / 1.5px 10px,
+    var(--m) right bottom / 10px 1.5px, var(--m) right bottom / 1.5px 10px;
+  background-repeat: no-repeat;
+}
+.pr-choice[data-checked]::before {
+  opacity: 1;
+  transform: scale(1);
+}
+.pr-dot {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid #cfccc4;
+  transition: border-color 0.3s ease;
+}
+.pr-dot::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 999px;
+  background: #f2a400;
+  transform: scale(0);
+  transition: transform 0.3s var(--pr-spring);
+}
+.pr-choice[data-checked] .pr-dot {
+  border-color: #f2a400;
+}
+.pr-choice[data-checked] .pr-dot::after {
+  transform: scale(1);
+}
+/* Struck-through monthly price, slides open on annual billing. */
+.pr-was {
+  display: inline-grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition: grid-template-columns 0.3s ease, opacity 0.3s ease;
+}
+.pr-was[data-shown] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+.pr-was > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pr-digit {
+  display: inline-block;
+  animation: pr-digit-in 0.5s cubic-bezier(0.34, 1.45, 0.64, 1) backwards;
+}
+@keyframes pr-digit-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(calc(12px * var(--pr-dir, 1)));
+  }
+}
+/* The chosen plan's details fade up when the plan changes. */
+.pr-swap {
+  animation: pr-swap-in 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes pr-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-digit,
+  .pr-swap,
+  .pr-yearly[data-active] {
+    animation: none;
+  }
+}
+
+/* A static honeycomb texture, for surfaces that don't need the interactive
+   one (HeroGrid): the bento cards, the pricing comparison. The strokes sit in
+   one group at low opacity, so edges shared by two hexagons don't draw darker. */
+.hex-paper {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.497' viewBox='0 0 28 48.497'%3E%3Cg opacity='.09' fill='none' stroke='%231C1A14' stroke-width='1'%3E%3Cpath d='M14.00,0.00L28.00,8.08L28.00,24.25L14.00,32.33L-0.00,24.25L0.00,8.08ZM0.00,24.25L14.00,32.33L14.00,48.50L0.00,56.58L-14.00,48.50L-14.00,32.33ZM28.00,24.25L42.00,32.33L42.00,48.50L28.00,56.58L14.00,48.50L14.00,32.33ZM0.00,-24.25L14.00,-16.17L14.00,-0.00L0.00,8.08L-14.00,-0.00L-14.00,-16.17ZM28.00,-24.25L42.00,-16.17L42.00,-0.00L28.00,8.08L14.00,-0.00L14.00,-16.17Z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 28px 48.497px;
+}
+
+/* Link page editor (components/LinkPageEditor): cards inside the panel lose
+   their own box, panels slide in, the Add sheet rises, the toast drops in. */
+.lp-flat-card {
+  margin-top: 1.5rem;
+  /* Not --color-line: the app shell makes that transparent, which left every
+     section floating in one undifferentiated block. A faint ink tint keeps the
+     sections readable in both themes. */
+  border-top: 1px solid color-mix(in srgb, var(--color-ink) 9%, transparent);
+  padding-top: 1.5rem;
+}
+.lp-flat-card:first-child {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* ---------- Form controls, app-wide ----------
+   Every native checkbox, radio and slider gets one modern look instead of the
+   browser's default: soft rounded boxes that fill with the brand bolt, and a
+   slim track with a white knob. Wrapped in :where() so a component's own
+   size classes (h-4 w-4…) still win; visually hidden inputs (.sr-only) that
+   drive a custom control are left alone. */
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only) {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid color-mix(in srgb, var(--color-ink) 26%, transparent);
+  border-radius: 6px;
+  background: var(--color-card);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+:where(input[type='radio']):not(.sr-only) {
+  border-radius: 999px;
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only)::before {
+  content: '';
+  width: 11px;
+  height: 11px;
+  background: #1c1a14;
+  transform: scale(0);
+  transition: transform 140ms cubic-bezier(0.3, 1.5, 0.6, 1);
+}
+:where(input[type='checkbox']):not(.sr-only)::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.3 4.8 8.8 9.8 3.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.3 4.8 8.8 9.8 3.4' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:where(input[type='radio']):not(.sr-only)::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-ink) 45%, transparent);
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only):checked {
+  border-color: transparent;
+  background: var(--color-bolt);
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only):checked::before {
+  transform: scale(1);
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-bolt) 45%, transparent);
+}
+:where(input[type='checkbox'], input[type='radio']):not(.sr-only):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Sliders: a slim track that fills with the bolt up to the knob. Firefox
+   fills it by itself; elsewhere the input sets --p (its value as a %). */
+:where(input[type='range']) {
+  --p: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  height: 1.5rem;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+:where(input[type='range']).lp-range {
+  width: 100%;
+}
+:where(input[type='range']):focus-visible {
+  outline: none;
+}
+:where(input[type='range'])::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background:
+    linear-gradient(90deg, var(--color-bolt) 0 var(--p), transparent var(--p) 100%),
+    color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+:where(input[type='range'])::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+:where(input[type='range'])::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-bolt);
+}
+:where(input[type='range'])::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  width: 18px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--color-ink) 15%, transparent);
+  box-shadow: 0 1px 3px rgba(12, 9, 4, 0.35);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+:where(input[type='range'])::-moz-range-thumb {
+  height: 18px;
+  width: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--color-ink) 15%, transparent);
+  box-shadow: 0 1px 3px rgba(12, 9, 4, 0.35);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+:where(input[type='range']):hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+:where(input[type='range']):hover::-moz-range-thumb {
+  transform: scale(1.08);
+}
+:where(input[type='range']):active::-webkit-slider-thumb {
+  transform: scale(1.14);
+  box-shadow: 0 1px 4px rgba(12, 9, 4, 0.4), 0 0 0 5px color-mix(in srgb, var(--color-bolt) 22%, transparent);
+}
+:where(input[type='range']):active::-moz-range-thumb {
+  transform: scale(1.14);
+}
+:where(input[type='range']):focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-bolt) 45%, transparent);
+}
+:where(input[type='range']):focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-bolt) 45%, transparent);
+}
+:where(input[type='range']):disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-panel-in {
+    animation: lp-panel-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .lp-sheet {
+    animation: lp-sheet-in 0.32s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  }
+  .lp-toast {
+    animation: lp-toast-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+@keyframes lp-panel-in {
+  from { opacity: 0; transform: translateX(10px); }
+}
+@keyframes lp-sheet-in {
+  from { opacity: 0; transform: translateY(24px) scale(0.98); }
+}
+@keyframes lp-toast-in {
+  from { opacity: 0; transform: translate(-50%, -16px) scale(0.96); }
+}

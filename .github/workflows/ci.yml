@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/worker/package-lock.json
+
+      - name: Secret scan
+        run: node scripts/scan-secrets.js
+
+      # apps/web and apps/worker are separate packages with their own lockfiles.
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm ci
+        working-directory: apps/worker
+
+      - name: Web types and tests
+        working-directory: apps/web
+        run: npm run typecheck && npm test
+      - name: Worker types and tests
+        working-directory: apps/worker
+        run: npx --yes -p typescript@5 tsc --noEmit -p tsconfig.json && npm test
+
+      # A production build catches what types and tests miss. Placeholder
+      # values only: nothing is contacted at build time.
+      - name: Web build
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://db.example.com
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+          NEXT_PUBLIC_SITE_URL: https://social.example.com
+        run: npm run build

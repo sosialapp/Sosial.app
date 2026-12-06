@@ -1,0 +1,27 @@
+# Secrets: real values live in these files, never commit them.
+.env
+.env.*
+!.env.example
+!*.env.example
+selfhost/functions.env
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# tiktok-photo-host uploads
+apps/tiktok-photo-host/data/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/

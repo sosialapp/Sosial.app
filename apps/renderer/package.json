@@ -1,0 +1,17 @@
+{
+  "name": "sosial-renderer",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "Draws Studio designs to PNG with headless Chromium for server-side downloads and the MCP render tools.",
+  "scripts": {
+    "start": "node src/index.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.64.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

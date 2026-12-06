@@ -1,0 +1,145 @@
+# Sosial, self-hosted: the web app and the worker.
+#
+# Supabase (database, auth, storage, edge functions) runs separately, either
+# as a free Supabase Cloud project or as Supabase's own self-hosted Docker
+# stack. Both are set up by ./setup.sh; see SELF_HOSTING.md in the repo root.
+#
+#   cp .env.example .env      # fill it in
+#   ./setup.sh                # database + edge functions, once (and after updates)
+#   docker compose up -d --build
+#
+# Build on Linux x86_64 or arm64 (a VPS is fine). NEXT_PUBLIC_* values are
+# baked into the web build, so after changing SUPABASE_URL, SUPABASE_ANON_KEY
+# or SITE_URL run `docker compose up -d --build web`, not just a restart.
+
+name: sosial
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "3"
+
+services:
+  web:
+    build:
+      context: ../apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL in selfhost/.env}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?set SUPABASE_ANON_KEY in selfhost/.env}
+        NEXT_PUBLIC_SITE_URL: ${SITE_URL:?set SITE_URL in selfhost/.env}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+        NEXT_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
+        NEXT_PUBLIC_TERMS_URL: ${TERMS_URL:-}
+        NEXT_PUBLIC_META_APP_ID: ${META_APP_ID:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+    restart: unless-stopped
+    ports:
+      # Put a reverse proxy with HTTPS (Caddy, nginx, Traefik) in front.
+      # Loopback by default so the app is only reachable through that proxy.
+      - ${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: ${SUPABASE_URL}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      NEXT_PUBLIC_SITE_URL: ${SITE_URL}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?set SUPABASE_SERVICE_ROLE_KEY in selfhost/.env}
+      # 1 (default): every workspace gets every feature, no billing.
+      # 0: sell plans with your own Stripe account (SELF_HOSTING.md, "Billing").
+      SOSIAL_SELF_HOSTED: ${SOSIAL_SELF_HOSTED:-1}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_SOLO_MONTHLY: ${STRIPE_PRICE_SOLO_MONTHLY:-}
+      STRIPE_PRICE_SOLO_ANNUAL: ${STRIPE_PRICE_SOLO_ANNUAL:-}
+      STRIPE_PRICE_TEAM_MONTHLY: ${STRIPE_PRICE_TEAM_MONTHLY:-}
+      STRIPE_PRICE_TEAM_ANNUAL: ${STRIPE_PRICE_TEAM_ANNUAL:-}
+      STRIPE_PRICE_BUSINESS_MONTHLY: ${STRIPE_PRICE_BUSINESS_MONTHLY:-}
+      STRIPE_PRICE_BUSINESS_ANNUAL: ${STRIPE_PRICE_BUSINESS_ANNUAL:-}
+      STRIPE_PRICE_ULTIMATE_LIFETIME: ${STRIPE_PRICE_ULTIMATE_LIFETIME:-}
+      # Optional Cloudflare Turnstile bot check on sign-up.
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      # Shared with the renderer; only it may open /render/design.
+      SOSIAL_RENDER_KEY: ${SOSIAL_RENDER_KEY:-}
+      # Workspaces can plug in their own OpenAI / Anthropic / Gemini /
+      # OpenRouter key in Settings (p202).
+      AI_BYO_ENABLED: ${AI_BYO_ENABLED:-1}
+      AI_ALLOW_CUSTOM_BASE_URL: ${AI_ALLOW_CUSTOM_BASE_URL:-0}
+      LINK_STATS_SALT: ${LINK_STATS_SALT:-}
+      # Optional: files sold on link pages and media in R2 / S3-compatible storage.
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      MEDIA_ENV: ${MEDIA_ENV:-prod}
+    volumes:
+      - web-next-cache:/app/.next/cache
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    logging: *logging
+
+  worker:
+    # Publishes scheduled posts, syncs comments, DMs and stats, sends replies.
+    build:
+      context: ../apps/worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # The worker talks to Supabase's API gateway. The public URL always
+      # works; on the same host as self-hosted Supabase you can point
+      # SUPABASE_INTERNAL_URL at the gateway instead (see SELF_HOSTING.md).
+      WORKER_SUPABASE_URL: ${SUPABASE_INTERNAL_URL:-${SUPABASE_URL}}
+      WORKER_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      WORKER_SITE_URL: ${SITE_URL}
+      INBOX_COPILOT_TOKEN: ${INBOX_COPILOT_TOKEN:-}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-supabase}
+      # Platform apps the worker refreshes tokens for (leave unused ones empty).
+      YT_CLIENT_ID: ${YT_CLIENT_ID:-}
+      YT_CLIENT_SECRET: ${YT_CLIENT_SECRET:-}
+      TT_CLIENT_KEY: ${TT_CLIENT_KEY:-}
+      TT_CLIENT_SECRET: ${TT_CLIENT_SECRET:-}
+      TT_PHOTO_HOST: ${TT_PHOTO_HOST:-}
+      LI_CLIENT_ID: ${LI_CLIENT_ID:-}
+      LI_CLIENT_SECRET: ${LI_CLIENT_SECRET:-}
+      PIN_CLIENT_ID: ${PIN_CLIENT_ID:-}
+      PIN_CLIENT_SECRET: ${PIN_CLIENT_SECRET:-}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      MEDIA_ENV: ${MEDIA_ENV:-prod}
+      WORKER_POLL_MS: ${WORKER_POLL_MS:-2000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    logging: *logging
+
+  renderer:
+    # Draws Studio designs to PNG on the server (downloads on plans that force
+    # the watermark, and the MCP render_design / post_design tools).
+    build:
+      context: ../apps/renderer
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      RENDERER_SUPABASE_URL: ${SUPABASE_INTERNAL_URL:-${SUPABASE_URL}}
+      SUPABASE_PUBLIC_URL: ${SUPABASE_URL}
+      SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      # The web container on this Docker network.
+      RENDER_SITE_URL: http://web:3000
+      SOSIAL_RENDER_KEY: ${SOSIAL_RENDER_KEY:-}
+    # Chromium wants more than Docker's 64 MB default /dev/shm.
+    shm_size: 512m
+    logging: *logging
+
+volumes:
+  web-next-cache:

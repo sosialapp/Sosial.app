@@ -1,0 +1,1739 @@
+/*
+ * Link pages: drawn from the design engine's CSS variables (lib/linkDesign
+ * cssVars), set on the page root. Every rule reads a variable, so one
+ * stylesheet draws every theme, every fine-tune setting and (later) any
+ * per-element override, with no JavaScript.
+ *
+ * A fallback after a variable is what the page looked like before tokens
+ * (rem-based, like the rest of the site: html is 110%). Unset = unchanged.
+ */
+
+.lp-root {
+  color: var(--lp-text);
+  font-family: var(--lp-font);
+  font-size: var(--lp-size, 1rem);
+  letter-spacing: var(--lp-tracking, normal);
+}
+
+/* Line height, letter spacing and the name's weight only when the user set
+   them; otherwise each element keeps its own. These outrank single-class
+   utilities on purpose. */
+.lp-root[data-lp-leading] :is(h1, h2, p, a, span, summary, li) {
+  line-height: var(--lp-leading);
+}
+.lp-root[data-lp-tracking] :is(h1, h2) {
+  letter-spacing: var(--lp-tracking);
+}
+
+/* The corner buttons (Sosial logo, Share) are page buttons too (class
+   lp-btn): the button settings' material, colours, border, shadow and
+   corners, so a pill page gets round ones and a square page square ones.
+   Only the size is theirs: a fixed square, not the button height. */
+/* "Turn on tilt" (components/LinkTiltPrompt): a page button, floating. */
+@media (prefers-reduced-motion: no-preference) {
+  .lp-tilt-prompt {
+    animation: lp-tilt-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+@keyframes lp-tilt-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+.lp-btn.lp-tilt-prompt {
+  min-height: 0;
+}
+
+/* The Sosial bolt in the corner and the footer: a faint shadow so the yellow
+   reads on any button or background colour, a yellow one included. */
+.lp-corner-bolt {
+  filter: drop-shadow(0 0.5px 0.6px rgba(0, 0, 0, 0.35)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18));
+}
+
+.lp-btn.lp-corner {
+  min-height: 0;
+  padding: 0;
+}
+.lp-btn.lp-corner:hover {
+  filter: brightness(0.96);
+}
+
+/* The public page fills the screen's visible height: 100dvh leaves out the
+   phone's address bar, so a page with a few links fits without scrolling
+   (100vh counts the space behind the bar, which made short pages scroll). */
+.lp-fill {
+  min-height: 100vh;
+}
+@supports (min-height: 100dvh) {
+  .lp-fill {
+    min-height: 100dvh;
+  }
+}
+
+/* Full-screen background layers use the *large* viewport height: it stays
+   the same while a phone's address bar hides or shows during scrolling, so
+   the artwork doesn't resize under the finger. (100dvh would change.) */
+.lp-bg-fixed {
+  bottom: auto;
+  height: 100vh;
+  height: 100lvh;
+}
+.lp-bg-tall {
+  bottom: auto;
+  height: 130vh;
+  height: 130lvh;
+}
+
+.lp-col {
+  max-width: var(--lp-width, 34rem);
+}
+.lp-head {
+  align-items: var(--lp-items);
+  text-align: var(--lp-align);
+}
+.lp-justify {
+  justify-content: var(--lp-items);
+}
+.lp-align {
+  text-align: var(--lp-align);
+}
+.lp-stack {
+  gap: var(--lp-gap, 0.75rem);
+}
+.lp-muted {
+  color: var(--lp-muted);
+}
+
+/* The name's own font and colour (appearance.title); unset = the page's. */
+.lp-name {
+  font-family: var(--lp-title-font, inherit);
+  color: var(--lp-title, inherit);
+}
+
+/* Stickers (lib/linkStickers): emoji scattered over the page, above the
+   background and under nothing the visitor needs to tap. */
+.lp-stickers {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lp-sticker {
+  position: absolute;
+  line-height: 1;
+  user-select: none;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.22));
+  transform: translate(-50%, -50%) rotate(var(--r, 0deg));
+}
+.lp-sticker[data-drag] {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.lp-sticker[data-drag]:active {
+  cursor: grabbing;
+}
+.lp-sticker[data-selected] {
+  outline: 2px dashed color-mix(in srgb, var(--color-ink) 45%, transparent);
+  outline-offset: 6px;
+  border-radius: 10px;
+}
+.lp-sticker-handle {
+  position: absolute;
+  right: -12px;
+  bottom: -12px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  color: var(--color-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  cursor: nwse-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-sticker:not([data-drag]) {
+    animation: lp-sticker-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+@keyframes lp-sticker-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--r, 0deg)) scale(0.4);
+  }
+}
+
+.lp-root[data-lp-weight] .lp-name {
+  font-weight: var(--lp-weight);
+}
+
+.lp-avatar {
+  width: var(--lp-avatar-size, 6rem);
+  height: var(--lp-avatar-size, 6rem);
+  border-radius: var(--lp-avatar-r);
+}
+
+/* The profile header (lib/linkProfile): only pages that set a headline,
+   location, cover or header layout get .lp-prof; the rest keep the header above. */
+.lp-prof .lp-id {
+  display: flex;
+  flex-direction: column;
+  align-items: var(--lp-items);
+  gap: 1rem;
+  width: 100%;
+}
+.lp-prof .lp-avatar {
+  flex-shrink: 0;
+}
+.lp-prof .lp-headline {
+  opacity: 0.92;
+}
+.lp-prof .lp-loc {
+  display: flex;
+  align-items: center;
+  justify-content: var(--lp-items);
+  gap: 0.3em;
+}
+/* Side: the picture beside the name, a little smaller. */
+.lp-prof[data-lp-header='side'] .lp-id {
+  flex-direction: row;
+  align-items: center;
+  justify-content: var(--lp-items);
+  text-align: start;
+}
+.lp-prof[data-lp-header='side'] .lp-avatar {
+  width: var(--lp-avatar-size, 4.5rem);
+  height: var(--lp-avatar-size, 4.5rem);
+}
+.lp-prof[data-lp-header='side'] .lp-loc {
+  justify-content: flex-start;
+}
+/* Cover: a wide picture or clip across the top; the picture overlaps its bottom edge. */
+.lp-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  overflow: hidden;
+  border-radius: var(--lp-card-r, 1.25rem);
+  background: var(--lp-card-bg);
+}
+.lp-cover > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-prof[data-lp-cover] .lp-id {
+  position: relative;
+  padding-inline: 1rem;
+  margin-top: calc(var(--lp-avatar-size, 6rem) * -0.5);
+}
+/* Beside: only the picture reaches over the cover; the name stays below its edge. */
+.lp-prof[data-lp-cover][data-lp-header='side'] .lp-id {
+  margin-top: 0;
+  align-items: flex-start;
+}
+.lp-prof[data-lp-cover][data-lp-header='side'] .lp-avatar {
+  margin-top: calc(var(--lp-avatar-size, 4.5rem) * -0.5);
+}
+.lp-prof[data-lp-cover][data-lp-header='side'] .lp-id-text {
+  padding-top: 0.6rem;
+}
+.lp-prof[data-lp-cover] .lp-avatar {
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.92), 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+/* No picture: the name sits under the cover, not over it. */
+.lp-prof[data-lp-cover] .lp-id:not(:has(.lp-avatar)) {
+  margin-top: 1rem;
+  padding-inline: 0;
+}
+
+/* Hero, poster and blob (lib/linkProfile): the picture large (its full-size
+   copy, .lp-avatar-big) and a big name. A page with no picture keeps the
+   letter in its usual circle; only the blob reshapes it. */
+.lp-root {
+  --lp-pt: 3.5rem; /* the column's top padding (pt-14), so a hero can reach the top edge */
+}
+.lp-root.lp-fill {
+  --lp-pt: 4rem;
+}
+@media (min-width: 640px) {
+  .lp-root.lp-fill {
+    --lp-pt: 5rem;
+  }
+}
+.lp-prof:is([data-lp-header='hero'], [data-lp-header='poster'], [data-lp-header='blob']) .lp-name {
+  font-size: 2.25em;
+  line-height: 1.05;
+}
+.lp-prof:is([data-lp-header='hero'], [data-lp-header='poster']) .lp-avatar-big {
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+  object-position: 50% 22%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 98%);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent 98%);
+}
+/* Hero: edge to edge and up under the corner buttons when it's the first
+   thing on the page; the name sits over the picture's faded lower edge. */
+.lp-prof[data-lp-header='hero'] .lp-avatar-big {
+  width: calc(100% + 2rem);
+  max-width: none;
+  margin-inline: -1rem;
+  aspect-ratio: 1 / 1.05;
+}
+.lp-col > .lp-prof[data-lp-header='hero']:first-child .lp-avatar-big {
+  margin-top: calc(-1 * var(--lp-pt));
+}
+.lp-prof[data-lp-header='hero'] .lp-avatar-big + .lp-id-text,
+.lp-prof[data-lp-header='hero'] .lp-avatar-wrap + .lp-id-text {
+  position: relative;
+  margin-top: -5rem;
+}
+/* Poster: the name first, then the picture, fading into the page. */
+.lp-prof[data-lp-header='poster'] .lp-id {
+  gap: 0.75rem;
+}
+.lp-prof[data-lp-header='poster'] .lp-id-text {
+  order: -1;
+}
+.lp-prof[data-lp-header='poster'] .lp-avatar-big {
+  max-width: 24rem;
+  aspect-ratio: 4 / 5;
+}
+/* Blob: a large picture in a soft, uneven round shape. */
+.lp-prof[data-lp-header='blob'] .lp-avatar {
+  width: 13rem;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 6 / 5;
+  border-radius: 58% 42% 55% 45% / 52% 60% 40% 48%;
+}
+
+.lp-btn,
+.lp-card {
+  transition-property: transform, translate, box-shadow, background-color, opacity;
+  transition-duration: calc(150ms / var(--lp-speed, 1));
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.lp-btn {
+  background: var(--lp-btn-bg);
+  color: var(--lp-btn-fg);
+  border: var(--lp-btn-border);
+  box-shadow: var(--lp-btn-shadow);
+  border-radius: var(--lp-btn-r);
+  min-height: var(--lp-btn-h);
+  text-align: var(--lp-align);
+  -webkit-backdrop-filter: var(--lp-btn-backdrop);
+  backdrop-filter: var(--lp-btn-backdrop);
+}
+
+.lp-card {
+  background: var(--lp-card-bg);
+  color: var(--lp-card-fg);
+  border: var(--lp-card-border);
+  box-shadow: var(--lp-card-shadow);
+  border-radius: var(--lp-card-shape, var(--lp-card-r));
+  -webkit-backdrop-filter: var(--lp-card-backdrop);
+  backdrop-filter: var(--lp-card-backdrop);
+}
+
+/* A button's own alignment (lib/linkBlockStyle), over the page's. */
+.lp-btn[data-align='left'],
+.lp-card[data-align='left'] summary > .min-w-0 {
+  text-align: left;
+}
+.lp-btn[data-align='center'],
+.lp-card[data-align='center'] summary > .min-w-0 {
+  text-align: center;
+}
+.lp-btn[data-align='right'],
+.lp-card[data-align='right'] summary > .min-w-0 {
+  text-align: right;
+}
+
+/* A button with an icon: icon, words, and an icon-wide gap on the other side
+   so the words keep their alignment. */
+.lp-btn-row {
+  display: grid;
+  grid-template-columns: var(--lp-icon-w) minmax(0, 1fr) var(--lp-icon-w);
+  align-items: center;
+  gap: 0.75em;
+}
+.lp-icon {
+  display: block;
+  flex-shrink: 0;
+}
+.lp-icon-gap {
+  display: block;
+  width: var(--lp-icon-w);
+}
+
+/* A picture inside a button follows the button's corners, nested inside
+   them: square stays square, rounded gets a smaller rounding, pill goes
+   round. --lp-media-gap is how far the picture sits in from the button's
+   edge (the button's padding). */
+.lp-btn-media {
+  --lp-media-gap: 1rem;
+  border-radius: max(calc(var(--lp-btn-r, 14px) - var(--lp-media-gap)), calc(var(--lp-btn-r, 14px) * 0.3));
+}
+
+/*
+ * Background extras (lib/linkBackground). The overlay sits above the
+ * background (and its moving layers) and below the content; on the public
+ * page it's fixed to the screen, so a fade stays at the top while scrolling.
+ */
+.lp-root[data-lp-overlay]::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--lp-overlay);
+}
+.lp-root[data-lp-overlay][data-lp-in-frame]::before {
+  position: absolute;
+}
+/* A desktop background: the screen's width on the public page, the frame's
+   width in the editor's phone / desktop preview. */
+@media (min-width: 768px) {
+  .lp-root[data-lp-bg-d]:not([data-lp-in-frame]) {
+    background: var(--lp-bg-d) !important;
+  }
+  .lp-root[data-lp-bg-d]:not([data-lp-in-frame]) > .lp-bg-mobile {
+    display: none;
+  }
+}
+.lp-frame {
+  container: lp-frame / inline-size;
+}
+@container lp-frame (min-width: 500px) {
+  .lp-root[data-lp-bg-d][data-lp-in-frame] {
+    background: var(--lp-bg-d) !important;
+  }
+  .lp-root[data-lp-bg-d][data-lp-in-frame] > .lp-bg-mobile {
+    display: none;
+  }
+}
+
+/* Pressing: printed and 3D buttons move onto their shadow, which goes, so the
+   face lands where the shadow was and reads as pushed into the page. Other
+   materials sink a hair with their shadow. Values come from lib/linkDesign
+   (pressOf), per button, so a block's own style keeps its own press. */
+.lp-btn:not(.lp-tilt-prompt):active {
+  translate: var(--lp-btn-press-x, 0px) var(--lp-btn-press-y, 1px);
+  box-shadow: var(--lp-btn-press-shadow, var(--lp-btn-shadow));
+  transition-duration: calc(70ms / var(--lp-speed, 1));
+}
+
+/* Things inside a card: their corners follow the card's, up to 12px. */
+.lp-inner-r {
+  border-radius: min(var(--lp-card-r), 12px);
+}
+
+/* A button's text sits in the middle of a taller-than-needed button. */
+.lp-btn[data-lp-tall] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.lp-lift:hover {
+  transform: translateY(-0.125rem);
+}
+
+/* Hover on a button with a shadow reads as a press, not a lift: the face
+   moves onto the shadow (hard/3D) or sinks a hair (soft/glass). Motion
+   presets set their own hover transform and win (see .lp-m[data-hover]). */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :where(.lp-root[data-lp-btn-shadow]) :is(.lp-btn.lp-lift, .lp-btn.lp-corner):hover {
+    transform: none;
+    translate: var(--lp-btn-press-x, 0px) var(--lp-btn-press-y, 1px);
+    box-shadow: var(--lp-btn-press-shadow, var(--lp-btn-shadow));
+  }
+}
+
+/*
+ * Bento grid (lib/linkLayout). The page column is the container, so a
+ * phone-wide column gets its own column count (--lp-cols-sm) and each
+ * block's phone width (data-sm), in the editor's preview too. Only grid
+ * pages are containers, so stack pages are untouched.
+ */
+.lp-col[data-lp-grid] {
+  container: lp / inline-size;
+}
+.lp-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--lp-cols-sm, 2), minmax(0, 1fr));
+  grid-auto-rows: minmax(var(--lp-row, 88px), auto);
+  grid-auto-flow: row dense;
+  gap: var(--lp-gap, 0.75rem);
+}
+.lp-cell {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+/* Phone widths apply only below the breakpoint, so a wide page ignores them. */
+@container lp (max-width: 439px) {
+  .lp-cell[data-sm='1'] {
+    grid-column: span 1;
+  }
+  .lp-cell[data-sm='2'] {
+    grid-column: span 2;
+  }
+  .lp-cell[data-sm='3'] {
+    grid-column: span 3;
+  }
+  .lp-cell[data-sm='4'] {
+    grid-column: span 4;
+  }
+}
+/* Links / Shop switch: the page's card surface, with a thumb that slides
+   between the two choices in the page's own button style. */
+.lp-tabs {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  width: min(100%, 14rem);
+  margin-inline: auto;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--lp-card-bg);
+  border: var(--lp-card-border);
+  /* A switch stays flat: an offset card shadow under a pill reads as a
+     second pill, especially on hard-shadow pages. */
+  box-shadow: none;
+}
+.lp-tabs-thumb {
+  position: absolute;
+  z-index: 0;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  width: calc((100% - 0.75rem) / 2);
+  border-radius: 999px;
+  background: var(--lp-btn-bg);
+  border: var(--lp-btn-border);
+  box-shadow: none;
+  transition: transform calc(240ms / var(--lp-speed, 1)) cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.lp-tabs[data-tab='shop'] .lp-tabs-thumb {
+  transform: translateX(calc(100% + 0.25rem));
+}
+.lp-tab {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lp-card-fg);
+  font-size: 0.8125em;
+  line-height: 1.2;
+  font-weight: 700;
+  opacity: 0.6;
+  transition: color calc(150ms / var(--lp-speed, 1)) ease, opacity calc(150ms / var(--lp-speed, 1)) ease;
+}
+.lp-tab[aria-selected='true'] {
+  background: transparent;
+  color: var(--lp-btn-fg);
+  opacity: 1;
+}
+.lp-tab:hover {
+  opacity: 0.9;
+}
+.lp-tab:focus-visible {
+  outline: 2px solid var(--lp-accent);
+  outline-offset: 2px;
+}
+@keyframes lp-tab-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-tabbed [role='tabpanel']:not([hidden]) {
+    animation: lp-tab-in calc(220ms / var(--lp-speed, 1)) var(--lp-ease, ease-out) both;
+  }
+}
+.lp-cell[data-h='2'] {
+  grid-row: span 2;
+}
+.lp-cell[data-h='3'] {
+  grid-row: span 3;
+}
+@container lp (min-width: 440px) {
+  .lp-grid {
+    grid-template-columns: repeat(var(--lp-cols, 2), minmax(0, 1fr));
+  }
+  .lp-cell {
+    grid-column: 1 / -1;
+  }
+  .lp-cell[data-w='1'] {
+    grid-column: span 1;
+  }
+  .lp-cell[data-w='2'] {
+    grid-column: span 2;
+  }
+  .lp-cell[data-w='3'] {
+    grid-column: span 3;
+  }
+}
+
+/* A block fills its tile (the editor wraps each block in a [data-lp-block]). */
+.lp-cell,
+.lp-cell > [data-lp-block] {
+  display: flex;
+  flex-direction: column;
+}
+.lp-cell > *,
+.lp-cell > [data-lp-block] > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Buttons: their words in the middle of the tile. */
+.lp-cell .lp-btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+/* A tall product tile: picture on top, then the words and the Buy pill. */
+.lp-cell:is([data-h='2'], [data-h='3']) a.lp-card {
+  flex-direction: column;
+  align-items: stretch;
+}
+.lp-cell:is([data-h='2'], [data-h='3']) a.lp-card > img {
+  width: 100%;
+  height: auto;
+  flex: 1 1 0;
+  min-height: 4rem;
+}
+.lp-cell:is([data-h='2'], [data-h='3']) a.lp-card > span:last-child {
+  align-self: flex-start;
+}
+/* A flip card fills its tile instead of keeping 4:3. */
+.lp-cell button[aria-pressed] {
+  display: flex;
+  flex-direction: column;
+}
+.lp-cell button[aria-pressed] > span:first-child {
+  aspect-ratio: auto;
+  flex: 1 1 auto;
+  min-height: 8rem;
+}
+
+/*
+ * Motion presets (lib/linkMotion). A page with motion wraps each block in
+ * .lp-m carrying data-enter / data-hover and, when blocks arrive one after
+ * another, --lp-i (its place in line). Speed comes from Fine-tune
+ * (--lp-speed), ease and intensity from the Motion card (--lp-ease, --lp-int).
+ */
+.lp-m {
+  min-width: 0;
+}
+.lp-root [data-enter] {
+  animation-duration: calc(650ms / var(--lp-speed, 1));
+  animation-timing-function: var(--lp-ease, ease-out);
+  animation-delay: calc(var(--lp-i, 0) * 70ms / var(--lp-speed, 1));
+  animation-fill-mode: both;
+}
+.lp-root [data-enter='fade'] { animation-name: lp-fade; }
+.lp-root [data-enter='rise'] { animation-name: lp-rise; }
+.lp-root [data-enter='drop'] { animation-name: lp-drop; }
+.lp-root [data-enter='zoom'] { animation-name: lp-zoom; }
+.lp-root [data-enter='blur'] { animation-name: lp-blur; }
+.lp-root [data-enter='flip'] { animation-name: lp-flip; }
+.lp-root [data-enter='pop'] { animation-name: lp-pop; }
+@keyframes lp-fade { from { opacity: 0; } }
+@keyframes lp-rise { from { opacity: 0; transform: translateY(calc(18px * var(--lp-int, 1))); } }
+@keyframes lp-drop { from { opacity: 0; transform: translateY(calc(-18px * var(--lp-int, 1))); } }
+@keyframes lp-zoom { from { opacity: 0; transform: scale(calc(1 - 0.08 * var(--lp-int, 1))); } }
+@keyframes lp-blur { from { opacity: 0; filter: blur(calc(8px * var(--lp-int, 1))); } }
+@keyframes lp-flip { from { opacity: 0; transform: perspective(800px) rotateX(calc(-35deg * var(--lp-int, 1))); } }
+@keyframes lp-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  70% { opacity: 1; transform: scale(calc(1 + 0.06 * var(--lp-int, 1))); }
+  100% { transform: scale(1); }
+}
+
+/* Hover: on the block's surface (a button, a card, a flip card). */
+.lp-m[data-hover] :is(.lp-btn, .lp-card, button[aria-pressed]) {
+  transition-property: transform, box-shadow, background-color, opacity, filter;
+  transition-duration: calc(240ms / var(--lp-speed, 1));
+  transition-timing-function: var(--lp-ease, ease-out);
+}
+/* Every hover effect replaces the default lift; these two don't move the block. */
+.lp-m:is([data-hover='none'], [data-hover='glow'], [data-hover='shine']) .lp-lift:hover {
+  transform: none;
+}
+.lp-m[data-hover='lift'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  transform: translateY(calc(-3px * var(--lp-int, 1)));
+}
+.lp-m[data-hover='scale'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  transform: scale(calc(1 + 0.03 * var(--lp-int, 1)));
+}
+.lp-m[data-hover='glow'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  box-shadow:
+    0 0 0 calc(2px * var(--lp-int, 1)) color-mix(in srgb, var(--lp-accent) 55%, transparent),
+    0 12px 32px -10px color-mix(in srgb, var(--lp-accent) 70%, transparent);
+}
+.lp-m[data-hover='tilt'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  transform: perspective(700px) rotateX(calc(5deg * var(--lp-int, 1))) rotateY(calc(-5deg * var(--lp-int, 1)));
+}
+.lp-m[data-hover='bounce'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  animation: lp-bounce calc(650ms / var(--lp-speed, 1)) var(--lp-ease, ease-out);
+}
+.lp-m[data-hover='wiggle'] :is(.lp-btn, .lp-card, button[aria-pressed]):hover {
+  animation: lp-wiggle calc(500ms / var(--lp-speed, 1)) ease-in-out;
+}
+/* Float: always gently bobbing, each block a little out of step with the next. */
+.lp-m[data-hover='float'] :is(.lp-btn, .lp-card, button[aria-pressed]) {
+  animation: lp-float calc(3.2s / var(--lp-speed, 1)) ease-in-out infinite;
+  animation-delay: calc(var(--lp-i, 0) * -0.45s);
+}
+/* Shine: a sweep of light across on hover. */
+.lp-m[data-hover='shine'] :is(.lp-btn, .lp-card) {
+  position: relative;
+  overflow: hidden;
+}
+.lp-m[data-hover='shine'] :is(.lp-btn, .lp-card)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, calc(0.35 * var(--lp-int, 1))) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform calc(700ms / var(--lp-speed, 1)) var(--lp-ease, ease-out);
+}
+.lp-m[data-hover='shine'] :is(.lp-btn, .lp-card):hover::after {
+  transform: translateX(120%);
+}
+@keyframes lp-bounce {
+  0%, 100% { transform: translateY(0); }
+  35% { transform: translateY(calc(-8px * var(--lp-int, 1))); }
+  65% { transform: translateY(calc(2px * var(--lp-int, 1))); }
+}
+@keyframes lp-wiggle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(calc(-2deg * var(--lp-int, 1))); }
+  75% { transform: rotate(calc(2deg * var(--lp-int, 1))); }
+}
+@keyframes lp-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(calc(-5px * var(--lp-int, 1))); }
+}
+
+/*
+ * Scroll and pointer effects (components/LinkInteractions). The script only
+ * sets these attributes and variables; without it, none of this applies.
+ */
+/* Reveal on scroll: blocks not yet seen wait, hidden; .lp-in starts their entrance. */
+.lp-root[data-lp-reveal-ready] [data-enter]:not(.lp-in) {
+  animation-name: none !important;
+  opacity: 0;
+}
+.lp-root [data-enter].lp-late {
+  animation-delay: 0s;
+}
+/* Parallax: the background in its own taller layer, moved by the script. */
+.lp-root > [data-lp-parallax] {
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: -10;
+  pointer-events: none;
+  will-change: transform;
+}
+/* Magnetic: buttons lean toward the pointer, on top of any hover effect. */
+.lp-root[data-lp-magnetic] :is(.lp-btn, .lp-card) {
+  translate: var(--lp-mag-x, 0) var(--lp-mag-y, 0);
+  transition-property: transform, box-shadow, background-color, opacity, filter, translate;
+}
+/* Cursor light: a soft glow in the accent colour, over the background, under the words. */
+.lp-root[data-lp-spot]::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(420px circle at var(--lp-mx, -999px) var(--lp-my, -999px), color-mix(in srgb, var(--lp-accent) 30%, transparent), transparent 60%);
+  opacity: var(--lp-spot-o, 0);
+  transition: opacity 300ms ease-out;
+}
+.lp-root[data-lp-spot][data-lp-in-frame]::after {
+  position: absolute;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-root [data-enter],
+  .lp-m[data-hover] :is(.lp-btn, .lp-card, button[aria-pressed]) {
+    animation: none !important;
+    transform: none !important;
+  }
+  .lp-m[data-hover='shine'] :is(.lp-btn, .lp-card)::after {
+    display: none;
+  }
+  .lp-btn,
+  .lp-card {
+    transition-duration: 0ms;
+  }
+  .lp-tabs-thumb {
+    transition: none;
+  }
+  .lp-lift:hover {
+    transform: none;
+  }
+}
+
+/* Banners (lib/linkBlocks 'banner'): a strip in the accent colour, or a
+   picture with its words over it. The whole banner is the link when it has one. */
+.lp-banner {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--lp-card-r, 1.25rem);
+  text-align: var(--lp-align);
+  transition: transform calc(150ms / var(--lp-speed, 1)) cubic-bezier(0.4, 0, 0.2, 1);
+}
+a.lp-banner:hover {
+  transform: translateY(-2px);
+}
+.lp-banner[data-look='text'] {
+  background: var(--lp-accent);
+  color: var(--lp-accent-fg);
+  padding: 1rem 1.25rem;
+}
+.lp-banner[data-look='image'] {
+  background: var(--lp-card-bg);
+  color: #fff;
+  aspect-ratio: 2 / 1;
+}
+.lp-banner-pic {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-banner[data-look='image'] .lp-banner-words {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 2.5rem 1.25rem 1rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.lp-banner-words {
+  display: block;
+}
+.lp-banner-cta {
+  display: inline-block;
+  margin-top: 0.75rem;
+  padding: 0.45em 1.1em;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.875em;
+  line-height: 1.25;
+  text-shadow: none;
+  background: var(--lp-accent-fg);
+  color: var(--lp-accent);
+}
+.lp-banner[data-look='image'] .lp-banner-cta {
+  background: var(--lp-accent);
+  color: var(--lp-accent-fg);
+}
+/* Says it's paid for: small, but always there and readable. */
+.lp-banner-tag {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  z-index: 1;
+  padding: 0.2em 0.6em;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+.lp-banner[data-look='text']:has(.lp-banner-tag) .lp-banner-words {
+  padding-right: 4.5rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  a.lp-banner:hover {
+    transform: none;
+  }
+}
+
+/* Tall players (TikTok, Instagram): phone-width, centred, on wide pages. */
+.lp-tall-embed {
+  max-width: 22rem;
+  margin-inline: auto;
+}
+
+/* Video blocks (lib/linkBlocks 'video'): the clip in its shape; tall ones stay phone-width. */
+.lp-video {
+  margin: 0;
+}
+.lp-clip {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--lp-card-r, 1.25rem);
+  background: #000;
+}
+.lp-clip > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-video[data-aspect='9:16'],
+.lp-video[data-aspect='4:5'] {
+  max-width: 22rem;
+  margin-inline: auto;
+}
+/* In a bento tile the clip fills the tile instead of keeping its shape. */
+.lp-cell .lp-video {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+}
+.lp-cell .lp-clip {
+  flex: 1 1 auto;
+  min-height: 6rem;
+  aspect-ratio: auto !important;
+}
+
+/* A photo block: its own shape in a stack, the tile's shape in a bento grid. */
+.lp-photo {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--lp-card-r, 1.25rem);
+  background: var(--lp-card-bg);
+  color: var(--lp-card-fg);
+  transition: transform calc(150ms / var(--lp-speed, 1)) cubic-bezier(0.4, 0, 0.2, 1);
+}
+a.lp-photo:hover {
+  transform: translateY(-2px);
+}
+.lp-photo-pic {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+}
+.lp-photo-cap {
+  padding: 0.6rem 0.9rem;
+  font-size: 0.875em;
+  line-height: 1.35;
+  font-weight: 600;
+  text-align: center;
+}
+.lp-cell .lp-photo {
+  height: 100%;
+}
+.lp-cell .lp-photo-pic {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Product collections (lib/linkBlocks 'collection'): a grid that fits as
+   many columns as there's room for, or a row that swipes sideways. */
+.lp-shop-list {
+  display: grid;
+  /* At least two across on a phone; more where there's room. */
+  grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, calc((100% - var(--lp-gap, 0.75rem)) / 2)), 1fr));
+  gap: var(--lp-gap, 0.75rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-shop[data-shop='row'] .lp-shop-list {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  padding-bottom: 0.25rem;
+}
+.lp-shop[data-shop='row'] .lp-shop-list::-webkit-scrollbar {
+  display: none;
+}
+.lp-shop[data-shop='row'] .lp-shop-list > li {
+  flex: 0 0 min(15rem, 68%);
+  scroll-snap-align: start;
+}
+
+/* List: the page's own buttons, a small picture at the start when there is one. */
+.lp-shop[data-shop='list'] .lp-shop-list {
+  display: flex;
+  flex-direction: column;
+}
+.lp-shop[data-shop='list'] .lp-shop-item {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  font-weight: 600;
+}
+.lp-shop[data-shop='list'] .lp-shop-pic {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  /* Follows the button's corners (see .lp-btn-media), 0.5rem in from its edge. */
+  border-radius: max(calc(var(--lp-btn-r, 14px) - 0.5rem), calc(var(--lp-btn-r, 14px) * 0.3));
+  overflow: hidden;
+}
+.lp-shop[data-shop='list'] .lp-shop-words {
+  flex: 1 1 auto;
+  padding: 0.6rem 0.5rem;
+  text-align: var(--lp-align);
+}
+.lp-shop[data-shop='list'] .lp-shop-price {
+  justify-content: var(--lp-items);
+}
+.lp-shop[data-shop='list'] .lp-shop-buy {
+  margin: 0 0.25rem 0 0;
+  align-self: center;
+}
+
+/* Showcase: the first item large across the row, its words over its picture; the rest a grid. */
+.lp-shop[data-shop='showcase'] .lp-shop-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child {
+  grid-column: 1 / -1;
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child .lp-shop-item {
+  position: relative;
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child .lp-shop-pic {
+  aspect-ratio: 16 / 11;
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child .lp-shop-words {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 2.5rem 1rem 0.9rem;
+  font-size: 1em;
+  color: #fff;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62), transparent);
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child .lp-shop-buy {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.9rem;
+  margin: 0;
+}
+.lp-shop[data-shop='showcase'] .lp-shop-list > li:first-child .lp-shop-pic[data-empty] + .lp-shop-words {
+  color: inherit;
+  background: none;
+}
+
+/* An item without a picture: its first letter, large, on a tint. */
+.lp-shop-initial {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 2.25em;
+  font-weight: 800;
+  opacity: 0.35;
+}
+.lp-shop[data-shop='list'] .lp-shop-initial {
+  font-size: 1.1em;
+}
+.lp-shop-item {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  text-align: start;
+}
+.lp-shop-pic {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 1;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.lp-shop-pic > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-shop-item[data-sold] .lp-shop-pic > img {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+.lp-shop-sold {
+  position: absolute;
+  left: 0.5rem;
+  top: 0.5rem;
+  padding: 0.2em 0.6em;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+}
+.lp-shop-words {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.875em;
+  line-height: 1.3;
+}
+.lp-shop-price {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin-top: 0.25rem;
+  font-weight: 700;
+}
+.lp-shop-buy {
+  align-self: flex-start;
+  /* At the foot of the card, so the buttons in a row line up. */
+  margin: auto 0.75rem 0.75rem;
+  padding: 0.35em 0.9em;
+  border-radius: 999px;
+  font-size: 0.75em;
+  font-weight: 700;
+  line-height: 1.3;
+  background: var(--lp-accent);
+  color: var(--lp-accent-fg);
+}
+
+/* The verified-owner badge (lib/linkVerify): one fixed look, the same on
+   every page, so it can't be imitated with a style. */
+.lp-verified {
+  display: inline-grid;
+  place-items: center;
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline-start: 0.3em;
+  vertical-align: -0.12em;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.lp-verified svg {
+  width: 100%;
+  height: 100%;
+}
+.lp-verified-seal {
+  fill: #1d9bf0;
+}
+.lp-verified-tick {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lp-verified:focus-visible {
+  outline: 2px solid #1d9bf0;
+  outline-offset: 2px;
+}
+.lp-verified-note {
+  /* Centred on the screen (the base styles reset the popover's own margin). */
+  margin: auto;
+  max-width: min(20rem, calc(100vw - 2rem));
+  padding: 1rem 1.1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: #fff;
+  color: #111;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: start;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+.lp-verified-note::backdrop {
+  background: rgba(0, 0, 0, 0.25);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-verified svg {
+    animation: lp-verified-in 600ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+}
+/* Grows in only: never starts invisible, so a paused animation (a
+   background tab) still shows the check. */
+@keyframes lp-verified-in {
+  from {
+    transform: scale(0.6) rotate(-30deg);
+  }
+}
+
+/* The verified check on the profile picture's corner (lib/linkVerify). */
+.lp-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.lp-avatar-wrap > .lp-verified {
+  position: absolute;
+  right: 2%;
+  bottom: 2%;
+  width: clamp(1.3rem, 27%, 2.2rem);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 2px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  vertical-align: baseline;
+}
+
+/* ---------- Cut-paper, pixel and drawing pages ---------- */
+
+/* Paper Collage: pictures print as black-and-white halftone cut-outs, and a
+   picture inside a paper card multiplies into the sheet so its white ground
+   disappears. The profile picture only turns monochrome, so it stays legible
+   on pages whose background is not paper. */
+.lp-root[data-lp-collage] img {
+  filter: grayscale(1) contrast(1.28) brightness(1.02);
+}
+.lp-root[data-lp-card-collage] .lp-card img {
+  mix-blend-mode: multiply;
+}
+.lp-root[data-lp-card-collage] .lp-card {
+  isolation: isolate;
+}
+
+/* Pixel pages keep every edge on the grid: pictures never smooth. */
+.lp-root[data-lp-pixel] img {
+  image-rendering: pixelated;
+}
+
+/* The pixel scene runs from morning into night, so the page's words get a
+   faint light halo that reads on both the day sky and the night one. */
+.lp-root[data-lp-pixel] :is(.lp-name, .lp-muted),
+.lp-root[data-lp-pixel] nav[aria-label='Page information'] {
+  text-shadow: 0 0 1px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.8), 0 0 10px rgba(255, 255, 255, 0.5);
+}
+
+/* Pixel Quest: a dark pixel outline keeps the white words readable on the
+   bright sky. */
+.lp-root[data-lp-quest] :is(.lp-name, .lp-muted),
+.lp-root[data-lp-quest] nav[aria-label='Page information'] {
+  text-shadow: 0 2px 0 #2a2350;
+}
+
+/* Pixel Quest: the little game HUD from the reference. */
+.lp-quest-hud {
+  position: absolute;
+  top: 0.35rem;
+  left: 0.55rem;
+  right: 0.55rem;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.lp-quest-hearts {
+  color: #ff4d6d;
+  font-family: Arial, sans-serif;
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 0 #2a2350;
+}
+.lp-quest-level {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.45rem;
+  border: 2px solid #2a2350;
+  background: #f8f5ff;
+  box-shadow: 0 2px 0 #2a2350;
+  color: #241e4e;
+  font-family: VT323, Tahoma, sans-serif;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+.lp-quest-level i {
+  width: 0.6rem;
+  height: 0.6rem;
+  border: 1px solid #2a2350;
+  border-radius: 50%;
+  background: #ffd34d;
+}
+.lp-root[data-lp-quest] .lp-corners {
+  top: 2.1rem;
+}
+
+
+/* ------------------------------------------------------------------ QR wheel */
+/* LinkQrWheel (lib/linkQr): a white sheet over the page, the code in a disc,
+   the ring one slice per link; the chosen slice takes the page's accent, or
+   the colour the owner picked (QrLook, set inline). */
+.lp-qr-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(10, 9, 7, 0.46);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: lp-qr-fade 0.22s ease-out;
+}
+.lp-qr-scrim[data-compact] {
+  position: absolute;
+}
+.lp-qr-sheet {
+  width: min(22rem, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 1rem 1.1rem 1.15rem;
+  border-radius: 28px;
+  background: #ffffff;
+  color: #17150f;
+  font-size: 15px;
+  text-align: center;
+  box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.45);
+  animation: lp-qr-in 0.36s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.lp-qr-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.lp-qr-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 2.25rem;
+  font-weight: 700;
+}
+.lp-qr-x {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: #f2f1ee;
+  color: #17150f;
+  transition: background-color 0.15s ease;
+}
+.lp-qr-x:hover {
+  background: #e7e5e0;
+}
+.lp-qr-wheel {
+  position: relative;
+  width: min(100%, 300px);
+  margin: 0.6rem auto 0;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.lp-qr-wheel:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lp-accent) 60%, transparent);
+}
+.lp-qr-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.lp-qr-slice {
+  fill: #f2f1ee;
+  transition: fill 0.2s ease;
+}
+.lp-qr-slice:hover {
+  fill: #e9e7e2;
+}
+.lp-qr-cursor {
+  fill: var(--lp-accent, #ffc62e);
+  transform-box: view-box;
+  transform-origin: 150px 150px;
+  transition: transform 0.42s cubic-bezier(0.34, 1.3, 0.64, 1), fill 0.3s ease;
+  pointer-events: none;
+}
+/* The new code: the eyes settle, the dots ripple in from the middle. */
+.lp-qr-eyes,
+.lp-qr-ring,
+.lp-qr-logo,
+.lp-qr-out {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.lp-qr-eyes {
+  animation: lp-qr-eye 0.5s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+.lp-qr-ring {
+  animation: lp-qr-ring 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.lp-qr-logo {
+  animation: lp-qr-eye 0.5s 0.12s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+.lp-qr-out {
+  animation: lp-qr-out 0.22s ease-in both;
+}
+@keyframes lp-qr-eye {
+  from { opacity: 0; transform: scale(0.82); }
+}
+@keyframes lp-qr-ring {
+  from { opacity: 0; transform: scale(0.88); }
+}
+@keyframes lp-qr-out {
+  to { opacity: 0; transform: scale(1.04); }
+}
+.lp-qr-disc {
+  fill: #ffffff;
+}
+/* Each slice shows its icon only; the name is the caption and the aria-label. */
+.lp-qr-label {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  color: #4a463d;
+  pointer-events: none;
+}
+/* The page slice's Sosial bolt, on no background; a faint edge keeps it apart from a yellow highlight. */
+.lp-qr-bolt {
+  filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.55)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.2));
+}
+.lp-qr-label {
+  transition: color 0.25s ease, transform 0.3s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.lp-qr-label[data-on] {
+  color: var(--lp-accent-fg, #17150f);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+.lp-qr-now {
+  display: grid;
+  gap: 2px;
+  margin: 0.85rem 0 0;
+  animation: lp-qr-now 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+/* Caption above the wheel (QrLook.caption 'top'). */
+.lp-qr-now[data-top] {
+  margin: 0.5rem 0 0;
+}
+/* No caption under the wheel: the buttons keep the same breathing room. */
+.lp-qr-actions[data-gap] {
+  margin-top: 1rem;
+}
+@keyframes lp-qr-now {
+  from { opacity: 0; transform: translateY(5px); }
+}
+/* Closing: the sheet sinks away as the dim lifts. */
+.lp-qr-scrim[data-closing] {
+  animation: lp-qr-fade-out 0.19s ease-in forwards;
+}
+.lp-qr-scrim[data-closing] .lp-qr-sheet {
+  animation: lp-qr-sink 0.19s ease-in forwards;
+}
+@keyframes lp-qr-fade-out {
+  to { opacity: 0; }
+}
+@keyframes lp-qr-sink {
+  to { opacity: 0; transform: translateY(12px) scale(0.96); }
+}
+.lp-qr-now > strong {
+  font-size: 1rem;
+}
+.lp-qr-now > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: #6b675f;
+}
+.lp-qr-actions {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+.lp-qr-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  background: #f2f1ee;
+  color: #17150f;
+  font-size: 0.875rem;
+  font-weight: 700;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.lp-qr-act:active {
+  transform: scale(0.97);
+}
+.lp-qr-act-main {
+  background: #17150f;
+  color: #ffffff;
+}
+.lp-qr-hint {
+  margin: 0.6rem 0 0;
+  font-size: 0.72rem;
+  color: #9a958c;
+}
+@keyframes lp-qr-fade {
+  from { opacity: 0; }
+}
+@keyframes lp-qr-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.94); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-qr-scrim, .lp-qr-sheet, .lp-qr-eyes, .lp-qr-ring, .lp-qr-out, .lp-qr-now, .lp-ps-scrim[data-closing] { animation: none; }
+  .lp-qr-cursor, .lp-qr-label { transition: none; }
+}
+
+/* A sale's "-20%" on a product photo (lib/linkBlocks salePct). */
+.lp-shop-sale {
+  position: absolute;
+  left: 0.5rem;
+  top: 0.5rem;
+  padding: 0.2em 0.6em;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 800;
+  line-height: 1.3;
+  background: #e5484d;
+  color: #fff;
+}
+
+/* ------------------------------------------------------------ product sheet */
+/* LinkProductSheet: a white sheet that rises from the bottom on a phone and
+   sits in the middle on a computer. */
+.lp-ps-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(10, 9, 7, 0.46);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  animation: lp-qr-fade 0.22s ease-out;
+}
+.lp-ps {
+  position: relative;
+  width: min(30rem, 100%);
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1.25rem calc(1.25rem + env(safe-area-inset-bottom));
+  border-radius: 28px 28px 0 0;
+  background: #ffffff;
+  color: #17150f;
+  font-size: 15px;
+  box-shadow: 0 -20px 60px -20px rgba(0, 0, 0, 0.4);
+  animation: lp-ps-up 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (min-width: 640px) {
+  .lp-ps-scrim {
+    align-items: center;
+    padding: 1.5rem;
+  }
+  .lp-ps {
+    border-radius: 28px;
+    animation-name: lp-qr-in;
+  }
+}
+.lp-ps-grip {
+  display: grid;
+  place-items: center;
+  height: 1.6rem;
+  cursor: grab;
+  touch-action: none;
+}
+.lp-ps-grip > span {
+  width: 2.5rem;
+  height: 0.3rem;
+  border-radius: 999px;
+  background: #dedbd4;
+}
+.lp-ps-tools {
+  position: absolute;
+  top: 1.6rem;
+  right: 1.25rem;
+  z-index: 1;
+  display: flex;
+  gap: 0.4rem;
+}
+.lp-ps-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #17150f;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  transition: transform 0.15s ease;
+}
+.lp-ps-icon:active {
+  transform: scale(0.92);
+}
+.lp-ps-pic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #f2f1ee;
+}
+.lp-ps-pic > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-ps-pic > span {
+  font-size: 4rem;
+  font-weight: 800;
+  opacity: 0.25;
+}
+.lp-ps-badge {
+  position: absolute;
+  left: 0.75rem;
+  top: 0.75rem;
+  padding: 0.25em 0.7em;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-style: normal;
+  font-weight: 800;
+  background: #e5484d;
+  color: #fff;
+}
+.lp-ps-badge-sold {
+  background: rgba(0, 0, 0, 0.7);
+}
+.lp-ps-title {
+  margin: 1rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.lp-ps-by {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  color: #6b675f;
+}
+.lp-ps-by > img,
+.lp-ps-by > span {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  object-fit: cover;
+  background: #e7e5e0;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #17150f;
+}
+.lp-ps-price {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 0.75rem 0 0;
+}
+.lp-ps-price > strong {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.lp-ps-price > s {
+  color: #9a958c;
+}
+.lp-ps-buy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 3.25rem;
+  margin-top: 1rem;
+  border-radius: 999px;
+  background: var(--lp-accent, #17150f);
+  color: var(--lp-accent-fg, #fff);
+  font-size: 1rem;
+  font-weight: 800;
+  text-decoration: none;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.lp-ps-buy:hover {
+  filter: brightness(0.96);
+}
+.lp-ps-buy:active {
+  transform: scale(0.98);
+}
+.lp-ps-buy[data-off] {
+  background: #e7e5e0;
+  color: #9a958c;
+}
+.lp-ps-desc {
+  margin-top: 1rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #3d3a33;
+}
+.lp-ps-desc > p {
+  margin: 0;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lp-ps-desc > p[data-open] {
+  display: block;
+}
+.lp-ps-desc > button {
+  margin-top: 0.35rem;
+  font-weight: 700;
+  text-decoration: underline;
+  color: #17150f;
+}
+@keyframes lp-ps-up {
+  from { transform: translateY(100%); }
+}
+.lp-ps-scrim[data-closing] {
+  animation: lp-qr-fade-out 0.24s ease-in forwards;
+}
+.lp-ps[data-closing] {
+  transform: translateY(105%);
+  transition: transform 0.24s cubic-bezier(0.4, 0, 1, 1);
+}
+@media (min-width: 640px) {
+  .lp-ps[data-closing] {
+    transform: translateY(16px) scale(0.96);
+    opacity: 0;
+    transition: transform 0.2s ease-in, opacity 0.2s ease-in;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-ps-scrim, .lp-ps { animation: none; }
+}
