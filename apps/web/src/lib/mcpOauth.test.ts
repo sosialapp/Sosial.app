@@ -35,14 +35,14 @@ describe('redirect URIs', () => {
 
 describe('metadata', () => {
   it('advertises PKCE S256 and public clients', () => {
-    const m = authorizationServerMetadata('https://sosial.app');
+    const m = authorizationServerMetadata('https://example.com');
     expect(m.code_challenge_methods_supported).toEqual(['S256']);
     expect(m.token_endpoint_auth_methods_supported).toEqual(['none']);
-    expect(m.registration_endpoint).toBe('https://sosial.app/api/mcp-oauth/register');
+    expect(m.registration_endpoint).toBe('https://example.com/api/mcp-oauth/register');
   });
   it('points the 401 challenge at the path-suffixed resource document', () => {
-    expect(wwwAuthenticate('https://sosial.app')).toBe(
-      'Bearer resource_metadata="https://sosial.app/.well-known/oauth-protected-resource/api/mcp"',
+    expect(wwwAuthenticate('https://example.com')).toBe(
+      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/api/mcp"',
     );
   });
 });

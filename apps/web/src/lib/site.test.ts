@@ -10,20 +10,20 @@ describe('publicOrigin', () => {
 
   it('uses the proxy host, never the container bind address', () => {
     const r = req('https://0.0.0.0:3000/api/oauth/start', {
-      'x-forwarded-host': 'sosial.app',
+      'x-forwarded-host': 'example.com',
       'x-forwarded-proto': 'https',
       host: '0.0.0.0:3000',
     });
-    expect(publicOrigin(r)).toBe('https://sosial.app');
+    expect(publicOrigin(r)).toBe('https://example.com');
   });
 
   it('falls back to the Host header', () => {
-    expect(publicOrigin(req('https://0.0.0.0:3000/x', { host: 'sosial.app' }))).toBe('https://sosial.app');
+    expect(publicOrigin(req('https://0.0.0.0:3000/x', { host: 'example.com' }))).toBe('https://example.com');
   });
 
   it('falls back to NEXT_PUBLIC_SITE_URL when only the bind address is known', () => {
-    process.env.NEXT_PUBLIC_SITE_URL = 'https://sosial.app/';
-    expect(publicOrigin(req('https://0.0.0.0:3000/x', { host: '0.0.0.0:3000' }))).toBe('https://sosial.app');
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://example.com/';
+    expect(publicOrigin(req('https://0.0.0.0:3000/x', { host: '0.0.0.0:3000' }))).toBe('https://example.com');
   });
 
   it('keeps localhost in development', () => {

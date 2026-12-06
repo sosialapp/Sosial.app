@@ -22,13 +22,13 @@ describe('legacyToTipTap', () => {
 
   it('links become link marks, lists group, tables keep headers', () => {
     const doc = legacyToTipTap([
-      { t: 'p', c: 'See [Sosial](https://sosial.app/about) today' },
+      { t: 'p', c: 'See [Sosial](https://example.com/about) today' },
       { t: 'ul', c: ['one', 'two'] },
       { t: 'table', c: [['A', 'B'], ['1', '2']], head: true },
     ]);
     expect(doc.content[0].content?.[1]?.marks?.[0]).toMatchObject({
       type: 'link',
-      attrs: { href: 'https://sosial.app/about' },
+      attrs: { href: 'https://example.com/about' },
     });
     expect(doc.content[1]).toMatchObject({ type: 'bulletList' });
     expect(doc.content[1].content).toHaveLength(2);

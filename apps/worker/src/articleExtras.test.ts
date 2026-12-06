@@ -3,9 +3,9 @@ import { articleExtras } from './articleExtras';
 
 describe('articleExtras', () => {
   it('keeps a valid slug, https canonical and clean tags', () => {
-    expect(articleExtras({ slug: 'top-5-songs-2026', canonical_url: 'https://blog.sosial.app/top-5', tags: ['Instagram', 'social media', 'a', 'reels', 'tiktok', 'x1', 'extra'] })).toEqual({
+    expect(articleExtras({ slug: 'top-5-songs-2026', canonical_url: 'https://blog.example.com/top-5', tags: ['Instagram', 'social media', 'a', 'reels', 'tiktok', 'x1', 'extra'] })).toEqual({
       slug: 'top-5-songs-2026',
-      canonicalUrl: 'https://blog.sosial.app/top-5',
+      canonicalUrl: 'https://blog.example.com/top-5',
       tags: ['instagram', 'socialmedia', 'reels', 'tiktok', 'x1'],
     });
   });

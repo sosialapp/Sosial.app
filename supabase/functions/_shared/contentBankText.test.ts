@@ -18,7 +18,7 @@ test("checkPublicUrl blocks anything that could reach the server's own network",
 });
 
 test("checkPublicUrl allows public pages and drops the fragment", () => {
-  for (const u of ["https://sosial.app/pricing", "http://example.com/a?b=1", "https://8.8.8.8/"]) {
+  for (const u of ["https://example.com/pricing", "http://example.com/a?b=1", "https://8.8.8.8/"]) {
     assert.equal(checkPublicUrl(u).ok, true, u);
   }
   const c = checkPublicUrl("https://example.com/a#frag");

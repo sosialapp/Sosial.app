@@ -11,13 +11,13 @@ describe('callbackUrl', () => {
   });
 
   it('prefers NEXT_PUBLIC_SITE_URL when set', () => {
-    process.env.NEXT_PUBLIC_SITE_URL = 'https://sosial.app';
-    expect(callbackUrl('http://localhost:3000')).toBe('https://sosial.app/auth/callback');
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://example.com';
+    expect(callbackUrl('http://localhost:3000')).toBe('https://example.com/auth/callback');
   });
 
   it('trims trailing slashes and whitespace', () => {
-    process.env.NEXT_PUBLIC_SITE_URL = '  https://sosial.app/  ';
-    expect(callbackUrl('http://localhost:3000')).toBe('https://sosial.app/auth/callback');
+    process.env.NEXT_PUBLIC_SITE_URL = '  https://example.com/  ';
+    expect(callbackUrl('http://localhost:3000')).toBe('https://example.com/auth/callback');
   });
 
   it('ignores a blank site URL', () => {

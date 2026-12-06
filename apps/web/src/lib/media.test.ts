@@ -40,8 +40,8 @@ describe('imageThumb', () => {
 
 describe('mediaThumbUrl', () => {
   it('prefers a client-generated thumb_url verbatim', () => {
-    const out = mediaThumbUrl({ thumb_url: 'https://media.sosial.app/post-media/prod/w/1/thumb.webp' });
-    expect(out).toBe('https://media.sosial.app/post-media/prod/w/1/thumb.webp');
+    const out = mediaThumbUrl({ thumb_url: 'https://media.example.com/post-media/prod/w/1/thumb.webp' });
+    expect(out).toBe('https://media.example.com/post-media/prod/w/1/thumb.webp');
   });
 
   it('derives a thumbnail from a signed R2 image URL', () => {

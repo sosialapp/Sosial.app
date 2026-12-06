@@ -16,15 +16,15 @@ describe('QR wheel', () => {
 
   it('draws the page first, then the picked links that still exist', () => {
     const blocks = [block(1), block(2, { kind: 'header', url: null }), block(3, { url: 'https://instagram.com/maya', title: '' })];
-    expect(qrItems([id(1), id(2), id(3), id(9)], blocks, 'https://sosial.app/@maya').map((i) => [i.label, i.brand])).toEqual([
+    expect(qrItems([id(1), id(2), id(3), id(9)], blocks, 'https://example.com/@maya').map((i) => [i.label, i.brand])).toEqual([
       ['My page', null],
       ['Link 1', null],
       ['Instagram', 'instagram'],
     ]);
-    expect(qrItems(undefined, blocks, 'https://sosial.app/@maya', 'Maya')).toEqual([{ id: 'page', label: 'Maya', url: 'https://sosial.app/@maya', brand: null }]);
+    expect(qrItems(undefined, blocks, 'https://example.com/@maya', 'Maya')).toEqual([{ id: 'page', label: 'Maya', url: 'https://example.com/@maya', brand: null }]);
     // The page turned off: only the links, and nothing at all when none are picked.
-    expect(qrItems([id(1)], blocks, 'https://sosial.app/@maya', 'Maya', { page: false }).map((i) => i.id)).toEqual([id(1)]);
-    expect(qrItems(undefined, blocks, 'https://sosial.app/@maya', 'Maya', { page: false })).toEqual([]);
+    expect(qrItems([id(1)], blocks, 'https://example.com/@maya', 'Maya', { page: false }).map((i) => i.id)).toEqual([id(1)]);
+    expect(qrItems(undefined, blocks, 'https://example.com/@maya', 'Maya', { page: false })).toEqual([]);
   });
 
   it('orders the slices: the page where it was placed, else first, at most six', () => {
@@ -65,8 +65,8 @@ describe('QR wheel', () => {
   });
 
   it('clears a square in the middle for the logo, with the highest error correction', () => {
-    const plain = qrSoftLayers('https://sosial.app/@maya');
-    const withLogo = qrSoftLayers('https://sosial.app/@maya', 7, true);
+    const plain = qrSoftLayers('https://example.com/@maya');
+    const withLogo = qrSoftLayers('https://example.com/@maya', 7, true);
     expect(plain.hole).toBe(0);
     expect(withLogo.hole % 2).toBe(1);
     expect(withLogo.hole).toBeGreaterThanOrEqual(5);
@@ -88,7 +88,7 @@ describe('QR wheel', () => {
 
   it('shortens long names and draws a square code', () => {
     expect(sliceLabel('My online store front')).toBe('My online s…');
-    const q = qrPath('https://sosial.app/@maya');
+    const q = qrPath('https://example.com/@maya');
     expect(q.n).toBeGreaterThanOrEqual(21);
     expect(q.d.startsWith('M0 0h7')).toBe(true); // the top-left finder pattern
   });
@@ -97,8 +97,8 @@ describe('QR wheel', () => {
 describe('soft QR', () => {
   it('draws the three eyes as rings and the rest as dots', async () => {
     const { qrSoftPath, qrPath } = await import('./linkQr');
-    const soft = qrSoftPath('https://sosial.app/@maya');
-    expect(soft.n).toBe(qrPath('https://sosial.app/@maya').n);
+    const soft = qrSoftPath('https://example.com/@maya');
+    expect(soft.n).toBe(qrPath('https://example.com/@maya').n);
     // 3 eyes × 3 rounded rects, then one per remaining dark module
     expect(soft.d.match(/z/g)!.length).toBeGreaterThan(9);
     expect(soft.d.startsWith('M2.2 0')).toBe(true);
@@ -108,9 +108,9 @@ describe('soft QR', () => {
 describe('soft QR layers', () => {
   it('splits the dots into rings from the middle out, same picture as the flat path', async () => {
     const { qrSoftLayers, qrSoftPath } = await import('./linkQr');
-    const l = qrSoftLayers('https://sosial.app/@maya');
+    const l = qrSoftLayers('https://example.com/@maya');
     expect(l.rings).toHaveLength(7);
     expect(l.rings.every((r) => r.length > 0)).toBe(true);
-    expect(l.eyes + l.rings.join('')).toBe(qrSoftPath('https://sosial.app/@maya').d);
+    expect(l.eyes + l.rings.join('')).toBe(qrSoftPath('https://example.com/@maya').d);
   });
 });

@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 const request = (cookie?: string) =>
-  new Request('https://sosial.app/auth/callback', { headers: cookie ? { cookie } : {} });
+  new Request('https://example.com/auth/callback', { headers: cookie ? { cookie } : {} });
 
 describe('Turnstile human cookie', () => {
   it('accepts a freshly signed cookie', () => {

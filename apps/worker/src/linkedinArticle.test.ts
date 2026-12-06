@@ -3,8 +3,8 @@ import { linkArticle } from './linkedin';
 
 describe('linkArticle', () => {
   it('builds the card from the link and the post title', () => {
-    expect(linkArticle({ linkUrl: ' https://sosial.app/blog/x ' }, 'My post')).toEqual({
-      source: 'https://sosial.app/blog/x',
+    expect(linkArticle({ linkUrl: ' https://example.com/blog/x ' }, 'My post')).toEqual({
+      source: 'https://example.com/blog/x',
       title: 'My post',
     });
   });

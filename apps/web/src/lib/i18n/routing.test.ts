@@ -24,10 +24,10 @@ describe('locale routing', () => {
   });
 
   it('lists every locale plus x-default in hreflang', () => {
-    const alt = hreflangAlternates('/pricing', 'https://sosial.app');
-    expect(alt['x-default']).toBe('https://sosial.app/pricing');
-    expect(alt.en).toBe('https://sosial.app/pricing');
-    expect(alt['zh-Hans']).toBe('https://sosial.app/zh/pricing');
+    const alt = hreflangAlternates('/pricing', 'https://example.com');
+    expect(alt['x-default']).toBe('https://example.com/pricing');
+    expect(alt.en).toBe('https://example.com/pricing');
+    expect(alt['zh-Hans']).toBe('https://example.com/zh/pricing');
     expect(Object.keys(alt)).toHaveLength(8);
   });
 });
