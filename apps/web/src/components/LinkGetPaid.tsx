@@ -86,12 +86,12 @@ export default function LinkGetPaid() {
     setBusy(false);
   };
 
-  if (!status) return <div className="mt-4 h-24 animate-pulse rounded-2xl bg-surface" aria-hidden="true" />;
+  if (!status) return <div className="mb-3 h-24 animate-pulse rounded-2xl bg-surface" aria-hidden="true" />;
   if (status === 'off' || !status.canSell) return null;
   const { seller } = status;
 
   return (
-    <section aria-label="Get paid" className="mt-4 rounded-2xl border border-line p-4">
+    <section aria-label="Get paid" className="mb-3 rounded-2xl border border-line p-4">
       <div className="flex items-start gap-3">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-ink"><CreditCard className="h-5 w-5" aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">

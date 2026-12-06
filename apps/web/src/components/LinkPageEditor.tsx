@@ -2769,6 +2769,33 @@ export default function LinkPageEditor({
     />
   ) : null;
 
+  // Whose page this is and whether the draft is live. Phones show it in the top
+  // bar; wide screens show it over the phone preview (or by the Insights heading).
+  const statusPill = (extra: string) => (
+    <div className={`flex min-w-0 items-center gap-2 rounded-full bg-card py-1 pl-1 pr-3 ${extra}`}>
+      <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-surface">
+        {page.avatar_media_id && images[page.avatar_media_id] ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={images[page.avatar_media_id]} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <span className="text-xs font-extrabold text-ink">{page.handle.charAt(0).toUpperCase()}</span>
+        )}
+      </span>
+      {pages.length > 1 ? (
+        <select aria-label="Link page" value={page.id} onChange={(e) => void switchPage(e.target.value)} className="min-w-0 bg-transparent text-sm font-bold text-ink focus:outline-none">
+          {pages.map((p) => <option key={p.id} value={p.id}>@{p.handle}</option>)}
+        </select>
+      ) : (
+        <span className="max-w-[60%] shrink-0 truncate text-sm font-bold text-ink">@{page.handle}</span>
+      )}
+      <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
+      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${!liveLoaded ? 'bg-line' : dirty ? 'bg-bolt' : 'bg-[#2E9E5B]'}`} />
+      <span className="truncate text-xs font-semibold text-soft" role="status">
+        {!liveLoaded ? 'Checking…' : draftSaving ? 'Saving…' : dirty ? 'Unpublished changes' : 'Everything is live'}
+      </span>
+    </div>
+  );
+
   return (
     <div className="mt-4 pb-24 lg:-mb-14 lg:flex lg:h-[calc(100dvh-7.25rem)] lg:min-h-[38rem] lg:flex-col lg:pb-3">
       {/* Every font, loaded once and in place: a hoisted (precedence) stylesheet
@@ -2777,30 +2804,28 @@ export default function LinkPageEditor({
         <link key={h} rel="stylesheet" href={h} />
       ))}
 
-      {/* Top bar: whose page, whether the draft is live, history and publishing. */}
+      {/* Top bar: the sections (wide screens), history and publishing. Phones
+          keep whose page it is up here; wide screens show it over the phone. */}
       <div className="mb-3 flex flex-wrap items-center gap-2 lg:shrink-0">
-        <div className="flex min-w-0 items-center gap-2 rounded-full bg-card py-1 pl-1 pr-3 max-lg:basis-full">
-          <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-surface">
-            {page.avatar_media_id && images[page.avatar_media_id] ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={images[page.avatar_media_id]} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <span className="text-xs font-extrabold text-ink">{page.handle.charAt(0).toUpperCase()}</span>
-            )}
-          </span>
-          {pages.length > 1 ? (
-            <select aria-label="Link page" value={page.id} onChange={(e) => void switchPage(e.target.value)} className="min-w-0 bg-transparent text-sm font-bold text-ink focus:outline-none">
-              {pages.map((p) => <option key={p.id} value={p.id}>@{p.handle}</option>)}
-            </select>
-          ) : (
-            <span className="max-w-[60%] shrink-0 truncate text-sm font-bold text-ink">@{page.handle}</span>
-          )}
-          <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
-          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${!liveLoaded ? 'bg-line' : dirty ? 'bg-bolt' : 'bg-[#2E9E5B]'}`} />
-          <span className="truncate text-xs font-semibold text-soft" role="status">
-            {!liveLoaded ? 'Checking…' : draftSaving ? 'Saving…' : dirty ? 'Unpublished changes' : 'Everything is live'}
-          </span>
-        </div>
+        <nav aria-label="Editor" className="flex min-w-0 items-center gap-0.5 rounded-full bg-card p-1 ring-1 ring-ink/[0.05] max-lg:hidden">
+          {RAIL.map((r) => {
+            const on = view === r.id;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => goView(r.id)}
+                aria-current={on ? 'page' : undefined}
+                title={r.label}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition xl:px-3 ${on ? 'bg-ink text-card shadow-[0_6px_16px_-6px_rgba(0,0,0,0.5)]' : 'text-soft hover:bg-surface hover:text-ink'}`}
+              >
+                <r.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="max-xl:sr-only">{r.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        {statusPill('max-lg:basis-full lg:hidden')}
         <div className="flex items-center gap-1 rounded-full bg-card p-1 lg:ml-auto">
           <button type="button" onClick={() => void runHistory('undo')} disabled={busy || !history.canUndo} title={history.undoLabel ? `Undo: ${history.undoLabel} (Ctrl+Z)` : 'Nothing to undo'} aria-label="Undo" className="grid h-8 w-8 place-items-center rounded-full text-soft hover:bg-surface hover:text-ink disabled:opacity-35">
             <Undo2 className="h-4 w-4" aria-hidden="true" />
@@ -2852,9 +2877,9 @@ export default function LinkPageEditor({
       ) : null}
       {err ? <p role="alert" className="mb-3 rounded-2xl bg-[#FDF1F0] px-4 py-3 text-sm font-semibold text-[#9F2F2D] dark:bg-[#2A1514] dark:text-[#F2A8A8] lg:shrink-0">{err}</p> : null}
 
-      <div className={`grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] ${wide ? 'lg:grid-cols-[4.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[4.75rem_minmax(20rem,34rem)_minmax(21rem,1fr)]'}`}>
-        {/* The rail: phones get it as a row along the top. */}
-        <nav aria-label="Editor" className="flex gap-0.5 rounded-[1.75rem] bg-card p-1.5 ring-1 ring-ink/[0.05] max-lg:sticky max-lg:top-[4.3rem] max-lg:z-20 lg:min-h-0 lg:flex-col lg:gap-1 lg:overflow-y-auto lg:[scrollbar-width:none]">
+      <div className={`grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] ${wide ? '' : 'lg:grid-cols-[minmax(20rem,36rem)_minmax(21rem,1fr)]'}`}>
+        {/* Phones: the sections as a row that stays at the top. Wide screens have them in the top bar. */}
+        <nav aria-label="Editor" className="sticky top-[4.3rem] z-20 flex gap-0.5 rounded-[1.75rem] bg-card p-1.5 ring-1 ring-ink/[0.05] lg:hidden">
           {RAIL.map((r) => {
             const on = view === r.id;
             return (
@@ -2865,9 +2890,9 @@ export default function LinkPageEditor({
                 aria-current={on ? 'page' : undefined}
                 aria-label={r.label}
                 title={r.label}
-                className={`group flex min-w-0 flex-1 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-[11px] font-semibold transition sm:py-1.5 lg:flex-none lg:px-1 lg:py-2.5 ${on ? 'text-ink' : 'text-soft hover:text-ink'}`}
+                className={`group flex min-w-0 flex-1 flex-col items-center gap-1 rounded-2xl px-0.5 py-1 text-[11px] font-semibold transition sm:py-1.5 ${on ? 'text-ink' : 'text-soft hover:text-ink'}`}
               >
-                <span className={`grid h-8 w-8 place-items-center rounded-xl transition lg:h-9 lg:w-9 ${on ? 'bg-ink text-card shadow-[0_6px_16px_-6px_rgba(0,0,0,0.5)]' : 'group-hover:bg-surface'}`}>
+                <span className={`grid h-8 w-8 place-items-center rounded-xl transition ${on ? 'bg-ink text-card shadow-[0_6px_16px_-6px_rgba(0,0,0,0.5)]' : 'group-hover:bg-surface'}`}>
                   <r.icon className="h-[18px] w-[18px]" aria-hidden="true" />
                 </span>
                 <span className="max-sm:hidden" aria-hidden="true">{r.label}</span>
@@ -2883,7 +2908,7 @@ export default function LinkPageEditor({
         >
           {wide ? (
             <>
-              <PanelHead title="Insights" sub={fullAnalytics ? 'Views, visitors and clicks, without cookies' : 'Views and clicks on your page'} />
+              <PanelHead title="Insights" sub={fullAnalytics ? 'Views, visitors and clicks, without cookies' : 'Views and clicks on your page'} aside={statusPill('max-lg:hidden')} />
               <AnalyticsPanel analytics={analytics} range={range} ranges={ranges} onRange={setRange} blocks={blocks} maxDays={statsDays} canUpgrade={!canHideBranding} full={fullAnalytics} />
             </>
           ) : (
@@ -2897,17 +2922,15 @@ export default function LinkPageEditor({
         {!wide ? (
           <section aria-label="Preview" className={`${mobilePreview ? '' : 'max-lg:hidden'} relative min-w-0 overflow-hidden rounded-[2rem] bg-surface hex-paper lg:flex lg:h-full lg:min-h-0 lg:flex-col`}>
             <div className="flex items-center gap-2 px-4 pt-3 lg:shrink-0">
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-soft shadow-sm">
-                <span className={`h-1.5 w-1.5 rounded-full ${dirty ? 'bg-bolt' : 'bg-[#2E9E5B]'}`} aria-hidden="true" />{dirty ? 'Draft preview' : 'Live'}
-              </span>
-              <span className="ml-auto inline-flex rounded-full bg-card p-1 shadow-sm" role="radiogroup" aria-label="Preview size">
+              {statusPill('shadow-sm max-lg:hidden')}
+              <span className="ml-auto inline-flex shrink-0 rounded-full bg-card p-1 shadow-sm" role="radiogroup" aria-label="Preview size">
                 {([['phone', 'Phone', Smartphone], ['desktop', 'Desktop', MonitorSmartphone]] as const).map(([v, label, Icon]) => (
                   <button key={v} type="button" role="radio" aria-checked={device === v} onClick={() => setDevice(v)} title={label} aria-label={label} className={`grid h-7 w-8 place-items-center rounded-full transition ${device === v ? 'bg-ink text-card' : 'text-soft hover:text-ink'}`}>
                     <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 ))}
               </span>
-              <a href={`/@${page.handle}`} target="_blank" rel="noopener noreferrer" title="Open your page" aria-label="Open your page" className="grid h-9 w-9 place-items-center rounded-full bg-card text-soft shadow-sm hover:text-ink">
+              <a href={`/@${page.handle}`} target="_blank" rel="noopener noreferrer" title="Open your page" aria-label="Open your page" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-card text-soft shadow-sm hover:text-ink">
                 <ExternalLink className="h-4 w-4" aria-hidden="true" />
               </a>
             </div>
