@@ -5,9 +5,12 @@
 //   - within 1 day: bell + push again, plus one email
 //   - a channel dead for 12 h+ that nobody reconnected: one email per outage
 // Every alert is recorded in channel_alerts_sent, so a re-run never repeats it.
+// Email goes through Resend or SMTP (_shared/email.ts); without either, the
+// bell and push alerts still go out.
 // -> { ok, bell, emails, checked }
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { sendEmail as deliver } from "../_shared/email.ts";
 import { channelAlertHtml } from "./email.ts";
 
 const NAMES: Record<string, string> = {
@@ -32,25 +35,11 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-/** Sender for Resend: an address on a domain you verified there, e.g. "Sosial <alerts@example.com>". */
-const FROM = Deno.env.get("EMAIL_FROM") ?? "";
 const SITE = (Deno.env.get("SITE_URL") ?? "").replace(/\/+$/, "");
 
-async function sendEmail(key: string, to: string, subject: string, html: string): Promise<boolean> {
-  if (!key || !FROM || !SITE) return false;
-  try {
-    const r = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to: [to], subject, html }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!r.ok) console.error("[channel-alerts] email failed", r.status, (await r.text()).slice(0, 200));
-    return r.ok;
-  } catch (e) {
-    console.error("[channel-alerts] email failed", e instanceof Error ? e.message : e);
-    return false;
-  }
+/** The email links back to Sosial, so it needs SITE_URL as well as a sender. */
+function sendEmail(to: string, subject: string, html: string): Promise<boolean> {
+  return SITE ? deliver({ to, subject, html }) : Promise.resolve(false);
 }
 
 Deno.serve(async (req) => {
@@ -58,7 +47,6 @@ Deno.serve(async (req) => {
   const token = Deno.env.get("DORMANCY_TOKEN") ?? "";
   if (!token || req.headers.get("Authorization") !== `Bearer ${token}`) return json({ error: "Unauthorized." }, 401);
   const admin = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
-  const resendKey = Deno.env.get("RESEND_API_KEY") ?? "";
 
   const { data, error } = await admin.rpc("channel_alerts_due");
   if (error) return json({ error: error.message }, 500);
@@ -94,7 +82,7 @@ Deno.serve(async (req) => {
       // Email only on the last day: the 7-day heads-up is bell + push.
       if (d.kind === "expiring_1d") {
         for (const r of recipients) {
-          const ok = await sendEmail(resendKey, r.email, `Reconnect ${net} in Sosial by tomorrow`, channelAlertHtml({
+          const ok = await sendEmail(r.email, `Reconnect ${net} in Sosial by tomorrow`, channelAlertHtml({
             site: SITE,
             email: r.email,
             preheader: `${who} needs a quick reconnect to keep posting.`,
@@ -107,7 +95,7 @@ Deno.serve(async (req) => {
       }
     } else {
       for (const r of recipients) {
-        const ok = await sendEmail(resendKey, r.email, `${net} stopped posting in Sosial`, channelAlertHtml({
+        const ok = await sendEmail(r.email, `${net} stopped posting in Sosial`, channelAlertHtml({
           site: SITE,
           email: r.email,
           preheader: `Reconnect ${who} so your scheduled posts go out again.`,

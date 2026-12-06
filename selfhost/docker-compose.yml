@@ -33,7 +33,9 @@ services:
         NEXT_PUBLIC_PRIVACY_URL: ${PRIVACY_URL:-}
         NEXT_PUBLIC_TERMS_URL: ${TERMS_URL:-}
         NEXT_PUBLIC_META_APP_ID: ${META_APP_ID:-}
-        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+        NEXT_PUBLIC_CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-turnstile}
+        NEXT_PUBLIC_CAPTCHA_SITE_KEY: ${CAPTCHA_SITE_KEY:-}
+        S3_ENDPOINT: ${S3_ENDPOINT:-}
     restart: unless-stopped
     ports:
       # Put a reverse proxy with HTTPS (Caddy, nginx, Traefik) in front.
@@ -57,8 +59,8 @@ services:
       STRIPE_PRICE_BUSINESS_MONTHLY: ${STRIPE_PRICE_BUSINESS_MONTHLY:-}
       STRIPE_PRICE_BUSINESS_ANNUAL: ${STRIPE_PRICE_BUSINESS_ANNUAL:-}
       STRIPE_PRICE_ULTIMATE_LIFETIME: ${STRIPE_PRICE_ULTIMATE_LIFETIME:-}
-      # Optional Cloudflare Turnstile bot check on sign-up.
-      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      # Optional bot check on sign-up (Turnstile or hCaptcha).
+      CAPTCHA_SECRET_KEY: ${CAPTCHA_SECRET_KEY:-}
       # Shared with the renderer; only it may open /render/design.
       SOSIAL_RENDER_KEY: ${SOSIAL_RENDER_KEY:-}
       # Workspaces can plug in their own OpenAI / Anthropic / Gemini /
@@ -66,11 +68,12 @@ services:
       AI_BYO_ENABLED: ${AI_BYO_ENABLED:-1}
       AI_ALLOW_CUSTOM_BASE_URL: ${AI_ALLOW_CUSTOM_BASE_URL:-0}
       LINK_STATS_SALT: ${LINK_STATS_SALT:-}
-      # Optional: files sold on link pages and media in R2 / S3-compatible storage.
-      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
-      R2_BUCKET: ${R2_BUCKET:-}
+      # Media storage (any S3-compatible service): files sold on link pages.
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-}
       MEDIA_ENV: ${MEDIA_ENV:-prod}
     volumes:
       - web-next-cache:/app/.next/cache
@@ -100,7 +103,6 @@ services:
       WORKER_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       WORKER_SITE_URL: ${SITE_URL}
       INBOX_COPILOT_TOKEN: ${INBOX_COPILOT_TOKEN:-}
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-supabase}
       # Platform apps the worker refreshes tokens for (leave unused ones empty).
       YT_CLIENT_ID: ${YT_CLIENT_ID:-}
       YT_CLIENT_SECRET: ${YT_CLIENT_SECRET:-}
@@ -111,11 +113,12 @@ services:
       LI_CLIENT_SECRET: ${LI_CLIENT_SECRET:-}
       PIN_CLIENT_ID: ${PIN_CLIENT_ID:-}
       PIN_CLIENT_SECRET: ${PIN_CLIENT_SECRET:-}
-      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
-      R2_BUCKET: ${R2_BUCKET:-}
-      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      # Media storage: reads it first, then the Supabase Storage buckets.
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-}
       MEDIA_ENV: ${MEDIA_ENV:-prod}
       WORKER_POLL_MS: ${WORKER_POLL_MS:-2000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}

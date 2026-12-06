@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
-import { humanCookie } from '@/lib/turnstile';
+import { CAPTCHA_VERIFY_URL, captchaProvider, captchaSecret, humanCookie } from '@/lib/turnstile';
 
 export const runtime = 'nodejs';
 
 /**
- * Verify a Cloudflare Turnstile token, server-side. On success a short-lived
+ * Verify a bot-check token (Cloudflare Turnstile or hCaptcha), server-side. On success a short-lived
  * signed cookie lets the Google OAuth callback confirm that this browser
  * solved the check. Without the secret the endpoint is a no-op so a deployment
  * without keys keeps working.
  */
 export async function POST(request: Request) {
-  const secret = process.env.TURNSTILE_SECRET_KEY;
+  const secret = captchaSecret();
   if (!secret) return NextResponse.json({ ok: true, disabled: true });
 
   const body = (await request.json().catch(() => null)) as { token?: unknown } | null;
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
   let result: { success?: boolean; action?: string } = {};
   try {
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    const res = await fetch(CAPTCHA_VERIFY_URL[captchaProvider()], {
       method: 'POST',
       body: form,
       cache: 'no-store',

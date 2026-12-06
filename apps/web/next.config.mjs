@@ -12,6 +12,16 @@ const SUPABASE_HOST = (() => {
   }
 })();
 
+/** The media store's host (S3_ENDPOINT, or R2 when only R2_ACCOUNT_ID is set). */
+const S3_IMAGE_PATTERN = (() => {
+  try {
+    const u = new URL(process.env.S3_ENDPOINT || '');
+    return { protocol: u.protocol.replace(':', ''), hostname: u.hostname, ...(u.port ? { port: u.port } : {}) };
+  } catch {
+    return null;
+  }
+})();
+
 /**
  * Content-Security-Policy. What it buys:
  *  - scripts only from this origin (no injected <script src=evil>), no
@@ -47,13 +57,13 @@ const CSP = [
   "default-src 'self'",
   // static.cloudflareinsights.com: Cloudflare injects its Web Analytics
   // beacon into every page at the edge.
-  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com ${GOOGLE_TAG_SCRIPT.join(' ')}${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com https://js.hcaptcha.com https://*.hcaptcha.com ${GOOGLE_TAG_SCRIPT.join(' ')}${isDev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.hcaptcha.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   `connect-src 'self' https: wss: blob: data:${isDev ? ' ws: http://localhost:* http://127.0.0.1:*' : ''}`,
-  "frame-src 'self' https://challenges.cloudflare.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://open.spotify.com https://w.soundcloud.com https://embed.music.apple.com https://www.tiktok.com https://www.instagram.com https://assets.pinterest.com https://td.doubleclick.net https://www.google.com https://www.googletagmanager.com",
+  "frame-src 'self' https://challenges.cloudflare.com https://*.hcaptcha.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://open.spotify.com https://w.soundcloud.com https://embed.music.apple.com https://www.tiktok.com https://www.instagram.com https://assets.pinterest.com https://td.doubleclick.net https://www.google.com https://www.googletagmanager.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",
@@ -79,8 +89,9 @@ const nextConfig = {
     // two days, so repeat visits reuse the same resized AVIF/WebP.
     minimumCacheTTL: 60 * 60 * 24 * 7,
     remotePatterns: [
-      // Link-page media: signed R2 / S3 objects and Supabase Storage.
+      // Link-page media: signed objects from the media store and Supabase Storage.
       { protocol: 'https', hostname: '**.r2.cloudflarestorage.com' },
+      ...(S3_IMAGE_PATTERN ? [S3_IMAGE_PATTERN] : []),
       ...(SUPABASE_HOST ? [{ protocol: 'https', hostname: SUPABASE_HOST, pathname: '/storage/v1/**' }] : []),
     ],
   },

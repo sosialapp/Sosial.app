@@ -1,8 +1,8 @@
 /**
- * Direct-to-R2 media upload for the web app.
+ * Direct-to-storage media upload for the web app.
  *
  * Bytes never touch Vercel (4.5 MB body limit) or Supabase: the browser talks
- * to Cloudflare R2 through short-lived presigned URLs minted by the `media`
+ * to the S3-compatible media store through short-lived presigned URLs minted by the `media`
  * edge function. Files ≤100 MB go up in a single PUT; larger videos use S3
  * multipart with bounded concurrency and per-part retries.
  *
@@ -268,8 +268,8 @@ export async function uploadMedia(
           mediaId: init.mediaId,
           partNumbers: [partNumber],
         });
-        const etag = await putWithRetry(urls[0].url, chunk, true);
-        if (!etag) throw new Error('part upload returned no ETag');
+        // No ETag when the store's CORS rules hide it: the edge then lists the parts itself.
+        const etag = (await putWithRetry(urls[0].url, chunk, true)) ?? '';
         onProgress?.((done + 1) / totalParts);
         return { partNumber, etag };
       });

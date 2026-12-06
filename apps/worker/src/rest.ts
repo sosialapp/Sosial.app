@@ -10,12 +10,13 @@ function base(): string {
   return required('WORKER_SUPABASE_URL').replace(/\/+$/, '');
 }
 
-/** Which store reads/deletes prefer. 'supabase' until R2 is provisioned; 'both'
- *  during the dual-write transition; 'r2' after the cutover. Supabase stays as
- *  a read fallback either way, so a legacy object never 404s. */
+/** Which store reads and deletes use. Default 'both': the S3-compatible media
+ *  store first (when it is set up), then the Supabase Storage buckets, so files
+ *  from before the store was set up still load. 'r2' skips Supabase on
+ *  deletes; 'supabase' ignores the media store. */
 function storageBackend(): 'supabase' | 'r2' | 'both' {
-  const v = env('STORAGE_BACKEND', 'supabase');
-  return v === 'r2' || v === 'both' ? v : 'supabase';
+  const v = env('STORAGE_BACKEND', 'both');
+  return v === 'r2' || v === 'supabase' ? v : 'both';
 }
 
 function key(): string {

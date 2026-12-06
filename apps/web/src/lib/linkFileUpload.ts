@@ -65,7 +65,7 @@ export async function uploadSellFile(file: File, onProgress: (p: number) => void
         const { urls } = await call<{ urls: { partNumber: number; url: string }[] }>({ action: 'parts', fileId: init.fileId, partNumbers: [n] });
         const chunk = file.slice((n - 1) * partSize, Math.min(file.size, n * partSize));
         const etag = await putWithRetry(urls[0].url, chunk, (b) => { sent[n] = b; report(); }, signal);
-        if (!etag) throw new Error('Storage didn’t confirm a part. Check the storage CORS settings expose ETag.');
+        // An empty ETag (CORS hides the header) is fine: the server lists the parts.
         parts.push({ partNumber: n, etag });
       }
     };

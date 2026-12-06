@@ -1,13 +1,14 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { presign, type SignInput } from '@/lib/r2Sign';
+import { parseListParts, s3Target, type S3Target } from '@/lib/s3Env';
 import { SELL_FILE_MAX, formatBytes } from '@/lib/linkSelling';
 import type { PlanKey } from '@/lib/billing/plans';
 
 /**
  * Files sold on link pages (p201), server side. The bytes go straight
- * between the browser and Cloudflare R2 on links this module signs; the
- * server only ever handles JSON. Keys live under link-files/ in R2_BUCKET,
+ * between the browser and the S3-compatible store (s3Env) on links this
+ * module signs; the server only ever handles JSON. Keys live under link-files/ in the bucket,
  * private: buyers get a short download link once their payment is checked.
  */
 
@@ -19,32 +20,21 @@ const PUT_TTL = 3600;
 /** How long a buyer's download link works (they can open the thank-you page again for a new one). */
 export const DOWNLOAD_TTL = 3600;
 
-interface R2 {
-  host: string;
-  bucket: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+interface R2 extends S3Target {
   env: string;
 }
 
+/** The file store (any S3-compatible service), or null when none is set up. */
 export function r2(): R2 | null {
-  const accountId = process.env.R2_ACCOUNT_ID ?? '';
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID ?? '';
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY ?? '';
-  if (!accountId || !accessKeyId || !secretAccessKey) return null;
-  return {
-    host: `${accountId}.r2.cloudflarestorage.com`,
-    bucket: process.env.R2_BUCKET || 'sosial-media',
-    accessKeyId,
-    secretAccessKey,
-    env: (process.env.MEDIA_ENV || 'prod').replace(/[^\w-]/g, '') || 'prod',
-  };
+  const target = s3Target();
+  if (!target) return null;
+  return { ...target, env: (process.env.MEDIA_ENV || 'prod').replace(/[^\w-]/g, '') || 'prod' };
 }
 
 export const filesConfigured = () => r2() !== null;
 
 function sign(c: R2, method: SignInput['method'], key: string, query: Record<string, string> = {}, expires = PUT_TTL): string {
-  return presign({ method, host: c.host, path: `/${c.bucket}/${key}`, query, accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: 'auto', expires });
+  return presign({ method, protocol: c.protocol, host: c.host, path: `${c.basePath}/${c.bucket}/${key}`, query, accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, region: c.region, expires });
 }
 
 /** A URL-safe filename for the object key (the real name is kept in the row). */
@@ -127,8 +117,24 @@ export function partUrls(c: R2, row: FileRow, partNumbers: number[]): { partNumb
 }
 
 /** Finish the upload (multipart: stitch the parts), check the size, mark it ready. */
-export async function finishUpload(admin: SupabaseClient, c: R2, row: FileRow, parts: { partNumber: number; etag: string }[]): Promise<void> {
+/** The parts the store holds for an upload (when the browser could not read their ETags). */
+async function listedParts(c: R2, key: string, uploadId: string): Promise<{ partNumber: number; etag: string }[]> {
+  const out: { partNumber: number; etag: string }[] = [];
+  let marker: number | null = null;
+  for (let page = 0; page < 20; page++) {
+    const res = await fetch(sign(c, 'GET', key, { uploadId, ...(marker ? { 'part-number-marker': String(marker) } : {}) }, 300));
+    if (!res.ok) throw new Error('Storage couldn’t list the uploaded parts. Try uploading it again.');
+    const { parts, next } = parseListParts(await res.text());
+    out.push(...parts);
+    if (!next) break;
+    marker = next;
+  }
+  return out;
+}
+
+export async function finishUpload(admin: SupabaseClient, c: R2, row: FileRow, sent: { partNumber: number; etag: string }[]): Promise<void> {
   if (row.upload_id) {
+    const parts = sent.some((p) => !p.etag.replace(/"/g, '')) ? await listedParts(c, row.object_key, row.upload_id) : sent;
     const body = `<CompleteMultipartUpload>${[...parts]
       .sort((a, b) => a.partNumber - b.partNumber)
       .map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${p.etag.replace(/[<>&]/g, '')}</ETag></Part>`)

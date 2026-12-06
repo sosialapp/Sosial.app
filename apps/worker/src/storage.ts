@@ -1,13 +1,14 @@
 /**
- * Cloudflare R2 (S3-compatible) media store, the zero-egress replacement for
- * Supabase Storage. Objects live in ONE bucket (`R2_BUCKET`, default
- * `sosial-media`) under prefixes that mirror the old bucket names:
+ * The media store: any S3-compatible service (Supabase Storage's S3 endpoint,
+ * Cloudflare R2, AWS S3, MinIO, Backblaze B2 ...), set with S3_ENDPOINT,
+ * S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_BUCKET (the older
+ * R2_* names still work). Objects live in ONE bucket (default `sosial-media`)
+ * under prefixes that mirror the old bucket names:
  *   post-media/<storage_path>   (private, presigned GET/PUT)
- *   blog-media/<path>           (public, R2_PUBLIC_URL)
+ *   blog-media/<path>           (public, S3_PUBLIC_URL)
  *
- * The switch is env-driven (`STORAGE_BACKEND`) so it ships safely before the
- * backfill is done: reads prefer R2 when the object is present and fall back to
- * Supabase Storage, which stays read-only until the cutover is complete.
+ * Reads prefer this store and fall back to the Supabase Storage buckets, so
+ * files from before the store was set up still load (rest.ts).
  */
 import { Readable } from 'node:stream';
 import { S3Client, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, AbortMultipartUploadCommand } from '@aws-sdk/client-s3';
@@ -17,21 +18,35 @@ import { env } from './env';
 let client: S3Client | null = null;
 let bucketName = 'sosial-media';
 
-/** True when every R2 credential the worker needs is present. */
+/** S3_ENDPOINT, or the R2 endpoint when only the older R2_ACCOUNT_ID is set. */
+function endpoint(): string {
+  const explicit = env('S3_ENDPOINT').trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  const account = env('R2_ACCOUNT_ID').trim();
+  return account ? `https://${account}.r2.cloudflarestorage.com` : '';
+}
+const accessKeyId = () => env('S3_ACCESS_KEY_ID') || env('R2_ACCESS_KEY_ID');
+const secretAccessKey = () => env('S3_SECRET_ACCESS_KEY') || env('R2_SECRET_ACCESS_KEY');
+
+/** True when the media store is set up (endpoint and both keys). */
 export function r2Configured(): boolean {
-  return Boolean(env('R2_ACCOUNT_ID') && env('R2_ACCESS_KEY_ID') && env('R2_SECRET_ACCESS_KEY'));
+  return Boolean(endpoint() && accessKeyId() && secretAccessKey());
 }
 
 function r2(): S3Client {
   if (!client) {
-    bucketName = env('R2_BUCKET', 'sosial-media');
+    bucketName = env('S3_BUCKET') || env('R2_BUCKET', 'sosial-media');
     client = new S3Client({
-      region: 'auto',
-      endpoint: `https://${env('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com`,
-      credentials: {
-        accessKeyId: env('R2_ACCESS_KEY_ID'),
-        secretAccessKey: env('R2_SECRET_ACCESS_KEY'),
-      },
+      region: env('S3_REGION', 'auto'),
+      endpoint: endpoint(),
+      // <endpoint>/<bucket>/<key>: works on every S3-compatible service,
+      // including ones without per-bucket hostnames (MinIO, Supabase).
+      forcePathStyle: true,
+      // Only send checksums when an operation needs one; several
+      // S3-compatible services reject the SDK's default extra checksums.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+      credentials: { accessKeyId: accessKeyId(), secretAccessKey: secretAccessKey() },
     });
   }
   return client;
@@ -44,7 +59,7 @@ export function r2Key(bucket: string, path: string): string {
 
 /** Public URL for a public-prefix object (blog media, thumbnails). */
 export function r2PublicUrl(key: string): string {
-  const base = env('R2_PUBLIC_URL').replace(/\/+$/, '');
+  const base = (env('S3_PUBLIC_URL') || env('R2_PUBLIC_URL')).replace(/\/+$/, '');
   return base ? `${base}/${key}` : '';
 }
 

@@ -1,8 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
 
 /**
- * AWS Signature V4 query signing (presigned URLs) for Cloudflare R2's S3 API,
- * with no SDK. Pure apart from the clock, so tests can pin the date and check
+ * AWS Signature V4 query signing (presigned URLs) for any S3-compatible
+ * service (Supabase Storage, R2, AWS S3, MinIO ...), with no SDK. Pure apart from the clock, so tests can pin the date and check
  * it against Amazon's published example.
  *
  * Only `host` is signed and the payload is UNSIGNED-PAYLOAD, so a browser can
@@ -12,6 +12,9 @@ import { createHash, createHmac } from 'node:crypto';
 
 export interface SignInput {
   method: 'GET' | 'PUT' | 'POST' | 'DELETE' | 'HEAD';
+  /** Defaults to https. */
+  protocol?: 'http:' | 'https:';
+  /** host[:port] */
   host: string;
   /** The path after the host, starting with '/', not yet encoded. */
   path: string;
@@ -53,5 +56,5 @@ export function presign(i: SignInput): string {
   const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonical)].join('\n');
   const key = hmac(hmac(hmac(hmac(`AWS4${i.secretAccessKey}`, day), i.region), 's3'), 'aws4_request');
   const signature = createHmac('sha256', key).update(toSign, 'utf8').digest('hex');
-  return `https://${i.host}${path}?${query}&X-Amz-Signature=${signature}`;
+  return `${i.protocol ?? 'https:'}//${i.host}${path}?${query}&X-Amz-Signature=${signature}`;
 }

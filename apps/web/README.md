@@ -19,8 +19,9 @@ Google sign-in needs the Google provider enabled in Supabase (Auth > Providers).
 Everything comes from the environment; see `.env.example` and `src/lib/instance.ts`.
 
 - `NEXT_PUBLIC_*` values are inlined at build time, so changing one needs a rebuild.
-- `SUPABASE_SERVICE_ROLE_KEY`, Stripe and Resend keys are server-only runtime values.
-- Optional bot check: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (Cloudflare Turnstile) guard sign-up and Google sign-in. With either missing the check is off.
+- `SUPABASE_SERVICE_ROLE_KEY`, Stripe keys and the `S3_*` storage keys are server-only runtime values.
+- Files sold on link pages live in the media store: `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET` (any S3-compatible service, Supabase Storage included). `S3_ENDPOINT` is also read at build time so `next/image` accepts its host.
+- Optional bot check: `NEXT_PUBLIC_CAPTCHA_PROVIDER` (`turnstile` or `hcaptcha`), `NEXT_PUBLIC_CAPTCHA_SITE_KEY` and `CAPTCHA_SECRET_KEY` guard sign-up and Google sign-in. With either key missing the check is off.
 
 ## Deploy
 

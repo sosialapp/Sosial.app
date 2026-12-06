@@ -1,7 +1,7 @@
-// media · direct-to-R2 upload lifecycle + presign for the Sosial apps.
+// media · direct-to-storage upload lifecycle + presign for the Sosial apps.
 //
-// Replaces r2-presign. Media never passes through Supabase Storage or Vercel:
-// the browser/native app uploads straight to Cloudflare R2 with short-lived
+// Media never passes through this function or the web server:
+// the browser/native app uploads straight to the S3-compatible store with short-lived
 // presigned URLs. This function only ever sees JSON metadata.
 //
 // POST { action: ... }  (Authorization: Bearer <user JWT>)
@@ -23,8 +23,11 @@
 //
 // Object keys: post-media/<MEDIA_ENV>/<workspace_id>/<media_id>/<safe_filename>
 // Private (presigned). blog-media/<path> is public and app-admin-only.
-// Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-// R2_BUCKET (default sosial-media), R2_PUBLIC_URL, MEDIA_ENV (default prod).
+// Secrets: the media store, any S3-compatible service (Supabase Storage's
+// S3 endpoint, Cloudflare R2, AWS S3, MinIO ...): S3_ENDPOINT, S3_REGION
+// (default auto), S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET (default
+// sosial-media), S3_PUBLIC_URL; MEDIA_ENV (default prod). The older R2_* names
+// still work (R2_ACCOUNT_ID stands for the R2 endpoint).
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -101,15 +104,19 @@ serve(async (req: Request): Promise<Response> => {
   const supaUrl = Deno.env.get("SUPABASE_URL") ?? Deno.env.get("SB_URL") ?? "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SB_PUBLISHABLE_KEY") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SB_SECRET_KEY") ?? "";
-  const accountId = Deno.env.get("R2_ACCOUNT_ID") ?? "";
-  const accessKeyId = Deno.env.get("R2_ACCESS_KEY_ID") ?? "";
-  const secretAccessKey = Deno.env.get("R2_SECRET_ACCESS_KEY") ?? "";
-  const r2Bucket = Deno.env.get("R2_BUCKET") ?? "sosial-media";
-  const publicBase = (Deno.env.get("R2_PUBLIC_URL") ?? "").replace(/\/+$/, "");
+  const setting = (name: string) => (Deno.env.get(`S3_${name}`) || Deno.env.get(`R2_${name}`) || "").trim();
+  const accountId = (Deno.env.get("R2_ACCOUNT_ID") ?? "").trim();
+  const endpoint = (Deno.env.get("S3_ENDPOINT") ?? "").trim().replace(/\/+$/, "") ||
+    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
+  const region = (Deno.env.get("S3_REGION") ?? "").trim() || "auto";
+  const accessKeyId = setting("ACCESS_KEY_ID");
+  const secretAccessKey = setting("SECRET_ACCESS_KEY");
+  const r2Bucket = setting("BUCKET") || "sosial-media";
+  const publicBase = setting("PUBLIC_URL").replace(/\/+$/, "");
   const mediaEnv = (Deno.env.get("MEDIA_ENV") ?? "prod").replace(/[^\w-]/g, "") || "prod";
   if (!supaUrl || !anonKey || !serviceKey) return bad("Function misconfigured, missing Supabase env.", 500);
-  if (!accountId || !accessKeyId || !secretAccessKey) {
-    return bad("Function misconfigured, missing R2 env.", 500);
+  if (!endpoint || !accessKeyId || !secretAccessKey) {
+    return bad("Media storage is not set up: set S3_ENDPOINT, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (SELF_HOSTING.md, Storage).", 500);
   }
 
   let body: Record<string, unknown>;
@@ -146,11 +153,10 @@ serve(async (req: Request): Promise<Response> => {
   // writes are authorized explicitly by the checks below.
   const admin = createClient(supaUrl, serviceKey, { auth: { persistSession: false } });
 
-  const aws = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
-  const endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
-  // URL path layout: <endpoint>/<real bucket>/<logical prefix>/<path>. The
-  // first path segment is the BUCKET NAME to R2, the logical bucket
-  // (post-media/blog-media) is a prefix inside R2_BUCKET, never the bucket.
+  const aws = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region });
+  // URL path layout: <endpoint>/<real bucket>/<logical prefix>/<path> (path
+  // style, which every S3-compatible service accepts). The logical bucket
+  // (post-media/blog-media) is a prefix inside S3_BUCKET, never the bucket.
   const objectUrl = (bucket: string, path: string) => `${endpoint}/${r2Bucket}/${bucket}/${path}`;
 
   const expiresIn = (v: unknown, max: number) => {
@@ -271,10 +277,10 @@ serve(async (req: Request): Promise<Response> => {
         method: "POST",
         headers: { "content-type": contentType },
       });
-      if (!createRes.ok) return bad(`R2 create upload failed (${createRes.status}).`, 502);
+      if (!createRes.ok) return bad(`Storage create upload failed (${createRes.status}).`, 502);
       const xml = await createRes.text();
       const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(xml)?.[1];
-      if (!uploadId) return bad("R2 did not return an UploadId.", 502);
+      if (!uploadId) return bad("Storage did not return an UploadId.", 502);
 
       await admin.from("media_assets").update({ upload_id: uploadId }).eq("id", mediaId);
       await admin.from("media_uploads").insert({
@@ -337,9 +343,30 @@ serve(async (req: Request): Promise<Response> => {
         .from("media_uploads").select("upload_id,total_parts,parts").eq("media_id", mediaId).maybeSingle();
 
       if (upload) {
-        const parts = Array.isArray(body["parts"]) && body["parts"].length
+        const uploadUrl = `${objectUrl("post-media", storagePath)}?uploadId=${encodeURIComponent(String(upload.upload_id))}`;
+        let parts = Array.isArray(body["parts"]) && body["parts"].length
           ? (body["parts"] as Record<string, unknown>[])
           : (upload.parts as Record<string, unknown>[]);
+        // Browsers only see a part's ETag when the store's CORS rules expose
+        // it. Without them, ask the store which parts it holds (ListParts).
+        if (parts && parts.some((p) => !String(p["etag"] ?? "").replace(/"/g, ""))) {
+          const listed: Record<string, unknown>[] = [];
+          let marker = "";
+          for (let page = 0; page < 20; page++) {
+            const lRes = await aws.fetch(`${uploadUrl}${marker ? `&part-number-marker=${marker}` : ""}`);
+            if (!lRes.ok) return bad(`Storage could not list the uploaded parts (${lRes.status}).`, 502);
+            const xml = await lRes.text();
+            for (const m of xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)) {
+              const n = /<PartNumber>(\d+)<\/PartNumber>/.exec(m[1])?.[1];
+              const e = /<ETag>([^<]*)<\/ETag>/.exec(m[1])?.[1];
+              if (n && e) listed.push({ partNumber: Number(n), etag: e.replace(/&quot;|&#34;/g, '"') });
+            }
+            const next = /<NextPartNumberMarker>(\d+)<\/NextPartNumberMarker>/.exec(xml)?.[1];
+            if (!/<IsTruncated>true<\/IsTruncated>/.test(xml) || !next) break;
+            marker = next;
+          }
+          parts = listed;
+        }
         if (!parts || parts.length !== upload.total_parts) return bad("Not all parts uploaded.", 409);
         const xmlParts = parts
           .slice()
@@ -353,12 +380,12 @@ serve(async (req: Request): Promise<Response> => {
           })
           .join("");
         const completeXml = `<CompleteMultipartUpload>${xmlParts}</CompleteMultipartUpload>`;
-        const cRes = await aws.fetch(`${objectUrl("post-media", storagePath)}?uploadId=${encodeURIComponent(String(upload.upload_id))}`, {
+        const cRes = await aws.fetch(uploadUrl, {
           method: "POST",
           headers: { "content-type": "application/xml" },
           body: completeXml,
         });
-        if (!cRes.ok) return bad(`R2 complete failed (${cRes.status}).`, 502);
+        if (!cRes.ok) return bad(`Storage complete failed (${cRes.status}).`, 502);
         await admin.from("media_uploads").delete().eq("media_id", mediaId);
       } else if (!asset.upload_id) {
         // single PUT path, nothing to complete server-side
@@ -497,7 +524,7 @@ serve(async (req: Request): Promise<Response> => {
       const path = body["path"];
       if (!BUCKETS.has(bucket) || !validPath(path)) return bad("Invalid path.");
       if (bucket !== "blog-media") return bad("Only blog-media is public.");
-      if (!publicBase) return bad("Function misconfigured, missing R2_PUBLIC_URL.", 500);
+      if (!publicBase) return bad("Function misconfigured, missing S3_PUBLIC_URL.", 500);
       if (!(await isAdmin())) return bad("App admins only.", 403);
       return Response.json({ url: `${publicBase}/${bucket}/${path}` }, { headers: CORS });
     }

@@ -26,6 +26,18 @@ You run three containers, **web**, **worker** and **renderer**. Supabase runs ne
 
 Both work the same way with Sosial. You can start on Cloud and move later.
 
+Around Supabase, each outside service is your choice, and most are optional:
+
+| Job | Options |
+|---|---|
+| Media storage (needed for uploads) | Supabase Storage itself, or any S3-compatible service: Cloudflare R2, AWS S3, MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces |
+| Sign-in emails and team invites | Supabase Auth with any SMTP provider |
+| "Reconnect your account" alert emails | Resend or any SMTP provider |
+| AI | Each workspace's own OpenAI, Anthropic, Gemini or OpenRouter key, or an OpenAI-compatible server (Ollama, LM Studio, vLLM) |
+| Bot check on sign-up | Cloudflare Turnstile, hCaptcha, or off |
+| Stock photos | Pexels, Unsplash, or neither |
+| Billing | None (everything unlocked), or your own Stripe account |
+
 ## What you need
 
 - A Linux server (x86_64 or arm64) with Docker and Docker Compose. Build the images there: building on Windows or macOS gives the web image the wrong `sharp` binary.
@@ -81,12 +93,25 @@ It is safe to run again, and you should after every update. It:
 1. generates the internal secrets (`CRON_TOKEN`, `INBOX_COPILOT_TOKEN`, `LINK_STATS_SALT`, `SOSIAL_RENDER_KEY`) into `.env`;
 2. applies the database migrations (`supabase/migrations`: the whole schema, the reference data and the scheduled jobs);
 3. sets the billing mode (every workspace gets every feature unless `SOSIAL_SELF_HOSTED=0`) and points the scheduled jobs at your edge functions;
-4. writes `selfhost/functions.env` and installs the edge functions (Cloud: `supabase secrets set` and `functions deploy`; self-hosted: copied into the Docker stack).
+4. writes `selfhost/functions.env` and installs the edge functions (Cloud: `supabase secrets set` and `functions deploy`; self-hosted: copied into the Docker stack);
+5. self-hosted Supabase only: when `S3_ENDPOINT` is empty, points media storage at Supabase Storage (next section), and when no email is set, copies Supabase's `SMTP_*` settings for the alert emails.
+
+### Media storage
+
+Images and videos go straight from the browser to an S3-compatible store on short-lived signed links; the web server never handles the bytes. Set the `S3_*` values in section 6 of `.env`, then run `./setup.sh` and `docker compose up -d --build`. The store must be reachable from browsers over HTTPS.
+
+- **Supabase Storage (self-hosted Supabase).** Nothing to do: setup fills in `S3_ENDPOINT=https://db.example.com/storage/v1/s3` and the keys from Supabase's `docker/.env` (`REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET`). Replace those two keys with your own random values before you start (the example ones are public). Supabase limits each file to 50 MB by default; for longer videos raise `FILE_SIZE_LIMIT` on its `storage` service (for example `10737418240` for 10 GB) and run `docker compose up -d storage`.
+- **Supabase Storage (Cloud).** Storage > S3 Configuration: turn on the S3 connection and create an access key. Set `S3_ENDPOINT=https://<project-ref>.supabase.co/storage/v1/s3`, `S3_REGION` to the region shown there, and the key pair. The free plan allows files up to 50 MB; paid plans can raise the limit in Storage settings.
+- **Cloudflare R2.** Create a bucket and an API token with read and write on it. `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `S3_REGION=auto`.
+- **AWS S3.** `S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `S3_REGION=<region>`, keys of an IAM user limited to the bucket.
+- **MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces, Garage.** Their S3 endpoint and region, and an access key for the bucket.
+
+`S3_BUCKET` defaults to `sosial-media`; the database creates that bucket in Supabase Storage, elsewhere create it yourself. Keep the bucket private. For services other than Supabase, add a CORS rule to the bucket that allows `PUT`, `GET` and `HEAD` from your `SITE_URL` with any header; exposing the `ETag` header is optional.
 
 Then do the two one-time steps it prints at the end:
 
 - **Auth URLs.** Site URL `https://social.example.com`, redirect URLs `https://social.example.com/**`. Cloud: Authentication > URL Configuration. Self-hosted: `SITE_URL` and `ADDITIONAL_REDIRECT_URLS` in Supabase's `docker/.env`, then `docker compose up -d auth`.
-- **Email.** Sign-in and confirmation emails come from Supabase Auth. Set up SMTP there (Cloud: Authentication > Emails > SMTP; self-hosted: the `SMTP_*` values in `docker/.env`). The built-in Cloud mailer only sends a few emails an hour. See "Emails" below for the Sosial-styled templates.
+- **Email.** Sign-in, confirmation and team invite emails come from Supabase Auth. Set up SMTP there with any provider (Cloud: Authentication > Emails > SMTP; self-hosted: the `SMTP_*` values in `docker/.env`). The built-in Cloud mailer only sends a few emails an hour. See "Emails" below for the Sosial-styled templates.
 
 ## 4. Start Sosial
 
@@ -122,6 +147,8 @@ The database has a sign-up guard, `public.hook_before_user_created`: it refuses 
 - Self-hosted: on the `auth` service set `GOTRUE_HOOK_BEFORE_USER_CREATED_ENABLED: "true"` and `GOTRUE_HOOK_BEFORE_USER_CREATED_URI: "pg-functions://postgres/public/hook_before_user_created"`, then `docker compose up -d auth`.
 
 The blocked domains are in `public.signup_blocked_domains`; add or remove rows to change the list.
+
+**Bot check.** Sign-up and Google sign-in can ask for a [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) or [hCaptcha](https://www.hcaptcha.com) check. Set `CAPTCHA_PROVIDER` (`turnstile` or `hcaptcha`), `CAPTCHA_SITE_KEY` and `CAPTCHA_SECRET_KEY` in `.env`, then `docker compose up -d --build web`. With either key empty there is no check.
 
 ## 5. Connect social platforms
 
@@ -170,7 +197,9 @@ In Settings > Team > **Your AI key**, an owner or admin pastes a key for OpenAI,
 
 To change the wording, edit `supabase/email-templates/build.mjs` and run `node supabase/email-templates/build.mjs`.
 
-**Team invites and channel alerts** ("reconnect your account") go through [Resend](https://resend.com). Set `RESEND_API_KEY` and `EMAIL_FROM` (an address on a domain you verified in Resend), then run `./setup.sh`. Without them, invites still work by link and alerts still appear in the app.
+**Team invites** are Supabase Auth emails too, so they use the same SMTP. If an invite email can't be sent, the inviter gets the link to share instead.
+
+**Channel alerts** ("reconnect your account") are Sosial's own emails. Set `EMAIL_FROM` and either `RESEND_API_KEY` ([Resend](https://resend.com)) or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` and `SMTP_PASS` (any SMTP provider), then run `./setup.sh`. On self-hosted Supabase, setup copies its SMTP settings when you leave these empty. Supabase Cloud blocks ports 25 and 587 from edge functions, so use port 465 there. Without email, the alerts still appear in the app.
 
 ## Billing (optional)
 
@@ -198,6 +227,7 @@ docker compose up -d --build  # new web and worker
 
 - **Cloud:** daily backups are included on paid Supabase plans. On the free plan, schedule your own `pg_dump "$SUPABASE_DB_URL"`.
 - **Self-hosted:** back up Postgres (`pg_dump`) and the storage volume (`docker/volumes/storage`), and keep copies off the server. Test a restore now and then.
+- **Media in another store** (R2, S3, MinIO ...): use that service's own versioning or replication.
 
 ## What is not included
 
@@ -217,6 +247,10 @@ docker compose up -d --build  # new web and worker
 | Posts stay "scheduled" | Check `docker compose logs worker`. It needs `SUPABASE_SERVICE_ROLE_KEY` and a reachable `SUPABASE_URL`. |
 | Edge functions return 401 on self-hosted Supabase | The override from setup must set `VERIFY_JWT: "false"` on the functions service; rerun `./setup.sh`. |
 | `db push` fails to connect on Cloud | Use the Session pooler connection string; the direct one needs IPv6. |
+| "Media storage is not set up" on upload | Set the `S3_*` values (see "Media storage") and rerun `./setup.sh`. |
+| Uploads fail with a CORS or network error | Add the bucket CORS rule from "Media storage", and check that `S3_ENDPOINT` opens over HTTPS from a browser. |
+| `SignatureDoesNotMatch` from storage | `S3_REGION` must match the service (Supabase: the `REGION` in its `.env`, or the region its dashboard shows). |
+| Large videos fail on Supabase Storage | Raise its file size limit (see "Media storage"). |
 
 ## License
 

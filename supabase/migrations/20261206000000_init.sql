@@ -13097,6 +13097,10 @@ insert into storage.buckets (id, name, public, file_size_limit) values ('post-me
 insert into storage.buckets (id, name, public, file_size_limit) values ('blog-media', 'blog-media', true, NULL) on conflict (id) do nothing;
 insert into storage.buckets (id, name, public, file_size_limit) values ('report-media', 'report-media', false, NULL) on conflict (id) do nothing;
 insert into storage.buckets (id, name, public, file_size_limit) values ('avatars', 'avatars', false, 5242880) on conflict (id) do nothing;
+-- The media store when it is Supabase Storage itself (S3_ENDPOINT=<SUPABASE_URL>/storage/v1/s3):
+-- post media, thumbnails and files sold on link pages. Private: only the S3
+-- access keys reach it.
+insert into storage.buckets (id, name, public, file_size_limit) values ('sosial-media', 'sosial-media', false, NULL) on conflict (id) do nothing;
 
 -- Storage access rules.
 create policy avatars_owner_read on storage.objects as PERMISSIVE for SELECT to authenticated using (((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)));
