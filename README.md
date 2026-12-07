@@ -102,42 +102,42 @@ You don't need an outside agent to get help. Sosial has AI built in, running on 
   <tr>
     <td width="50%" valign="top">
       <h3>🗓️ Composer, calendar and queue</h3>
+      <img src=".github/assets/feature-publish.webp" width="100%" alt="The Sosial composer, calendar and approval queue">
       Write once, tailor each network, then schedule or post now. Drag posts around a month, week, day or list view.
     </td>
     <td width="50%" valign="top">
       <h3>💬 Unified inbox</h3>
+      <img src=".github/assets/feature-inbox.webp" width="100%" alt="Comments and DMs from several networks in the Sosial inbox">
       Read, reply to and moderate comments from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, X, Bluesky and Mastodon, all in one place. X uses your own X API plan (<a href="SELF_HOSTING.md#x">details</a>).
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>🔗 Profile link</h3>
+      <img src=".github/assets/feature-link.webp" width="100%" alt="Sosial profile link pages in four themes">
       A link-in-bio page at <code>your-domain/@name</code> with themes, blocks, analytics, QR codes and shareable templates.
     </td>
     <td width="50%" valign="top">
       <h3>🛍️ Shop</h3>
+      <img src=".github/assets/feature-shop.webp" width="100%" alt="Products with Buy buttons on a Sosial profile link">
       Sell digital files and products right on a profile link, paid out through Stripe Connect.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>🗂️ Content bank</h3>
+      <img src=".github/assets/feature-bank.webp" width="100%" alt="The Sosial content bank with a brand profile, notes and media">
       Save ideas, notes, links and media. It doubles as the memory your AI and your agents draw on.
     </td>
     <td width="50%" valign="top">
       <h3>👥 Teams</h3>
+      <img src=".github/assets/feature-team.webp" width="100%" alt="Team members, roles and a post waiting for approval">
       Workspaces, roles, per-member channel access and approval flows before anything goes live.
     </td>
   </tr>
 </table>
 
 Everything is unlocked: no plans, no seat limits, no "upgrade to post". Add your own Stripe keys only if you want to sell plans to others.
-
-<!--
-  SCREENSHOTS: add images of the calendar, inbox, profile link and Studio to
-  .github/assets/ and show them here, for example:
-  <p align="center"><img src=".github/assets/inbox.png" width="49%"> <img src=".github/assets/profile-link.png" width="49%"></p>
--->
 
 ## 🌐 Publish everywhere
 
