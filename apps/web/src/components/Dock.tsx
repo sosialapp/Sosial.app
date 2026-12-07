@@ -9,15 +9,16 @@ import {
   CalendarDays,
   ChartColumn,
   CircleUserRound,
+  FileInput,
   Home,
   LayoutGrid,
+  LayoutTemplate,
+  Library,
   Lightbulb,
-  Link2,
   LogOut,
   MessageCircle,
   Palette,
   PenLine,
-  Plus,
   Settings,
   ShoppingBag,
 } from '@/components/icons';
@@ -64,14 +65,19 @@ function useCommunityUnseen(workspaceId: string) {
   return count;
 }
 
+/** The grid menu: the Post hub's other sections, each at its own URL. */
+const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-bank'];
+
 /**
- * Left rail nav: home, calendar, create, automation, quick-add +, community, analytics, profile.
+ * Left rail nav: home, calendar, post, automation, the grid menu, community, analytics, profile.
  * Icons lift to the right on hover (discrete per-item mouseenter, no
- * cursor tracking). The + menu opens to the right of the rail.
+ * cursor tracking). The grid menu (templates, ideas, import, content bank)
+ * opens to the right of the rail. The link page is reached from the masthead
+ * mode switch.
  */
-export default function Dock({ workspaceId, linkPage = false, initialMode = 'social' }: {
+export default function Dock({ workspaceId, initialMode = 'social' }: {
   workspaceId: string;
-  /** Show the Link page entry. */
+  /** @deprecated The link page moved to the masthead mode switch; ignored. */
   linkPage?: boolean;
   /** The last mode used (cookie), for pages both modes share. */
   initialMode?: AppMode;
@@ -82,8 +88,9 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
   const search = useSearchParams();
   const { mode } = useAppMode(initialMode);
   const dockRef = useRef<HTMLDivElement>(null);
-  const [plusOpen, setPlusOpen] = useState(false);
-  const closePlus = () => setPlusOpen(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = () => setMenuOpen(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const ITEMS: DockItem[] = [
     {
@@ -115,11 +122,11 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
       icon: <Bot className="h-6 w-6" aria-hidden="true" />,
     },
     {
-      label: t('dockNewPost'),
-      match: () => false,
+      label: t('dockMenu'),
+      match: (p) => MENU_PATHS.includes(p),
       hero: true,
       popup: true,
-      icon: <Plus className="h-6 w-6" strokeWidth={2.2} aria-hidden="true" />,
+      icon: <LayoutGrid className="h-6 w-6" strokeWidth={2.2} aria-hidden="true" />,
     },
     {
       href: '/community',
@@ -159,35 +166,31 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
   ];
   const items = mode === 'link' ? LINK_ITEMS : ITEMS;
 
-  const PLUS_OPTIONS = [
+  const MENU_OPTIONS = [
     {
-      href: '/post',
-      label: t('dockPost'),
-      desc: t('dockPostDesc'),
-      icon: <PostIcon className="h-4 w-4" />,
+      href: '/post-templates',
+      label: t('hubTabTemplates'),
+      desc: t('dockTemplatesDesc'),
+      icon: <LayoutTemplate className="h-4 w-4" aria-hidden="true" />,
     },
     {
       href: '/post-ideas',
-      label: t('dockIdeas'),
+      label: t('hubTabIdeas'),
       desc: t('dockIdeasDesc'),
       icon: <Lightbulb className="h-4 w-4" aria-hidden="true" />,
     },
     {
-      href: '/post-templates',
-      label: t('dockTemplate'),
-      desc: t('dockTemplateDesc'),
-      icon: <LayoutGrid className="h-4 w-4" aria-hidden="true" />,
+      href: '/post-import',
+      label: t('hubTabImport'),
+      desc: t('dockImportDesc'),
+      icon: <FileInput className="h-4 w-4" aria-hidden="true" />,
     },
-    ...(linkPage
-      ? [
-          {
-            href: '/link-page',
-            label: t('dockLinkPage'),
-            desc: t('dockLinkPageDesc'),
-            icon: <Link2 className="h-4 w-4" aria-hidden="true" />,
-          },
-        ]
-      : []),
+    {
+      href: '/post-bank',
+      label: t('hubTabBank'),
+      desc: t('dockBankDesc'),
+      icon: <Library className="h-4 w-4" aria-hidden="true" />,
+    },
   ];
 
   useEffect(() => {
@@ -231,27 +234,40 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
   }, [mode]);
 
   useEffect(() => {
-    if (!plusOpen) return;
+    if (!menuOpen) return;
+    const links = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    links()[0]?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closePlus();
+      if (e.key === 'Escape') {
+        closeMenu();
+        return;
+      }
+      // Arrow keys walk the menu, like the pill's tabs did.
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const all = links();
+      if (!all.length) return;
+      e.preventDefault();
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      const next = e.key === 'ArrowDown' ? (at + 1) % all.length : (at - 1 + all.length) % all.length;
+      all[next]?.focus();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [plusOpen]);
+  }, [menuOpen]);
 
   useEffect(() => {
-    closePlus();
+    closeMenu();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
   return (
     <nav aria-label="Primary" className="pointer-events-none fixed inset-y-0 left-0 z-40 flex items-center pl-3">
-      {plusOpen ? (
+      {menuOpen ? (
         <button
           type="button"
           aria-hidden="true"
           tabIndex={-1}
-          onClick={closePlus}
+          onClick={closeMenu}
           className="pointer-events-auto fixed inset-0 cursor-default"
         />
       ) : null}
@@ -274,7 +290,9 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
                   item.hero ? 'bg-accent text-on-accent shadow-[0_8px_20px_-8px_rgba(255,198,46,0.8)]' : ''
                 } ${
                   item.hero
-                    ? 'opacity-100'
+                    ? active
+                      ? 'opacity-100 ring-2 ring-accent ring-offset-2 ring-offset-card'
+                      : 'opacity-100'
                     : active
                       ? 'bg-accent-soft opacity-100'
                       : 'opacity-100 group-hover:bg-paper-dim'
@@ -295,27 +313,33 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
               <div key={item.label} data-dock-item className="group relative">
                 <button
                   type="button"
-                  onClick={() => setPlusOpen((v) => !v)}
+                  onClick={() => setMenuOpen((v) => !v)}
                   aria-label={item.label}
                   aria-haspopup="menu"
-                  aria-expanded={plusOpen}
+                  aria-expanded={menuOpen}
+                  aria-current={active ? 'page' : undefined}
+                  data-tour="dock-menu"
                   className="group block"
                 >
                   {tile}
                 </button>
-                {plusOpen ? (
+                {menuOpen ? (
                   <div
+                    ref={menuRef}
                     role="menu"
-                    aria-label={t('dockQuickCreate')}
+                    aria-label={item.label}
                     className="absolute left-full top-0 z-30 ml-4 w-60 rounded-2xl border border-line bg-card p-1.5 text-left shadow-[0_24px_60px_-16px_rgba(25,21,18,0.45)]"
                   >
-                    {PLUS_OPTIONS.map((o) => (
+                    {MENU_OPTIONS.map((o) => (
                       <Link
                         key={o.href}
                         href={o.href}
                         role="menuitem"
-                        onClick={closePlus}
-                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-bone dark:hover:bg-white/5"
+                        aria-current={pathname === o.href ? 'page' : undefined}
+                        onClick={closeMenu}
+                        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 outline-none transition hover:bg-bone focus-visible:bg-bone dark:hover:bg-white/5 dark:focus-visible:bg-white/5 ${
+                          pathname === o.href ? 'bg-accent-soft' : ''
+                        }`}
                       >
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-paper-dim text-ink">
                           {o.icon}
@@ -345,7 +369,7 @@ export default function Dock({ workspaceId, linkPage = false, initialMode = 'soc
             </Link>
           );
         })}
-        <SignOutItem onOpen={closePlus} />
+        <SignOutItem onOpen={closeMenu} />
       </div>
     </nav>
   );

@@ -292,8 +292,9 @@ function ratioOf(project: StudioProject): number {
 }
 
 /**
- * Mobile-style Post hub: quick Post composer, Templates studio, Publish
- * (queue), Ideas inbox. Tab order mirrors the mobile Create screen.
+ * Post hub: the Post composer and status lists, plus the Templates studio,
+ * Ideas inbox, Import and Content bank. Those four have no tab bar here: they
+ * open from the dock's grid menu, each at its own URL (TAB_URL).
  */
 export default function CreateHub({
   channels,
@@ -954,25 +955,13 @@ export default function CreateHub({
         </>
       )}
 
-      <SegmentedPills
-        ariaLabel={tr('hubEyebrow')}
-        role="tablist"
-        className="mt-4 w-fit"
-        value={view === 'create' || statusView !== null ? 'create' : (view as string)}
-        onChange={(v) => router.push(TAB_URL[v as Tab] ?? '/post', { scroll: false })}
-        options={[
-          { value: 'create', label: tr('hubTabPost') },
-          { value: 'templates', label: tr('hubTabTemplates') },
-          { value: 'ideas', label: `${tr('hubTabIdeas')}${ideas.length ? ` · ${ideas.length}` : ''}` },
-          { value: 'import', label: tr('hubTabImport') },
-          { value: 'bank', label: tr('hubTabBank') },
-        ]}
-      />
+      {/* Post is only for posting: Templates, Ideas, Import and the Content
+          bank open from the dock's grid menu, each at its own URL. */}
       {(view === 'create' || statusView !== null) && (
         <SegmentedPills
           ariaLabel={tr('filters')}
           role="tablist"
-          className="mt-2 w-fit"
+          className="mt-4 w-fit"
           value={statusView ?? 'new'}
           onChange={(v) => goFilter(v === 'new' ? null : (v as StatusTab))}
           options={[
