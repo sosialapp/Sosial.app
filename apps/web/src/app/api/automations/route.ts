@@ -1,3 +1,4 @@
+import { X_INBOX } from '@/lib/xInbox';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import {
@@ -21,6 +22,7 @@ const RULE_COLUMNS =
 
 const REPLY_PROVIDERS = [
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  ...(X_INBOX ? ['x'] : []),
 ];
 
 function bad(message: string, status = 400): Response {

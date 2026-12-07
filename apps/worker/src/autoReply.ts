@@ -16,6 +16,7 @@ import { rest, callRpc } from './db';
 import { restPatch } from './rest';
 import { debug, info, warn } from './logger';
 import { handleAiReply } from './aiReply';
+import { xInboxEnabled } from './xInbox';
 
 export type TargetKind = 'comment' | 'message';
 export type MatchMode = 'word' | 'contains' | 'exact';
@@ -192,6 +193,8 @@ export function renderTemplate(template: string, vars: TemplateVars): string {
 
 /** Provider can receive the send at all. */
 export function providerCanReply(kind: TargetKind, provider: string): boolean {
+  // X replies and DMs only with the X inbox switch on (self-hosted installs).
+  if (provider === 'x') return xInboxEnabled();
   return kind === 'comment' ? COMMENT_PROVIDERS.has(provider) : MESSAGE_PROVIDERS.has(provider);
 }
 

@@ -1,3 +1,5 @@
+import { X_INBOX } from '@/lib/xInbox';
+
 /**
  * Web OAuth registry, mirrors the mobile connect flow (src/utils/*Config.ts
  * + *Auth.ts) for the browser. Authorize URLs are built here (public client
@@ -78,7 +80,8 @@ const THREADS_SCOPES = [
   'threads_manage_replies',
   'threads_manage_insights',
 ];
-const X_SCOPES = ['tweet.read', 'tweet.write', 'users.read', 'offline.access', 'media.write'];
+// dm.read / dm.write only with the X inbox switch on (self-hosted; lib/xInbox.ts).
+const X_SCOPES = ['tweet.read', 'tweet.write', 'users.read', 'offline.access', 'media.write', ...(X_INBOX ? ['dm.read', 'dm.write'] : [])];
 const YT_SCOPES = [
   'https://www.googleapis.com/auth/youtube.upload',
   'https://www.googleapis.com/auth/youtube.readonly',

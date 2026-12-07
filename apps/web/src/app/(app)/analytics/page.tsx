@@ -1,3 +1,4 @@
+import { X_INBOX } from '@/lib/xInbox';
 import { redirect } from 'next/navigation';
 import AnalyticsDashboard from '@/components/analytics/AnalyticsDashboard';
 import { fetchChannels, fetchPostsLite } from '@/lib/posts';
@@ -59,7 +60,7 @@ export default async function AnalyticsPage() {
       .select('id, channel_id, platform, created_at, status, is_own')
       .eq('workspace_id', ctx.workspace.id)
       .eq('is_own', false)
-      .neq('platform', 'x')
+      .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
       .gte('created_at', commentFloor)
       .order('created_at', { ascending: false })
       .limit(5000)

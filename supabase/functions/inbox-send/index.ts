@@ -99,7 +99,9 @@ serve(async (req: Request): Promise<Response> => {
   if ((ch as any).status !== "connected") return fail("That channel is disconnected, reconnect it in Connect.");
   const provider = String((ch as any).provider);
   if (NOT_YET[provider]) return fail(NOT_YET[provider]);
-  if (!SUPPORTED.has(provider)) return fail("This channel cannot send direct messages.");
+  // X only with the X inbox switch on (self-hosted installs; off on the hosted service).
+  const xOn = provider === "x" && (await admin.rpc("x_inbox_enabled")).data === true;
+  if (!SUPPORTED.has(provider) && !xOn) return fail("This channel cannot send direct messages.");
 
   const { error: qErr } = await admin.rpc("enqueue_send_message", {
     p_channel: (ch as any).id,

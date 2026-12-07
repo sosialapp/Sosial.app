@@ -15,6 +15,7 @@
  * honest platform-honesty note instead of an empty mystery.
  */
 
+import { X_INBOX } from '@/lib/xInbox';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Link2, LoaderCircle, Lock, Mail, Send } from '@/components/icons';
 import SafeImg from '@/components/SafeImg';
@@ -28,7 +29,7 @@ import { usePostgresChanges } from '@/lib/realtime';
 import type { ConnectedChannel } from '@/lib/types';
 
 /** Phase-1 unified DM providers (capabilities.inbox). */
-const DM_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky']);
+const DM_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky', ...(X_INBOX ? ['x'] : [])]);
 
 interface ConversationRow {
   id: string;
@@ -112,7 +113,7 @@ export default function MessagesInbox({
       .from('conversations')
       .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
       .eq('workspace_id', workspaceId)
-      .neq('platform', 'x') // X is publishing and analytics only
+      .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
       .order('last_message_at', { ascending: false, nullsFirst: false })
       .limit(100);
     const rows = (data ?? []) as ConversationRow[];

@@ -1,3 +1,4 @@
+import { X_INBOX } from '@/lib/xInbox';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
@@ -187,7 +188,7 @@ const CreateDesignShape = z.object({
 });
 
 /** Providers the sync engine can reply on; mirrors the reply-comment function. */
-const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky']);
+const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', ...(X_INBOX ? ['x'] : [])]);
 const NO_REPLY_YET: Record<string, string> = {
   youtube: 'Unified comments for YouTube are planned.',
   linkedin: 'Unified comments for LinkedIn are planned.',
@@ -573,7 +574,7 @@ export function createMcpTools(opts: {
           .from('comments')
           .select('id, channel_id, platform, external_post_id, parent_external_id, author_name, body, created_at, status, is_own')
           .eq('workspace_id', workspaceId)
-          .neq('platform', 'x') // X is publishing and analytics only
+          .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
           .order('created_at', { ascending: false })
           .limit(limit); // cursor page: range window; cursor adds an offset
         if (args.channel_id) q = q.eq('channel_id', args.channel_id);

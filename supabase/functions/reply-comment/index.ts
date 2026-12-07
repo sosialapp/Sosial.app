@@ -7,7 +7,8 @@
 // (comment → connected_channels → workspace_members via their JWT —
 // never trust body workspace ids). The reply posts AS the connected
 // identity, matching the publishing model. Supported providers:
-// facebook, instagram, threads, mastodon, x, bluesky, youtube — others
+// facebook, instagram, threads, mastodon, bluesky, youtube, and x when the
+// X inbox switch is on (public.x_inbox_enabled(), p207). Others
 // (linkedin/tiktok/pinterest) refuse with a plain-language error.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
@@ -87,7 +88,9 @@ serve(async (req: Request): Promise<Response> => {
   if ((ch as any).status !== "connected") return bad("That channel is disconnected, reconnect it in Connect.");
   const provider = String((ch as any).provider);
   if (NOT_YET[provider]) return bad(NOT_YET[provider]);
-  if (!SUPPORTED.has(provider)) return bad("Replies are not supported for this channel yet.");
+  // X only with the X inbox switch on (self-hosted installs; off on the hosted service).
+  const xOn = provider === "x" && (await admin.rpc("x_inbox_enabled")).data === true;
+  if (!SUPPORTED.has(provider) && !xOn) return bad("Replies are not supported for this channel yet.");
 
   const { error: qErr } = await admin.rpc("enqueue_reply_comment", {
     p_channel: (ch as any).id,

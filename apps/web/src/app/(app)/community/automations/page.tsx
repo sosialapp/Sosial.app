@@ -1,3 +1,4 @@
+import { X_INBOX } from '@/lib/xInbox';
 import { redirect } from 'next/navigation';
 import AutomationsManager from '@/components/automations/AutomationsManager';
 import AiRepliesPanel from '@/components/automations/AiRepliesPanel';
@@ -31,6 +32,7 @@ const EVENT_COLUMNS =
 
 const REPLY_PROVIDERS = [
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  ...(X_INBOX ? ['x'] : []),
 ];
 
 /**

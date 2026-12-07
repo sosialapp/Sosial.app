@@ -1,3 +1,5 @@
+import { X_INBOX } from '@/lib/xInbox';
+
 /**
  * Keyword auto-reply rules (p115), web mirror.
  *
@@ -75,6 +77,8 @@ const COMMENT_PROVIDERS = new Set([
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
 ]);
 const MESSAGE_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky']);
+// X replies and DMs only with the X inbox switch on (self-hosted; lib/xInbox.ts).
+if (X_INBOX) { COMMENT_PROVIDERS.add('x'); MESSAGE_PROVIDERS.add('x'); }
 
 const REPLY_LIMITS: Record<string, { comment: number; message: number }> = {
   facebook: { comment: 8000, message: 2000 },

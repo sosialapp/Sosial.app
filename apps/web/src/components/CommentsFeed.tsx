@@ -17,6 +17,7 @@
  * "Sending…") and are reconciled with the worker's stored row afterwards.
  */
 
+import { X_INBOX } from '@/lib/xInbox';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Check, CornerDownRight, ExternalLink, EyeOff, FileText, Inbox, LoaderCircle, MessageCircle, Play, Send,
@@ -51,7 +52,7 @@ interface CommentRow {
 }
 
 /** Providers the sync engine can reply on. */
-const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube']);
+const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', ...(X_INBOX ? ['x'] : [])]);
 /** Providers that let the account hide a comment from the public. */
 const HIDE_PROVIDERS = new Set(['facebook', 'instagram']);
 const NO_REPLY_TEXT: Record<string, string> = {
@@ -176,7 +177,7 @@ export default function CommentsFeed({
       .from('comments')
       .select(SELECT)
       .eq('workspace_id', workspaceId)
-      .neq('platform', 'x') // X is publishing and analytics only
+      .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
       .order('created_at', { ascending: false })
       .limit(commentLimit);
     const next = (data ?? []) as CommentRow[];

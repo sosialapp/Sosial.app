@@ -27,6 +27,7 @@ import { autoReplySendAllowed } from './autoReply';
 import { aiAutoSendAllowed } from './aiReply';
 import { threadNeedsRead } from './cadence';
 import { budgetSpent, inBackoff } from './usage';
+import { xInboxEnabled } from './xInbox';
 
 /* ----------------------------- channel loading ---------------------------- */
 
@@ -48,7 +49,7 @@ interface DbChannel {
     | null;
 }
 
-const UNIFIED_PROVIDERS = ['facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube'];
+const UNIFIED_PROVIDERS = ['facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube', 'x'];
 
 async function loadChannel(channelId: string): Promise<DbChannel | null> {
   const rows = await rest<DbChannel[]>(
@@ -186,9 +187,9 @@ export async function handleSyncInbox(job: Job): Promise<void> {
     debug(`sync_inbox channel ${channelId}: ${c.provider} API backoff until ${c.api_backoff_until}`);
     return;
   }
-  if (c.provider === 'x') {
-    // X is publishing and analytics only: no DMs, replies or mentions are read.
-    debug(`sync_inbox channel ${channelId}: x is publishing and analytics only, skipping`);
+  if (c.provider === 'x' && !xInboxEnabled()) {
+    // X inbox switch off (hosted service): no DMs, replies or mentions are read.
+    debug(`sync_inbox channel ${channelId}: x inbox is off (X_INBOX), skipping`);
     return;
   }
   if (!UNIFIED_PROVIDERS.includes(c.provider)) {
@@ -596,8 +597,8 @@ export async function handleSyncComments(job: Job): Promise<void> {
     debug(`sync_comments channel ${channelId}: ${c.provider} API backoff until ${c.api_backoff_until}`);
     return;
   }
-  if (c.provider === 'x') {
-    debug(`sync_comments channel ${channelId}: x is publishing and analytics only, skipping`);
+  if (c.provider === 'x' && !xInboxEnabled()) {
+    debug(`sync_comments channel ${channelId}: x inbox is off (X_INBOX), skipping`);
     return;
   }
   if (!UNIFIED_PROVIDERS.includes(c.provider)) {
