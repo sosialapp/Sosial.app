@@ -1,0 +1,91 @@
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
+import { deletePostAction, getPostDetail, updatePostAction, type UpdateInput } from '@/lib/postActions';
+import { actionResponse, badRequest, isPostId, needAnyScope, notFound, readJson, readTimezone } from '../shared';
+
+export const dynamic = 'force-dynamic';
+
+type Ctx = { params: Promise<{ id: string }> };
+
+/** One post with each channel's result: status, published URL, or the network's error. */
+export async function GET(req: Request, { params }: Ctx) {
+  const ctx = await verifyApiKey(req);
+  if (!ctx) return unauthorized();
+  const denied = needAnyScope(ctx, ['posts:read', 'posts:write']);
+  if (denied) return denied;
+  const { id } = await params;
+  if (!isPostId(id)) return notFound();
+  return actionResponse(await getPostDetail(supabaseAdmin(), ctx.workspaceId, id));
+}
+
+/**
+ * Edit `text`, `title` and/or `scheduled_at`. Moving the time of a draft
+ * schedules it. Sent or publishing posts can't be edited.
+ */
+export async function PATCH(req: Request, { params }: Ctx) {
+  const ctx = await verifyApiKey(req);
+  if (!ctx) return unauthorized();
+  const denied = needAnyScope(ctx, ['posts:write']);
+  if (denied) return denied;
+  const { id } = await params;
+  if (!isPostId(id)) return notFound();
+
+  const b = await readJson(req);
+  if (!b) return badRequest('Body must be a JSON object.');
+
+  const input: UpdateInput = {};
+  if (b.text !== undefined) {
+    if (typeof b.text !== 'string' || !b.text.trim()) return badRequest('`text` must be a non-empty string.');
+    if (b.text.length > 10000) return badRequest('`text` must be 10,000 characters or fewer.');
+    input.content = b.text.trim();
+  }
+  if (b.title !== undefined) {
+    if (typeof b.title !== 'string') return badRequest('`title` must be a string.');
+    input.title = b.title.slice(0, 200);
+  }
+  if (b.scheduled_at !== undefined) {
+    if (typeof b.scheduled_at !== 'string') return badRequest('`scheduled_at` must be an ISO timestamp.');
+    input.scheduled_at = b.scheduled_at;
+  }
+  const tz = readTimezone(b.timezone);
+  if (tz && typeof tz === 'object') return badRequest(tz.error);
+  input.timezone = tz;
+
+  if (input.content === undefined && input.title === undefined && input.scheduled_at === undefined) {
+    return badRequest('Send at least one of `text`, `title` or `scheduled_at`.');
+  }
+  return actionResponse(await updatePostAction(supabaseAdmin(), ctx.workspaceId, id, input));
+}
+
+/**
+ * Delete a post from Sosial (not from the networks). Drafts, queued and
+ * failed posts need posts:write; posts that already went out need
+ * posts:delete, so an automation key can't wipe your publishing history.
+ */
+export async function DELETE(req: Request, { params }: Ctx) {
+  const ctx = await verifyApiKey(req);
+  if (!ctx) return unauthorized();
+  const denied = needAnyScope(ctx, ['posts:write', 'posts:delete']);
+  if (denied) return denied;
+  const { id } = await params;
+  if (!isPostId(id)) return notFound();
+
+  const admin = supabaseAdmin();
+  if (!ctx.scopes.includes('posts:delete')) {
+    const { data } = await admin
+      .from('posts')
+      .select('status')
+      .eq('id', id)
+      .eq('workspace_id', ctx.workspaceId)
+      .maybeSingle();
+    const status = (data as { status: string } | null)?.status;
+    if (!status) return notFound();
+    if (status === 'sent' || status === 'partial') {
+      return Response.json(
+        { error: 'Deleting a published post needs the posts:delete permission.', code: 'insufficient_scope' },
+        { status: 403 },
+      );
+    }
+  }
+  return actionResponse(await deletePostAction(admin, ctx.workspaceId, id));
+}

@@ -1,0 +1,204 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { assertTikTokTargetsReady, deletePost, friendlyLimit, reschedulePost } from '@/lib/posts';
+
+/**
+ * Post lifecycle actions shared by the REST API (/api/v1/posts/:id) and the
+ * MCP tools, so both surfaces validate, schedule and delete the same way.
+ * Every action is workspace-scoped: a post id from another workspace is
+ * reported as not found, never touched.
+ */
+
+export type ActionCode = 'not_found' | 'validation_failed' | 'scheduled_in_past';
+export type ActionResult<T> = { ok: true; data: T } | { ok: false; code: ActionCode; message: string };
+
+const okR = <T>(data: T): ActionResult<T> => ({ ok: true, data });
+const failR = (code: ActionCode, message: string): ActionResult<never> => ({ ok: false, code, message });
+
+/** Statuses whose post has (or is being) sent: no edits, no schedule changes. */
+const SENT_STATUSES = new Set(['publishing', 'sent', 'partial']);
+const LEAD_MS = 5 * 60_000;
+
+/** Resolve an ISO time to UTC + a display zone; null when unparseable. */
+export function resolveTime(iso: string, timezone?: string): { utc: string; local: string; zone: string } | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  let zone = timezone || 'UTC';
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: zone });
+  } catch {
+    zone = 'UTC';
+  }
+  const local = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, dateStyle: 'medium', timeStyle: 'short',
+  }).format(d);
+  return { utc: d.toISOString(), local, zone };
+}
+
+type PostRow = { id: string; status: string; scheduled_at: string | null; timezone: string | null };
+
+async function loadPost(admin: SupabaseClient, workspaceId: string, postId: string): Promise<PostRow | null> {
+  const { data } = await admin
+    .from('posts')
+    .select('id, status, scheduled_at, timezone')
+    .eq('id', postId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  return (data as PostRow | null) ?? null;
+}
+
+/** One post with each channel's outcome (published URL or error) and media. */
+export async function getPostDetail(admin: SupabaseClient, workspaceId: string, postId: string) {
+  const { data } = await admin
+    .from('posts')
+    .select('id, title, body, status, scheduled_at, timezone, sent_at, created_at, post_targets(channel_id, provider, status, scheduled_at, sent_at, remote_url, last_error), post_media(position, media_assets(id, kind, mime_type, byte_size))')
+    .eq('id', postId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (!data) return failR('not_found', 'Post not found in this workspace.');
+  return okR(data as Record<string, unknown>);
+}
+
+export interface ScheduledInfo {
+  post_id: string;
+  status: 'scheduled';
+  scheduled_at: string;
+  resolved_time: { utc: string; local: string; timezone: string };
+}
+
+/** Put a draft (or an already queued post) on the schedule at `iso`. */
+export async function schedulePostAction(
+  admin: SupabaseClient,
+  workspaceId: string,
+  postId: string,
+  iso: string,
+  timezone?: string,
+): Promise<ActionResult<ScheduledInfo>> {
+  const post = await loadPost(admin, workspaceId, postId);
+  if (!post) return failR('not_found', 'Post not found in this workspace.');
+  if (post.status !== 'draft' && post.status !== 'queued') {
+    return failR('validation_failed', `Only drafts or queued posts can be scheduled (status: ${post.status}).`);
+  }
+  const when = resolveTime(iso, timezone ?? post.timezone ?? undefined);
+  if (!when) return failR('validation_failed', 'scheduled_at is not a valid ISO 8601 datetime.');
+  if (new Date(when.utc).getTime() < Date.now() + LEAD_MS) {
+    return failR('scheduled_in_past', 'scheduled_at must be at least 5 minutes in the future.');
+  }
+  try {
+    // A draft only enters the scheduler once its TikTok audience is set.
+    if (post.status === 'draft') await assertTikTokTargetsReady(admin, postId);
+    await reschedulePost(admin, postId, when.utc);
+  } catch (e) {
+    return failR('validation_failed', friendlyLimit(e instanceof Error ? e.message : 'Could not schedule.'));
+  }
+  // Drafts enter the scheduler the same way the app does it.
+  if (post.status === 'draft') {
+    await admin.from('posts').update({ status: 'queued' }).eq('id', postId);
+    await admin
+      .from('post_targets')
+      .update({ status: 'queued', scheduled_at: when.utc })
+      .eq('post_id', postId)
+      .in('status', ['pending']);
+  }
+  return okR({
+    post_id: postId,
+    status: 'scheduled',
+    scheduled_at: when.utc,
+    resolved_time: { utc: when.utc, local: when.local, timezone: when.zone },
+  });
+}
+
+/** Take a queued post off the schedule; it goes back to draft. */
+export async function unschedulePostAction(
+  admin: SupabaseClient,
+  workspaceId: string,
+  postId: string,
+): Promise<ActionResult<{ post_id: string; status: 'draft' }>> {
+  const post = await loadPost(admin, workspaceId, postId);
+  if (!post) return failR('not_found', 'Post not found in this workspace.');
+  if (SENT_STATUSES.has(post.status)) {
+    return failR('validation_failed', 'This post has already been sent (or is mid-flight) and cannot be unscheduled.');
+  }
+  await admin.from('posts').update({ status: 'draft', scheduled_at: null }).eq('id', postId).eq('workspace_id', workspaceId);
+  await admin
+    .from('post_targets')
+    .update({ status: 'pending', scheduled_at: null })
+    .eq('post_id', postId)
+    .in('status', ['queued']);
+  return okR({ post_id: postId, status: 'draft' });
+}
+
+export interface UpdateInput {
+  content?: string;
+  title?: string;
+  scheduled_at?: string;
+  timezone?: string;
+}
+
+/**
+ * Edit text and/or time. Moving the time of a draft schedules it (same as
+ * schedulePostAction); posts that are sent or mid-flight can't be edited,
+ * since the change would never reach the networks.
+ */
+export async function updatePostAction(
+  admin: SupabaseClient,
+  workspaceId: string,
+  postId: string,
+  input: UpdateInput,
+): Promise<ActionResult<{ post_id: string; updated: true; scheduled?: ScheduledInfo }>> {
+  const post = await loadPost(admin, workspaceId, postId);
+  if (!post) return failR('not_found', 'Post not found in this workspace.');
+  if (SENT_STATUSES.has(post.status)) {
+    return failR('validation_failed', `Cannot edit a post with status “${post.status}”.`);
+  }
+  if (input.content !== undefined && !input.content.trim()) {
+    return failR('validation_failed', 'content must not be empty.');
+  }
+
+  // Validate the time before writing anything, so a bad time never leaves
+  // the text half-saved.
+  if (input.scheduled_at !== undefined) {
+    if (post.status !== 'draft' && post.status !== 'queued') {
+      return failR('validation_failed', `Cannot reschedule a post with status “${post.status}”.`);
+    }
+    const when = resolveTime(input.scheduled_at, input.timezone ?? post.timezone ?? undefined);
+    if (!when) return failR('validation_failed', 'scheduled_at is not a valid ISO 8601 datetime.');
+    if (new Date(when.utc).getTime() < Date.now() + LEAD_MS) {
+      return failR('scheduled_in_past', 'scheduled_at must be at least 5 minutes in the future.');
+    }
+  }
+
+  const patch: Record<string, unknown> = {};
+  if (input.content !== undefined) patch.body = input.content;
+  if (input.title !== undefined) patch.title = input.title;
+  if (Object.keys(patch).length > 0) {
+    const { error } = await admin.from('posts').update(patch).eq('id', postId).eq('workspace_id', workspaceId);
+    if (error) return failR('validation_failed', friendlyLimit(error.message));
+  }
+
+  let scheduled: ScheduledInfo | undefined;
+  if (input.scheduled_at !== undefined) {
+    const r = await schedulePostAction(admin, workspaceId, postId, input.scheduled_at, input.timezone);
+    if (!r.ok) return r;
+    scheduled = r.data;
+  }
+  return okR({ post_id: postId, updated: true, ...(scheduled ? { scheduled } : {}) });
+}
+
+/** Delete a post and its per-channel targets from Sosial. */
+export async function deletePostAction(
+  admin: SupabaseClient,
+  workspaceId: string,
+  postId: string,
+): Promise<ActionResult<{ post_id: string; deleted: true }>> {
+  const post = await loadPost(admin, workspaceId, postId);
+  if (!post) return failR('not_found', 'Post not found in this workspace.');
+  if (post.status === 'publishing') {
+    return failR('validation_failed', 'This post is publishing right now. Try again in a minute.');
+  }
+  try {
+    await deletePost(admin, postId);
+  } catch (e) {
+    return failR('validation_failed', e instanceof Error ? e.message : 'Could not delete the post.');
+  }
+  return okR({ post_id: postId, deleted: true });
+}

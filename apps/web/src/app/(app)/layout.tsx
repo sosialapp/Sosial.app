@@ -22,6 +22,7 @@ import { cookies, headers } from 'next/headers';
 import ModeSwitch from '@/components/ModeSwitch';
 import { cleanMode, MODE_COOKIE } from '@/lib/appMode';
 import { recordSigninCountry } from '@/lib/signinCountry';
+import { isNewAccount } from '@/lib/offers';
 import type { ConnectedChannel } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -147,7 +148,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             workspaceId={ctx.workspace.id}
             signature={channels.map((c) => c.id).sort().join(',')}
           />
-          <Tour />
+          {/* New accounts get the one-time "What Sosial offers" card before the first tour. */}
+          <Tour newUser={isNewAccount(ctx.user.created_at)} />
           <AnnouncementPopup />
         </SwitchTransition>
       </ThemeScope>

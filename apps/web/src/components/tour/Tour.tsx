@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useMessages } from '@/lib/i18n/client';
 import { TOURS, storageKey, tourFor, type TourId, type TourStep } from './steps';
+import Welcome, { markWelcomeSeen, welcomePending } from './Welcome';
 
 /**
  * Page walkthrough: dims the screen, rings one element and explains it in a
@@ -13,6 +14,9 @@ import { TOURS, storageKey, tourFor, type TourId, type TourStep } from './steps'
  * Targets are plain `[data-tour="..."]` attributes, so the copy lives here and
  * the pages only carry a name. A step whose element is not on screen right now
  * is dropped instead of pointing at nothing.
+ *
+ * A new account (`newUser`, see Welcome) first gets the one-time "What Sosial
+ * offers" card in place of its first walkthrough; the card's button starts it.
  */
 
 type Rect = { top: number; left: number; width: number; height: number };
@@ -28,10 +32,12 @@ function rectOf(el: Element): Rect {
   return { top: r.top, left: r.left, width: r.width, height: r.height };
 }
 
-export default function Tour() {
+export default function Tour({ newUser = false }: { newUser?: boolean }) {
   const pathname = usePathname();
   const t = useMessages();
   const [tour, setTour] = useState<TourId | null>(null);
+  /** The walkthrough waiting behind the welcome card, while it is open. */
+  const [welcome, setWelcome] = useState<TourId | null>(null);
   const [steps, setSteps] = useState<TourStep[]>([]);
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
@@ -65,10 +71,18 @@ export default function Tour() {
     return true;
   }, []);
 
-  // First visit to a page with a tour: wait for layout to settle, then walk it.
+  const continueFromWelcome = useCallback(() => {
+    markWelcomeSeen();
+    const id = welcome;
+    setWelcome(null);
+    if (id) begin(id);
+  }, [welcome, begin]);
+
+  // First visit to a page with a tour: wait for layout to settle, then walk it
+  // (a brand-new account sees the welcome card first).
   useEffect(() => {
     const id = tourFor(pathname);
-    if (!id || tour) return;
+    if (!id || tour || welcome) return;
     let seen = false;
     try {
       seen = window.localStorage.getItem(storageKey(id)) === '1';
@@ -77,10 +91,11 @@ export default function Tour() {
     }
     if (seen) return;
     const timer = window.setTimeout(() => {
-      begin(id);
+      if (welcomePending(newUser)) setWelcome(id);
+      else begin(id);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [pathname, tour, begin]);
+  }, [pathname, tour, welcome, begin, newUser]);
 
   // "Show me around again" from settings: drop every flag and restart.
   useEffect(() => {
@@ -95,7 +110,8 @@ export default function Tour() {
   // Navigating somewhere else mid-tour ends it quietly, unseen.
   useEffect(() => {
     if (tour && tourFor(pathname) !== tour) finish(false);
-  }, [pathname, tour, finish]);
+    if (welcome && tourFor(pathname) !== welcome) setWelcome(null);
+  }, [pathname, tour, welcome, finish]);
 
   // Follow the target: scroll it into view, then track it while open.
   useEffect(() => {
@@ -130,6 +146,7 @@ export default function Tour() {
     return () => document.removeEventListener('keydown', onKey);
   }, [tour, steps.length, finish]);
 
+  if (welcome) return <Welcome onContinue={continueFromWelcome} />;
   if (!tour || !step) return null;
 
   const vw = typeof window === 'undefined' ? 1200 : window.innerWidth;

@@ -4,9 +4,6 @@ import {
   fetchLiveChannels,
   createPost,
   publishPostNow,
-  reschedulePost,
-  assertTikTokTargetsReady,
-  deletePost,
   friendlyLimit,
   type ComposeArgs,
 } from '@/lib/posts';
@@ -33,6 +30,15 @@ import { renderProject, withPlanWatermark } from '@/lib/studio/serverRender';
 import { addBankNote, BankError, exportBank, listBanksSummary, searchBank } from '@/lib/bankService';
 import { BANK_ITEM_LIMITS } from '@/lib/contentBank';
 import { getEntitlement } from '@/lib/billing/entitlement';
+import {
+  deletePostAction,
+  getPostDetail,
+  resolveTime,
+  schedulePostAction,
+  unschedulePostAction,
+  updatePostAction,
+  type ActionResult,
+} from '@/lib/postActions';
 
 /**
  * MCP tool implementations, thin adapters over the same service layer the
@@ -191,20 +197,9 @@ const NO_REPLY_YET: Record<string, string> = {
 
 /* ------------------------------ utilities ------------------------------ */
 
-/** Resolve an ISO time to UTC + a display zone; null when unparseable. */
-function resolveTime(iso: string, timezone?: string): { utc: string; local: string; zone: string } | null {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  let zone = timezone || 'UTC';
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: zone });
-  } catch {
-    zone = 'UTC';
-  }
-  const local = new Intl.DateTimeFormat('en-GB', {
-    timeZone: zone, dateStyle: 'medium', timeStyle: 'short',
-  }).format(d);
-  return { utc: d.toISOString(), local, zone };
+/** A shared post action's result as the MCP envelope. */
+function fromAction<T>(r: ActionResult<T>) {
+  return r.ok ? ok(r.data as Record<string, unknown>) : fail(r.code, r.message);
 }
 
 /** Per-provider character limits as one short warning string, or null. */
@@ -386,34 +381,9 @@ export function createMcpTools(opts: {
         });
         if (g.blocked) return g.blocked;
 
-        const { data: p } = await admin
-          .from('posts')
-          .select('id, title, body, status, scheduled_at, timezone')
-          .eq('id', args.post_id)
-          .eq('workspace_id', workspaceId)
-          .maybeSingle();
-        const post = p as { id: string; title: string; body: string; status: string; scheduled_at: string | null; timezone: string | null } | null;
-        if (!post) return fail('not_found', 'Post not found in this workspace.');
-
-        if (args.scheduled_at !== undefined) {
-          if (post.status !== 'draft' && post.status !== 'queued') {
-            return fail('validation_failed', `Cannot reschedule a post with status “${post.status}-.`);
-          }
-          const when = resolveTime(args.scheduled_at, args.timezone ?? post.timezone ?? undefined);
-          if (!when) return fail('validation_failed', 'scheduled_at is not a valid ISO 8601 datetime.');
-          if (when.utc && new Date(when.utc).getTime() < Date.now() + 5 * 60_000) {
-            return fail('scheduled_in_past', 'scheduled_at must be at least 5 minutes in the future.');
-          }
-          await reschedulePost(admin, args.post_id, when.utc);
-        }
-        const patch: Record<string, unknown> = {};
-        if (args.content !== undefined) patch.body = args.content;
-        if (args.title !== undefined) patch.title = args.title;
-        if (Object.keys(patch).length > 0) {
-          const { error } = await admin.from('posts').update(patch).eq('id', args.post_id).eq('workspace_id', workspaceId);
-          if (error) return fail('validation_failed', friendlyLimit(error.message));
-        }
-        return ok({ post_id: args.post_id, updated: true });
+        return fromAction(await updatePostAction(admin, workspaceId, args.post_id, {
+          content: args.content, title: args.title, scheduled_at: args.scheduled_at, timezone: args.timezone,
+        }));
       },
     },
 
@@ -432,44 +402,7 @@ export function createMcpTools(opts: {
         });
         if (g.blocked) return g.blocked;
 
-        const { data: p } = await admin
-          .from('posts')
-          .select('id, status, scheduled_at')
-          .eq('id', args.post_id)
-          .eq('workspace_id', workspaceId)
-          .maybeSingle();
-        const post = p as { id: string; status: string; scheduled_at: string | null } | null;
-        if (!post) return fail('not_found', 'Post not found in this workspace.');
-        if (post.status !== 'draft' && post.status !== 'queued') {
-          return fail('validation_failed', `Only drafts or queued posts can be scheduled (status: ${post.status}).`);
-        }
-        const when = resolveTime(args.scheduled_at, args.timezone);
-        if (!when) return fail('validation_failed', 'scheduled_at is not a valid ISO 8601 datetime.');
-        if (new Date(when.utc).getTime() < Date.now() + 5 * 60_000) {
-          return fail('scheduled_in_past', 'scheduled_at must be at least 5 minutes in the future.');
-        }
-        try {
-          // A draft only enters the scheduler once its TikTok audience is set.
-          if (post.status === 'draft') await assertTikTokTargetsReady(admin, args.post_id);
-          await reschedulePost(admin, args.post_id, when.utc);
-        } catch (e) {
-          return fail('validation_failed', friendlyLimit(e instanceof Error ? e.message : 'Could not schedule.'));
-        }
-        // Drafts enter the scheduler the same way the app does it.
-        if (post.status === 'draft') {
-          await admin.from('posts').update({ status: 'queued' }).eq('id', args.post_id);
-          await admin
-            .from('post_targets')
-            .update({ status: 'queued', scheduled_at: when.utc })
-            .eq('post_id', args.post_id)
-            .in('status', ['pending']);
-        }
-        return ok({
-          post_id: args.post_id,
-          status: 'scheduled',
-          scheduled_at: when.utc,
-          resolved_time: { utc: when.utc, local: when.local, timezone: when.zone },
-        });
+        return fromAction(await schedulePostAction(admin, workspaceId, args.post_id, args.scheduled_at, args.timezone));
       },
     },
 
@@ -488,24 +421,7 @@ export function createMcpTools(opts: {
         });
         if (g.blocked) return g.blocked;
 
-        const { data: p } = await admin
-          .from('posts')
-          .select('id, status')
-          .eq('id', args.post_id)
-          .eq('workspace_id', workspaceId)
-          .maybeSingle();
-        const post = p as { id: string; status: string } | null;
-        if (!post) return fail('not_found', 'Post not found in this workspace.');
-        if (post.status === 'sent' || post.status === 'partial' || post.status === 'publishing') {
-          return fail('validation_failed', 'This post has already been sent (or is mid-flight) and cannot be unscheduled.');
-        }
-        await admin.from('posts').update({ status: 'draft', scheduled_at: null }).eq('id', args.post_id);
-        await admin
-          .from('post_targets')
-          .update({ status: 'pending', scheduled_at: null })
-          .eq('post_id', args.post_id)
-          .in('status', ['queued']);
-        return ok({ post_id: args.post_id, status: 'draft' });
+        return fromAction(await unschedulePostAction(admin, workspaceId, args.post_id));
       },
     },
 
@@ -524,10 +440,7 @@ export function createMcpTools(opts: {
           },
         });
         if (g.blocked) return g.blocked;
-        const { data: p } = await admin.from('posts').select('id').eq('id', args.post_id).eq('workspace_id', workspaceId).maybeSingle();
-        if (!p) return fail('not_found', 'Post not found in this workspace.');
-        await deletePost(admin, args.post_id);
-        return ok({ post_id: args.post_id, deleted: true });
+        return fromAction(await deletePostAction(admin, workspaceId, args.post_id));
       },
     },
 
@@ -539,14 +452,7 @@ export function createMcpTools(opts: {
       run: async (args: { post_id: string }) => {
         const g = await guardTyped('get_post', args, { summary: () => 'Read a post' });
         if (g.blocked) return g.blocked;
-        const { data } = await admin
-          .from('posts')
-          .select('id, title, body, status, scheduled_at, timezone, sent_at, post_targets(provider, status, remote_url, last_error), post_media(position, media_assets(id, kind, mime_type, byte_size))')
-          .eq('id', args.post_id)
-          .eq('workspace_id', workspaceId)
-          .maybeSingle();
-        if (!data) return fail('not_found', 'Post not found in this workspace.');
-        return ok(data);
+        return fromAction(await getPostDetail(admin, workspaceId, args.post_id));
       },
     },
 

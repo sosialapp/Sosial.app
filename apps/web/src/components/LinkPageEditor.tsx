@@ -4212,7 +4212,7 @@ function AnalyticsPanel({
   const clickable = blocks.filter((b) => BLOCKS[b.kind]?.clicks);
   const itemTitles = (b: LinkBlock): string[] => (b.kind === 'dropdown' ? (b.data?.links ?? []).map((l) => l.title) : b.kind === 'collection' ? (b.data?.items ?? []).map((it) => it.title) : []);
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="space-y-5">
       {full ? (
       <div className="flex flex-wrap items-center gap-2">
         <span role="radiogroup" aria-label="Time range" className="inline-flex rounded-full bg-card p-1 text-sm font-semibold">
@@ -4246,7 +4246,7 @@ function AnalyticsPanel({
       <Card title={range === 365 ? 'The last year' : `The last ${range} days`}>
         {t.views || t.clicks ? (
           <>
-            <div className="flex h-40 items-end gap-px" role="img" aria-label={`Views per day over the last ${range} days`}>
+            <div className="flex h-40 items-end gap-px lg:h-56" role="img" aria-label={`Views per day over the last ${range} days`}>
               {series.map((d) => (
                 <span key={d.day} className="group relative flex h-full flex-1 flex-col justify-end" title={`${short(d.day)}: ${d.views} views, ${d.visitors} visitors, ${d.clicks} clicks`}>
                   <span className="block w-full rounded-t-[3px] bg-accent transition group-hover:opacity-80" style={{ height: `${d.views ? Math.max(3, (d.views / max) * 100) : 0}%` }} />
@@ -4264,7 +4264,7 @@ function AnalyticsPanel({
       </Card>
 
       {full ? (
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-5 sm:grid-cols-2 2xl:grid-cols-4">
         <Card title="Where visitors come from">
           <BreakdownList rows={a.referrers} label={(k) => k} value={(r) => r.views} empty="No sources yet. Visits from apps that hide where they came from (and typed links) don’t show here." />
         </Card>
