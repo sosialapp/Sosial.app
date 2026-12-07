@@ -1,22 +1,20 @@
 <p align="center">
   <a href="https://github.com/sosialapp/Sosial.app">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.png">
-      <img src=".github/assets/banner-light.png" alt="Sosial: your social media, on your server" width="100%">
-    </picture>
+    <img src=".github/assets/banner.png" alt="Sosial: the agentic social media manager" width="100%">
   </a>
 </p>
 
-<h3 align="center">The open-source social media manager you run yourself.</h3>
+<h3 align="center">The open-source, agentic social media manager you run yourself.</h3>
 
 <p align="center">
-  Plan, write and publish to 18 networks from one calendar. Answer every comment and DM from one inbox.<br>
-  Give everyone a link-in-bio page with a shop. Your server, your domain, your AI key.
+  Connect Claude, ChatGPT or any MCP agent and let it plan, write, design, schedule and reply for you.<br>
+  18 networks, one inbox, a link-in-bio shop. Your server, your domain, your AI key.
 </p>
 
 <p align="center">
   <a href="https://github.com/sosialapp/Sosial.app/actions/workflows/ci.yml"><img src="https://github.com/sosialapp/Sosial.app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-1C1A14?style=flat-square" alt="License: AGPL-3.0"></a>
+  <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-ready-D97757?style=flat-square&logo=anthropic&logoColor=white" alt="MCP ready"></a>
   <a href="https://github.com/sosialapp/Sosial.app/stargazers"><img src="https://img.shields.io/github/stars/sosialapp/Sosial.app?style=flat-square&color=FDBE01" alt="GitHub stars"></a>
   <a href="https://github.com/sosialapp/Sosial.app/commits/main"><img src="https://img.shields.io/github/last-commit/sosialapp/Sosial.app?style=flat-square&color=FDBE01" alt="Last commit"></a>
   <a href="SELF_HOSTING.md"><img src="https://img.shields.io/badge/self--host-Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Self-host with Docker"></a>
@@ -24,11 +22,11 @@
 </p>
 
 <p align="center">
+  <a href="#-built-for-ai-agents"><b>For AI agents</b></a> ·
   <a href="#-quick-start"><b>Quick start</b></a> ·
   <a href="SELF_HOSTING.md"><b>Self-hosting guide</b></a> ·
-  <a href="docs/mcp.md"><b>MCP for AI agents</b></a> ·
-  <a href="CONTRIBUTING.md"><b>Contributing</b></a> ·
-  <a href="https://github.com/sosialapp/Sosial.app/issues"><b>Report a bug</b></a>
+  <a href="docs/mcp.md"><b>MCP reference</b></a> ·
+  <a href="CONTRIBUTING.md"><b>Contributing</b></a>
 </p>
 
 <!--
@@ -40,17 +38,65 @@
 
 <br>
 
-## ✨ Why Sosial
+## 🤖 Built for AI agents
 
-Most social tools rent you a seat on someone else's server. Sosial is the whole product, open source, ready to run on yours.
+Sosial is a social media manager your AI agent can actually operate. Every Sosial server ships a **Model Context Protocol (MCP) server** with 20+ tools, so Claude, ChatGPT, Cursor, OpenBot or any MCP client can work your workspace the way a teammate would.
 
-- 🏠 **Self-hosted.** One `docker compose up` on any Linux server, with Supabase Cloud's free plan or your own Supabase.
-- 🔓 **Everything unlocked.** No plans, no seat limits, no "upgrade to post". Add your own Stripe keys only if you want to sell plans.
-- 🔑 **Bring your own AI.** OpenAI, Anthropic, Gemini, OpenRouter, or a local model through Ollama, LM Studio or vLLM. Keys stay encrypted in your database.
-- 🤖 **Built for agents.** A REST API and an MCP server, so Claude and other assistants can draft, schedule and design posts for you.
-- 🛡️ **Your data stays put.** Nothing in this repository talks to a server you did not configure.
+**Just ask:**
 
-## 🧰 What's inside
+> 💬 *"What's going out on my channels this week? Move anything on Friday to Monday 9am."*
+>
+> 💬 *"Read our content bank, then draft three LinkedIn posts about the spring launch in our brand voice."*
+>
+> 💬 *"Design a carousel from the 'Tips' template, render it, and schedule it to Instagram and TikTok for tomorrow."*
+>
+> 💬 *"Find unanswered comments from today and draft replies for me to approve."*
+
+**What your agent can do**
+
+| Area | Tools |
+|---|---|
+| ✍️ Posts | `create_post`, `update_post`, `get_post`, `delete_post` |
+| 🗓️ Scheduling | `schedule_post`, `unschedule_post`, `get_scheduled_posts` |
+| 📡 Channels and media | `get_channels`, `get_channel_status`, `get_media` |
+| 💬 Comments | `list_comments`, `reply_to_comment` |
+| 🧠 Content bank (brand memory) | `list_content_banks`, `search_content_bank`, `read_content_bank`, `add_to_content_bank` |
+| 🎨 Studio designs | `list_design_templates`, `create_design`, `render_design`, `post_design` |
+| 👥 Teams | `list_teams` |
+
+**Connect in a minute.** Point any MCP client at `https://your-domain.com/api/mcp`. Clients that support OAuth (such as Claude's custom connectors) sign in through a consent screen, with no key to copy. Others use a workspace API key:
+
+```json
+{
+  "mcpServers": {
+    "sosial": {
+      "type": "http",
+      "url": "https://your-domain.com/api/mcp",
+      "headers": { "Authorization": "Bearer <your-workspace-api-key>" }
+    }
+  }
+}
+```
+
+**Safe by design.** Agents get power without the footguns:
+
+- 🔐 **Scoped access.** Each key or OAuth grant gets only the scopes you tick (`posts:write`, `posts:schedule`, `comments:write` and more). Deleting is off by default.
+- ✋ **Confirmation for risky moves.** Deleting, unscheduling, public replies and edits to posts going out soon need an explicit confirm step.
+- 🔁 **Idempotent and rate limited.** Retries never double-post, and every tool call is logged without its content.
+- 🏠 **Team-bound.** The server decides which workspace a key can touch; tool arguments can never widen it.
+
+The full reference, with scopes, error codes and example prompts, is in **[docs/mcp.md](docs/mcp.md)**. Prefer plain HTTP? The same actions are on the REST API under `/api/v1`.
+
+## 🧠 AI inside the app, with your own key
+
+You don't need an outside agent to get help. Sosial has AI built in, running on **your** provider: OpenAI, Anthropic, Gemini, OpenRouter, or a local model through Ollama, LM Studio or vLLM. Keys stay encrypted in your database.
+
+- 📨 **Inbox copilot.** Replies to comments and DMs using the facts and voice in your content bank. Keep it on drafts for you to approve, or let it send on its own with daily caps and checks so it never answers old threads, steps on a teammate or loops with another bot.
+- ⚙️ **Auto-reply rules.** Answer keyword comments and messages on their own, around the clock.
+- ✍️ **Write with AI.** Turn a rough thought into a post for each network, in the tone you pick.
+- 🎨 **Design with AI.** Generate Studio post cards and carousels, then export them or post them directly.
+
+## 🧰 Everything else you need
 
 <table>
   <tr>
@@ -60,7 +106,7 @@ Most social tools rent you a seat on someone else's server. Sosial is the whole 
     </td>
     <td width="50%" valign="top">
       <h3>💬 Unified inbox</h3>
-      Comments and DMs from every connected account in one place, with an AI copilot that drafts replies and keyword auto-reply rules.
+      Comments and DMs from every connected account in one place.
     </td>
   </tr>
   <tr>
@@ -75,18 +121,8 @@ Most social tools rent you a seat on someone else's server. Sosial is the whole 
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🎨 Studio</h3>
-      Design screenshot-style post cards and carousels. Export them as images or post them directly.
-    </td>
-    <td width="50%" valign="top">
       <h3>🗂️ Content bank</h3>
-      Save ideas, notes, links and media as they come, and turn them into posts later.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>⚡ Automation and API</h3>
-      Workspace API keys, a REST API and an <a href="docs/mcp.md">MCP server</a> for AI assistants.
+      Save ideas, notes, links and media. It doubles as the memory your AI and your agents draw on.
     </td>
     <td width="50%" valign="top">
       <h3>👥 Teams</h3>
@@ -94,6 +130,8 @@ Most social tools rent you a seat on someone else's server. Sosial is the whole 
     </td>
   </tr>
 </table>
+
+Everything is unlocked: no plans, no seat limits, no "upgrade to post". Add your own Stripe keys only if you want to sell plans to others.
 
 <!--
   SCREENSHOTS: add images of the calendar, inbox, profile link and Studio to
@@ -141,7 +179,7 @@ cp .env.example .env      # your Supabase project and your domain
 docker compose up -d --build
 ```
 
-Put HTTPS in front of port 3000, open your domain and create an account. The full walkthrough, including connecting each social platform, storage, email, admin access and billing, is in **[SELF_HOSTING.md](SELF_HOSTING.md)**.
+Put HTTPS in front of port 3000, open your domain and create an account. Then connect your agent to `https://your-domain.com/api/mcp`. The full walkthrough, including connecting each social platform, storage, email, admin access and billing, is in **[SELF_HOSTING.md](SELF_HOSTING.md)**.
 
 ## 🏗️ How it's built
 
@@ -152,18 +190,20 @@ Put HTTPS in front of port 3000, open your domain and create an account. The ful
   <img src="https://img.shields.io/badge/Tailwind-0EA5E9?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
   <img src="https://img.shields.io/badge/Supabase-3FCF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase">
   <img src="https://img.shields.io/badge/Postgres-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="Postgres">
-  <img src="https://img.shields.io/badge/Deno-000000?style=flat-square&logo=deno&logoColor=white" alt="Deno">
+  <img src="https://img.shields.io/badge/MCP-D97757?style=flat-square&logo=anthropic&logoColor=white" alt="Model Context Protocol">
   <img src="https://img.shields.io/badge/Playwright-2EAD33?style=flat-square&logo=playwright&logoColor=white" alt="Playwright">
 </p>
 
 | Part | Folder | What it does |
 |---|---|---|
-| Web app and API | `apps/web` | Next.js, React and Tailwind: the app, the REST API and the MCP server |
-| Worker | `apps/worker` | Node.js: publishes posts, syncs comments, DMs and stats |
+| Web app, API and MCP server | `apps/web` | Next.js, React and Tailwind: the app, the REST API, the MCP server and its OAuth |
+| Worker | `apps/worker` | Node.js: publishes posts, syncs comments, DMs and stats, runs AI replies and auto-replies |
 | Renderer | `apps/renderer` | Playwright: draws Studio designs to PNG on the server |
 | TikTok photo host (optional) | `apps/tiktok-photo-host` | Node.js: serves photos TikTok pulls from your domain |
 | Database, auth, storage, functions | `supabase` | Postgres with row level security, Deno edge functions |
 | Self-hosting | `selfhost` | Docker Compose and a setup script |
+
+Nothing in this repository talks to a server you did not configure.
 
 ## 🧑‍💻 Develop
 
@@ -173,7 +213,7 @@ You need Node.js 22 and a Supabase project (Cloud or local) with the migrations 
 cd apps/web
 cp .env.example .env.local   # Supabase URL and anon key
 npm install
-npm run dev                  # http://localhost:3000
+npm run dev                  # http://localhost:3000, MCP at /api/mcp
 ```
 
 The worker runs on its own:
@@ -192,7 +232,7 @@ cd apps/worker && npm test
 
 ## 🤝 Contributing
 
-Bug reports, ideas and pull requests are all welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** before opening a pull request, and report security issues privately as described in **[SECURITY.md](SECURITY.md)**.
+Bug reports, ideas, new MCP tools and pull requests are all welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** before opening a pull request, and report security issues privately as described in **[SECURITY.md](SECURITY.md)**.
 
 If Sosial is useful to you, a ⭐ on the repo helps other people find it.
 
