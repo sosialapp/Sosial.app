@@ -19,7 +19,6 @@ import { providerMeta } from '@/lib/providers';
 import { fetchLiveChannels } from '@/lib/posts';
 import { createClient, getWorkspaceContext, hasSupabaseEnv } from '@/lib/supabase/server';
 import { cookies, headers } from 'next/headers';
-import ModeSwitch from '@/components/ModeSwitch';
 import { cleanMode, MODE_COOKIE } from '@/lib/appMode';
 import { recordSigninCountry } from '@/lib/signinCountry';
 import { isNewAccount } from '@/lib/offers';
@@ -112,7 +111,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <div className="sticky top-0 z-30 bg-bone pt-3 pr-4 pb-2 pl-[76px] sm:pr-6 sm:pl-24">
             <header className="mx-auto flex h-12 w-full max-w-7xl items-center gap-2.5 rounded-full border border-line bg-card/95 pr-2 pl-4 shadow-[0_8px_30px_rgba(28,26,20,0.12)] backdrop-blur-sm">
               <Image src="/bolt.png" alt="Sosial" width={24} height={24} />
-              <ModeSwitch initial={lastMode} />
               <span className="min-w-0 flex-1" aria-hidden="true" />
               <WorkspaceSwitcher
                 current={{
@@ -143,7 +141,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <main className="mx-auto min-w-0 w-full max-w-7xl flex-1 pr-4 pb-14 pl-[76px] sm:pl-24 sm:pr-6">
             <ContentArea>{children}</ContentArea>
           </main>
-          <Dock workspaceId={ctx.workspace.id} linkPage initialMode={lastMode} />
+          <Dock workspaceId={ctx.workspace.id} initialMode={lastMode} />
           <ChannelWatch
             workspaceId={ctx.workspace.id}
             signature={channels.map((c) => c.id).sort().join(',')}

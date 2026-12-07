@@ -15,10 +15,12 @@ import {
   LayoutTemplate,
   Library,
   Lightbulb,
+  Link2,
   LogOut,
   MessageCircle,
   Palette,
   PenLine,
+  Send,
   Settings,
   ShoppingBag,
 } from '@/components/icons';
@@ -71,14 +73,13 @@ const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-ban
 /**
  * Left rail nav: home, calendar, post, automation, the grid menu, community, analytics, profile.
  * Icons lift to the right on hover (discrete per-item mouseenter, no
- * cursor tracking). The grid menu (templates, ideas, import, content bank)
- * opens to the right of the rail. The link page is reached from the masthead
- * mode switch.
+ * cursor tracking). The grid menu (templates, ideas, import, content bank,
+ * profile link) opens to the right of the rail. The mode follows the page
+ * (lib/appMode): opening the link page is Profile link mode, and that rail's
+ * Social media tile goes back to Home.
  */
 export default function Dock({ workspaceId, initialMode = 'social' }: {
   workspaceId: string;
-  /** @deprecated The link page moved to the masthead mode switch; ignored. */
-  linkPage?: boolean;
   /** The last mode used (cookie), for pages both modes share. */
   initialMode?: AppMode;
 }) {
@@ -157,6 +158,7 @@ export default function Dock({ workspaceId, initialMode = 'social' }: {
   const view = search.get('view');
   const onLink = (v: string | null) => (p: string) => p === '/link-page' && (v ? view === v : !view || view === 'content');
   const LINK_ITEMS: DockItem[] = [
+    { href: '/dashboard', label: t('modeSocial'), match: () => false, tint: '#6C9BF5', icon: <Send className="h-6 w-6" aria-hidden="true" /> },
     { href: '/link-page', label: t('dockLinkEdit'), match: onLink(null), tint: '#4CAF7D', icon: <PenLine className="h-6 w-6" aria-hidden="true" /> },
     { href: '/link-page?view=insights', label: t('dockLinkInsights'), match: onLink('insights'), tint: '#9B7EDE', icon: <ChartColumn className="h-6 w-6" aria-hidden="true" /> },
     { href: '/link-page?view=shop', label: t('dockLinkShop'), match: onLink('shop'), tint: '#F0924E', icon: <ShoppingBag className="h-6 w-6" aria-hidden="true" /> },
@@ -190,6 +192,12 @@ export default function Dock({ workspaceId, initialMode = 'social' }: {
       label: t('hubTabBank'),
       desc: t('dockBankDesc'),
       icon: <Library className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      href: '/link-page',
+      label: t('modeLink'),
+      desc: t('dockLinkPageDesc'),
+      icon: <Link2 className="h-4 w-4" aria-hidden="true" />,
     },
   ];
 
