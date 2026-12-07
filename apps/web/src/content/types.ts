@@ -15,37 +15,69 @@ export type Block =
   /** An example post drawn with a real Sosial post template (articles about post design). */
   | { t: 'card'; template?: string; heading?: string; lines?: string[]; bullets?: string[]; caption?: string };
 
-export type Category = 'Publishing' | 'Strategy' | 'AI' | 'Teams' | 'Growth' | 'Product';
+export type Category =
+  | 'Content'
+  | 'Marketing'
+  | 'PR'
+  | 'Community'
+  | 'Profile link'
+  | 'AI'
+  | 'Automation'
+  | 'Teams'
+  | 'Product';
 
-/** Blog tag filter options (client-safe, no server imports). */
-export const BLOG_TAGS = ['Publishing', 'Strategy', 'AI', 'Teams', 'Growth', 'Product'] as const;
+/** Blog tag filter options (client-safe, no server imports). Sosial is a
+ *  social media manager, so the blog covers the whole job: content,
+ *  marketing, PR, comments and DMs, the profile link and automation. */
+export const BLOG_TAGS = ['Content', 'Marketing', 'PR', 'Community', 'Profile link', 'AI', 'Automation', 'Teams', 'Product'] as const;
+
+/** Tags used before the social-media-manager repositioning (2026-12), still
+ *  stored on older rows; read through blogTag() so they land on a live topic. */
+const LEGACY_TAGS: Record<string, Category> = {
+  Publishing: 'Content',
+  Strategy: 'Marketing',
+  Growth: 'Marketing',
+};
+
+/** Stored tag string to a live topic (legacy names mapped, unknown ones to Marketing). */
+export function blogTag(raw: unknown): Category {
+  if (typeof raw !== 'string') return 'Marketing';
+  if ((BLOG_TAGS as readonly string[]).includes(raw)) return raw as Category;
+  return LEGACY_TAGS[raw] ?? 'Marketing';
+}
 
 /** Soft pastel chip per tag: light fill, dark ink for contrast on both themes. */
 export const BLOG_TAG_STYLES: Record<Category, string> = {
-  Publishing: 'bg-[#FDF3D7] text-[#7A5A00]',
-  Strategy: 'bg-[#E4F2E5] text-[#2F5D33]',
+  Content: 'bg-[#FDF3D7] text-[#7A5A00]',
+  Marketing: 'bg-[#FCE9DC] text-[#8A4B22]',
+  PR: 'bg-[#E4F2E5] text-[#2F5D33]',
+  Community: 'bg-[#DDF3F1] text-[#24605A]',
+  'Profile link': 'bg-[#EEF6D5] text-[#55661D]',
   AI: 'bg-[#EDE7FB] text-[#4B3B8F]',
+  Automation: 'bg-[#E7EBEF] text-[#46525E]',
   Teams: 'bg-[#E3EDF9] text-[#2B4E7E]',
-  Growth: 'bg-[#FCE9DC] text-[#8A4B22]',
   Product: 'bg-[#F9E4EC] text-[#8A3358]',
 };
 
 export function blogTagClass(tag: Category): string {
-  return BLOG_TAG_STYLES[tag] ?? 'bg-paper-dim text-ink';
+  return BLOG_TAG_STYLES[blogTag(tag)] ?? 'bg-paper-dim text-ink';
 }
 
 /** Card outline that echoes each tag's pastel: yellow, green, violet and so on. */
 export const BLOG_TAG_BORDERS: Record<Category, string> = {
-  Publishing: '#E8C547',
-  Strategy: '#8FC49B',
+  Content: '#E8C547',
+  Marketing: '#EDAE7E',
+  PR: '#8FC49B',
+  Community: '#7FC8C0',
+  'Profile link': '#B8D26A',
   AI: '#A998E0',
+  Automation: '#A9B6C2',
   Teams: '#8FB4DF',
-  Growth: '#EDAE7E',
   Product: '#E295B4',
 };
 
 export function blogTagBorder(tag: Category): string {
-  return BLOG_TAG_BORDERS[tag] ?? 'var(--color-line)';
+  return BLOG_TAG_BORDERS[blogTag(tag)] ?? 'var(--color-line)';
 }
 
 export interface Article {

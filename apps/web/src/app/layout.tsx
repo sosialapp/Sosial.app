@@ -11,11 +11,11 @@ import { SITE_URL } from '@/lib/instance';
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Sosial: Agentic Social Media Manager & Scheduler',
+    default: 'Sosial: Agentic Social Media Manager',
     template: '%s · Sosial',
   },
   description:
-    'Plan, write and publish to X, Instagram, TikTok, Facebook, Threads, Bluesky, Mastodon, YouTube, Pinterest, Telegram and blogs, one composer, calendar and queue.',
+    'Create content, publish to Instagram, TikTok, X, YouTube and 13 more channels, answer comments and DMs, and run your profile link and shop. AI agents included.',
   icons: { icon: '/bolt.png' },
   applicationName: 'Sosial',
   category: 'business',
@@ -34,9 +34,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     siteName: 'Sosial',
-    title: 'Sosial: Agentic Social Media Manager & Scheduler',
+    title: 'Sosial: Agentic Social Media Manager',
     description:
-      'Plan, write and publish to Instagram, TikTok, X, Facebook, Threads, YouTube and more from one composer, calendar and queue, with an AI writer and approvals built in.',
+      'The social media manager that does the work with you: create content, publish everywhere, answer comments and DMs, and run your profile link and shop from one place.',
   },
   twitter: { card: 'summary_large_image' },
   // fb:app_id, which Meta's Sharing Debugger asks for: your own Meta app.

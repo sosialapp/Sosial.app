@@ -103,7 +103,7 @@ export default function MessagesInbox({
     const names = blocked.map((c) => c.display_name || providerMeta(c.provider).label).join(', ');
     const why = blocked.map((c) => c.last_error).find(Boolean) ??
       'that account has not granted message access yet.';
-    return `${names}: messages can't sync yet — ${why}`;
+    return `${names}: messages can't sync yet: ${why}`;
   }, [dmChannels]);
 
   const loadConvs = useCallback(async () => {

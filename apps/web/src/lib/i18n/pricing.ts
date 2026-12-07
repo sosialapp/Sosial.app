@@ -111,7 +111,7 @@ const en: Record<string, string> = {
   pcFRemoveWm: 'Remove watermark',
   pcWmRequired: 'Required',
   pcWmControl: 'You control it',
-  pcFoot: 'All four plans include the calendar, queue and auto-publishing — upgrade when you outgrow it.',
+  pcFoot: 'All four plans include the calendar, queue and auto-publishing. Upgrade when you outgrow it.',
 };
 
 const es: Record<string, string> = {
@@ -323,7 +323,7 @@ const fr: Record<string, string> = {
   pcFRemoveWm: 'Retirer le filigrane',
   pcWmRequired: 'Obligatoire',
   pcWmControl: 'Vous le contrôlez',
-  pcFoot: 'Les quatre plans incluent calendrier, file et autopublication — évoluez quand vous grandissez.',
+  pcFoot: 'Les quatre plans incluent calendrier, file et autopublication. Évoluez quand vous grandissez.',
 };
 
 const de: Record<string, string> = {
@@ -429,7 +429,7 @@ const de: Record<string, string> = {
   pcFRemoveWm: 'Wasserzeichen entfernen',
   pcWmRequired: 'Pflicht',
   pcWmControl: 'Du kontrollierst es',
-  pcFoot: 'Alle vier Pläne enthalten Kalender, Queue und Autoposting — upgrade, wenn du wächst.',
+  pcFoot: 'Alle vier Pläne enthalten Kalender, Queue und Autoposting. Upgrade, wenn du wächst.',
 };
 
 const ja: Record<string, string> = {
@@ -746,7 +746,7 @@ const zh: Record<string, string> = {
   pcFRemoveWm: '移除水印',
   pcWmRequired: '必须',
   pcWmControl: '由你控制',
-  pcFoot: '四个计划均包含日历、队列和自动发布 — 壮大后随时升级。',
+  pcFoot: '四个计划均包含日历、队列和自动发布，壮大后随时升级。',
   prFaq7A: '每年付一次，享更低的年付价：Solo 每月 $12、Team 每月 $32、Business 每月 $82（按月为 $15、$39、$99）。AI 点数仍在每月 1 日重置。',
 };
 

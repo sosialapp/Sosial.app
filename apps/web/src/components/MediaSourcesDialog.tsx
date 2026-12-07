@@ -296,7 +296,7 @@ export default function MediaSourcesDialog({
       setErr(
         files.length === 0
           ? 'Could not attach those files.'
-          : `${failedKeys.length} of ${keys.length} failed — attached the rest, retry or pick others.`,
+          : `${failedKeys.length} of ${keys.length} failed. Attached the rest; retry or pick others.`,
       );
     }
   };

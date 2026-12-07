@@ -803,7 +803,7 @@ export default function AutomationsManager({
                         {/* Narrow screens drop the middle columns; their facts move under the name. */}
                         <span className="mt-1 block truncate pl-[22px] text-[11px] text-muted md:hidden">
                           {rule.keywords.slice(0, 3).join(' · ')}
-                          <span className="lg:hidden">{rule.keywords.length ? ' — ' : ''}{where}</span>
+                          <span className="lg:hidden">{rule.keywords.length ? ' · ' : ''}{where}</span>
                         </span>
                       </td>
                       <td className="hidden px-4 py-3 align-top md:table-cell">
