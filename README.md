@@ -106,7 +106,7 @@ You don't need an outside agent to get help. Sosial has AI built in, running on 
     </td>
     <td width="50%" valign="top">
       <h3>💬 Unified inbox</h3>
-      Comments and DMs from every connected account in one place.
+      Read, reply to and moderate comments from Facebook, Instagram, Threads, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, Bluesky and Mastodon, all in one place.
     </td>
   </tr>
   <tr>
