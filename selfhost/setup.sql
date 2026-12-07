@@ -3,6 +3,7 @@
 --   :'edge_base'   base URL the database uses to call edge functions
 --   :'cron_token'  shared secret the scheduled jobs send (DORMANCY_TOKEN)
 --   :'self_hosted' 1 = every workspace gets every feature, 0 = Stripe billing
+--   :'x_inbox'     1 = read and reply to X DMs, replies and mentions, 0 = off
 
 \set ON_ERROR_STOP on
 
@@ -18,5 +19,11 @@ on conflict (name) do update set value = excluded.value;
 insert into private.integration_keys (name, value) values ('dormancy_token', :'cron_token')
 on conflict (name) do update set value = excluded.value;
 
--- 3. The schedule the migration set up (publishing, inbox sync, stats, cleanup).
+-- 3. X inbox (X_INBOX, default on): the scheduled sync sweeps include X
+-- channels and the reply / DM edge functions accept X (p207).
+insert into private.integration_keys (name, value)
+values ('x_inbox', case when :'x_inbox' = '0' then 'false' else 'true' end)
+on conflict (name) do update set value = excluded.value;
+
+-- 4. The schedule the migration set up (publishing, inbox sync, stats, cleanup).
 select jobname, schedule from cron.job order by jobname;

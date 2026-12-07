@@ -171,6 +171,14 @@ https://social.example.com/auth.html
 
 Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode and VK connect with a token or app password inside Sosial and need nothing here.
 
+### X
+
+With `X_CLIENT_ID` set, Sosial posts to X and reads the numbers on your own posts. The **X inbox** is on by default (`X_INBOX=1`): replies and mentions arrive in Community > Comments, X DMs in Community > Messages, and you, the inbox copilot, auto-reply rules and MCP agents can answer them.
+
+- X bills your developer account for every post and DM its API returns, so a busy account costs more. To keep X to publishing and analytics only, set `X_INBOX=0`.
+- DMs need an X API plan that includes messaging. Without it X answers DM reads with 403, Sosial pauses that channel's DM reads and comments keep working.
+- After changing `X_INBOX`, run `./setup.sh` (it updates the database setting) and `docker compose up -d --build` (the web app reads it at build time). Reconnect each X channel once after turning it on, so X grants the `dm.read` and `dm.write` scopes.
+
 For Meta's comment and DM webhooks, set the callback to `https://<your Supabase URL>/functions/v1/meta-webhook` with the same `META_WEBHOOK_VERIFY_TOKEN`. Meta also asks for:
 
 - Deauthorize callback: `https://<your Supabase URL>/functions/v1/meta-deauthorize`

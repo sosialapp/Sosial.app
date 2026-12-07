@@ -35,6 +35,8 @@ services:
         NEXT_PUBLIC_META_APP_ID: ${META_APP_ID:-}
         NEXT_PUBLIC_CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-turnstile}
         NEXT_PUBLIC_CAPTCHA_SITE_KEY: ${CAPTCHA_SITE_KEY:-}
+        # X inbox (DMs, replies, mentions); see X_INBOX in .env.example.
+        NEXT_PUBLIC_X_INBOX: ${X_INBOX:-1}
         S3_ENDPOINT: ${S3_ENDPOINT:-}
     restart: unless-stopped
     ports:
@@ -103,6 +105,8 @@ services:
       WORKER_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       WORKER_SITE_URL: ${SITE_URL}
       INBOX_COPILOT_TOKEN: ${INBOX_COPILOT_TOKEN:-}
+      # X inbox (DMs, replies, mentions); see X_INBOX in .env.example.
+      X_INBOX: ${X_INBOX:-1}
       # Platform apps the worker refreshes tokens for (leave unused ones empty).
       YT_CLIENT_ID: ${YT_CLIENT_ID:-}
       YT_CLIENT_SECRET: ${YT_CLIENT_SECRET:-}

@@ -126,7 +126,7 @@ run_psql() {
 say "Database settings (self-hosted mode, scheduled jobs)"
 EDGE_BASE="${EDGE_BASE_URL:-$SUPABASE_URL}"
 if command -v psql >/dev/null; then SQL_FILE="$HERE/setup.sql"; else SQL_FILE="/selfhost/setup.sql"; fi
-run_psql -v edge_base="$EDGE_BASE" -v cron_token="$CRON_TOKEN" -v self_hosted="${SOSIAL_SELF_HOSTED:-1}" -f "$SQL_FILE"
+run_psql -v edge_base="$EDGE_BASE" -v cron_token="$CRON_TOKEN" -v self_hosted="${SOSIAL_SELF_HOSTED:-1}" -v x_inbox="${X_INBOX:-1}" -f "$SQL_FILE"
 
 # ------------------------------------------------- edge function secrets ----
 say "Writing selfhost/functions.env (edge function settings)"
