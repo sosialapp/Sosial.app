@@ -4,11 +4,11 @@
   </a>
 </p>
 
-<h3 align="center">The open-source, agentic social media manager you run yourself.</h3>
+<h3 align="center">Sosial is an open-source, self-hosted agentic social media manager.</h3>
 
 <p align="center">
-  Connect Claude, ChatGPT or any MCP agent and let it plan, write, design, schedule and reply for you.<br>
-  18 networks, one inbox, a link-in-bio shop. Your server, your domain, your AI key.
+  AI agents (Claude, ChatGPT or any MCP client) schedule posts to 18 networks, reply to comments and DMs, and run your link-in-bio shop.<br>
+  An open-source alternative to Buffer, Hootsuite and Linktree. Your server, your domain, your AI key.
 </p>
 
 <p align="center">
