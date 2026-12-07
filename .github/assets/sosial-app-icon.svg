@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Sosial</title>
+  <defs>
+    <linearGradient id="sosial-icon-face" gradientUnits="userSpaceOnUse" x1="185.47" y1="237.92" x2="80.15" y2="119.73"><stop offset="0" stop-color="#FDBE01"/><stop offset="1" stop-color="#FDEA0C"/></linearGradient>
+    <linearGradient id="sosial-icon-fold-top" gradientUnits="userSpaceOnUse" x1="156.08" y1="149.58" x2="171.99" y2="13.93"><stop offset="0" stop-color="#FDB101"/><stop offset="1" stop-color="#FDDD03"/></linearGradient>
+    <linearGradient id="sosial-icon-fold-bottom" gradientUnits="userSpaceOnUse" x1="131.77" y1="247.05" x2="22.03" y2="329.07"><stop offset="0" stop-color="#FCAD01"/><stop offset="1" stop-color="#FDDE04"/></linearGradient>
+    <clipPath id="sosial-icon-bolt"><path d="M210.01 2.23A9.20 9.20 0 0 1 224.09 13.60L150.33 148.91A1.30 1.30 0 0 0 151.47 150.83L244.93 150.83A15.67 15.67 0 0 1 255.53 178.05L52.78 364.13A10.47 10.47 0 0 1 36.42 351.55L113.47 204.49A1.89 1.89 0 0 0 111.79 201.72L12.81 201.72A12.81 12.81 0 0 1 4.45 179.20Z"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="#000000"/>
+  <g transform="translate(282.93 163.50) scale(1.75802)">
+    <path d="M210.01 2.23A9.20 9.20 0 0 1 224.09 13.60L150.33 148.91A1.30 1.30 0 0 0 151.47 150.83L244.93 150.83A15.67 15.67 0 0 1 255.53 178.05L52.78 364.13A10.47 10.47 0 0 1 36.42 351.55L113.47 204.49A1.89 1.89 0 0 0 111.79 201.72L12.81 201.72A12.81 12.81 0 0 1 4.45 179.20Z" fill="url(#sosial-icon-face)"/>
+  <g clip-path="url(#sosial-icon-bolt)">
+    <path d="M248.23 -30.68L149.28 150.82L125.82 150.82A8.67 8.67 0 0 1 118.95 136.85Z" fill="url(#sosial-icon-fold-top)"/>
+    <path d="M8.57 404.71L114.92 201.72L132.13 201.72A14.97 14.97 0 0 1 144.07 225.73Z" fill="url(#sosial-icon-fold-bottom)"/>
+  </g>
+  </g>
+</svg>
