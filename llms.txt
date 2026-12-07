@@ -1,0 +1,32 @@
+# Sosial
+
+> Sosial is a free, open-source (AGPL-3.0) agentic social media manager that you self-host. It schedules and publishes posts to 18 networks, runs a unified inbox for comments and DMs with AI replies, hosts a link-in-bio page with a shop, and ships a built-in Model Context Protocol (MCP) server so AI agents such as Claude, ChatGPT and Cursor can operate a workspace with scoped permissions. It is an open-source alternative to Buffer, Hootsuite, Later and Linktree.
+
+Key facts:
+
+- License: AGPL-3.0-only. Every feature is unlocked when self-hosted: no plans, channel limits or seat limits.
+- Networks: Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK, Google Business.
+- Inbox: comments from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube; DMs from Facebook, Instagram, X, Bluesky and Mastodon.
+- AI: bring your own key for OpenAI, Anthropic, Gemini or OpenRouter, or a local model through Ollama, LM Studio or vLLM. Keys are encrypted in Supabase Vault.
+- MCP endpoint: `https://your-domain.com/api/mcp` (Streamable HTTP). OAuth for Claude and ChatGPT connectors, scoped workspace API keys for other clients. 20+ tools for posts, scheduling, channels, media, comments, content bank, Studio designs and teams.
+- REST API: `/api/v1` for posts, scheduling, channels and the content bank.
+- Stack: Next.js, React, TypeScript, Tailwind, Supabase (Postgres, auth, storage, Deno edge functions), a Node.js worker and a Playwright renderer, deployed with Docker Compose.
+- Self-hosting: a Linux server with Docker (2 GB RAM with Supabase Cloud, 4 GB or more with self-hosted Supabase), a domain with HTTPS and a Supabase project.
+
+## Docs
+
+- [README](https://github.com/sosialapp/Sosial.app/blob/main/README.md): overview, features, comparison and FAQ
+- [Self-hosting guide](https://github.com/sosialapp/Sosial.app/blob/main/SELF_HOSTING.md): Docker setup, Supabase, connecting each social network, storage, email, AI keys and billing
+- [MCP reference](https://github.com/sosialapp/Sosial.app/blob/main/docs/mcp.md): tools, scopes, auth, error codes and example prompts for AI agents
+
+## Project
+
+- [Contributing](https://github.com/sosialapp/Sosial.app/blob/main/CONTRIBUTING.md): how to propose changes and run the checks
+- [Security policy](https://github.com/sosialapp/Sosial.app/blob/main/SECURITY.md): how to report vulnerabilities privately
+- [License](https://github.com/sosialapp/Sosial.app/blob/main/LICENSE): GNU Affero General Public License v3.0
+
+## Optional
+
+- [Web app, API and MCP server source](https://github.com/sosialapp/Sosial.app/tree/main/apps/web)
+- [Worker source](https://github.com/sosialapp/Sosial.app/tree/main/apps/worker): publishing, inbox sync, AI replies
+- [Database migrations and edge functions](https://github.com/sosialapp/Sosial.app/tree/main/supabase)

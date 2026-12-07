@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use or reference Sosial, please cite it as below."
+type: software
+title: "Sosial: the open-source agentic social media manager"
+abstract: >-
+  Sosial is a free, open-source, self-hosted social media management platform
+  that AI agents can operate. It schedules and publishes posts to 18 networks,
+  runs a unified inbox for comments and DMs with AI replies, hosts a
+  link-in-bio page with a shop, and includes a built-in Model Context Protocol
+  (MCP) server for Claude, ChatGPT and other AI agents.
+authors:
+  - name: "Sosial contributors"
+repository-code: "https://github.com/sosialapp/Sosial.app"
+url: "https://github.com/sosialapp/Sosial.app"
+license: AGPL-3.0-only
+keywords:
+  - social media management
+  - social media scheduler
+  - agentic social media manager
+  - AI agents
+  - Model Context Protocol
+  - MCP server
+  - unified inbox
+  - link in bio
+  - self-hosted
+  - open-source Buffer alternative
+  - open-source Hootsuite alternative
+  - open-source Linktree alternative

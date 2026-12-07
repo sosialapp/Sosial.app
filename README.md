@@ -4,11 +4,12 @@
   </a>
 </p>
 
-<h3 align="center">Sosial is an open-source, self-hosted agentic social media manager.</h3>
+<h1 align="center">Sosial: the open-source agentic social media manager</h1>
 
 <p align="center">
-  AI agents (Claude, ChatGPT or any MCP client) schedule posts to 18 networks, reply to comments and DMs, and run your link-in-bio shop.<br>
-  An open-source alternative to Buffer, Hootsuite and Linktree. Your server, your domain, your AI key.
+  <b>Self-hosted social media scheduler, unified inbox and link-in-bio shop, with a built-in MCP server.</b><br>
+  AI agents (Claude, ChatGPT, Cursor or any MCP client) schedule posts to 18 networks, reply to comments and DMs, and run your profile link.<br>
+  A free, open-source alternative to Buffer, Hootsuite, Later and Linktree. Your server, your domain, your AI key.
 </p>
 
 <p align="center">
@@ -24,9 +25,10 @@
 <p align="center">
   <a href="#-built-for-ai-agents"><b>For AI agents</b></a> ·
   <a href="#-quick-start"><b>Quick start</b></a> ·
+  <a href="#-how-sosial-compares"><b>Compare</b></a> ·
+  <a href="#-faq"><b>FAQ</b></a> ·
   <a href="SELF_HOSTING.md"><b>Self-hosting guide</b></a> ·
-  <a href="docs/mcp.md"><b>MCP reference</b></a> ·
-  <a href="CONTRIBUTING.md"><b>Contributing</b></a>
+  <a href="docs/mcp.md"><b>MCP reference</b></a>
 </p>
 
 <!--
@@ -37,6 +39,17 @@
 -->
 
 <br>
+
+## What is Sosial?
+
+**Sosial is a free, open-source (AGPL-3.0) social media management platform that you host on your own server and that AI agents can operate.** It combines a post scheduler for 18 networks (Instagram, TikTok, YouTube, LinkedIn, X, Threads, Bluesky and more), a unified inbox for comments and DMs with AI replies, a link-in-bio page with a built-in shop, and a content bank that stores your brand voice. A built-in Model Context Protocol (MCP) server lets Claude, ChatGPT and other agents do this work for you, with scoped permissions and confirmation steps.
+
+**Who it's for:**
+
+- 🎬 **Creators** who want scheduling, a profile link and a shop in one place, without paying per channel.
+- 🏢 **Agencies and teams** that manage many brands and need roles, approvals and per-member channel access.
+- 🤖 **AI and automation builders** who want an agent to post, reply and plan content through MCP or a REST API.
+- 🔒 **Privacy-minded businesses** that want their social data, tokens and AI keys on infrastructure they control.
 
 ## 🤖 Built for AI agents
 
@@ -168,6 +181,23 @@ Everything is unlocked: no plans, no seat limits, no "upgrade to post". Add your
   </tr>
 </table>
 
+## 🆚 How Sosial compares
+
+Most teams stitch together a scheduler, a link-in-bio tool and, for automation, a posting API. Sosial covers all three in one self-hosted app.
+
+| | **Sosial** | Hosted schedulers<br><sub>Buffer, Hootsuite, Later</sub> | Link-in-bio tools<br><sub>Linktree, Beacons</sub> | Posting APIs<br><sub>Zernio, Ayrshare</sub> |
+|---|---|---|---|---|
+| Open source and self-hostable | ✅ AGPL-3.0 | ❌ | ❌ | ❌ |
+| Your data and tokens on your server | ✅ | ❌ | ❌ | ❌ |
+| Schedule posts to many networks | ✅ 18 networks | ✅ | ❌ | ✅ through code |
+| Unified inbox for comments and DMs | ✅ | Varies by plan | ❌ | Varies |
+| AI replies in your brand voice | ✅ with your own AI key | Varies by plan | ❌ | Build it yourself |
+| Link-in-bio page with a shop | ✅ | Some | ✅ | ❌ |
+| MCP server for AI agents | ✅ built in, OAuth or API key | Varies | Varies | Varies |
+| Price | Free, unlimited channels and seats | Per channel or per seat | Free tier, paid upgrades | Per profile or usage |
+
+Comparing open-source options such as Postiz or Mixpost? The difference is scope: Sosial puts publishing, the inbox with AI replies, the profile link and shop, the content bank and an agent-ready MCP server in one AGPL app on one Postgres database.
+
 ## 🚀 Quick start
 
 On a Linux server with Docker:
@@ -235,6 +265,56 @@ cd apps/worker && npm test
 Bug reports, ideas, new MCP tools and pull requests are all welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** before opening a pull request, and report security issues privately as described in **[SECURITY.md](SECURITY.md)**.
 
 If Sosial is useful to you, a ⭐ on the repo helps other people find it.
+
+## ❓ FAQ
+
+### Is Sosial free?
+
+Yes. Sosial is free and open source under AGPL-3.0. When you self-host it, every feature is unlocked, with no plans, channel limits or seat limits. You only pay for your own server, Supabase and AI usage.
+
+### Is Sosial an open-source alternative to Buffer, Hootsuite or Later?
+
+Yes. Sosial schedules and publishes posts to 18 networks from a composer, calendar and approval queue, like Buffer, Hootsuite or Later, but you run it on your own server. It also includes a unified inbox, a link-in-bio shop and an MCP server for AI agents.
+
+### Is there an open-source Linktree alternative with a shop?
+
+Sosial's profile link is one. Each profile gets a link-in-bio page at `your-domain/@name` with themes, blocks, analytics and QR codes, and you can sell digital files and products on it, paid out through Stripe Connect.
+
+### How do I let Claude or ChatGPT post to my social media?
+
+Add your Sosial server as an MCP connector at `https://your-domain.com/api/mcp`. Claude and ChatGPT sign in through an OAuth consent screen; other MCP clients use a scoped workspace API key. The agent can then draft, schedule and reschedule posts, reply to comments and read your content bank. See [docs/mcp.md](docs/mcp.md).
+
+### Which social networks does Sosial support?
+
+Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK and Google Business. Comments are synced from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, X, Bluesky and Mastodon.
+
+### Can Sosial reply to comments and DMs automatically?
+
+Yes. The inbox copilot writes replies from the facts and voice in your content bank. You can keep it on drafts for approval or let it send on its own, with daily caps and checks that stop it answering old threads, stepping on a teammate or looping with another bot. Keyword auto-reply rules also run around the clock.
+
+### Which AI models work with Sosial?
+
+Any model from OpenAI, Anthropic, Gemini or OpenRouter, using your own key, or a local model through an OpenAI-compatible server such as Ollama, LM Studio or vLLM. Keys are stored encrypted in Supabase Vault and used only by your server.
+
+### What do I need to self-host Sosial?
+
+A Linux server with Docker (2 GB RAM is enough with Supabase Cloud, 4 GB or more if you also self-host Supabase), a domain with HTTPS, and a Supabase project. Networks that use OAuth, such as Meta, TikTok, YouTube and LinkedIn, need a free developer app on their side. The steps are in [SELF_HOSTING.md](SELF_HOSTING.md).
+
+### Does Sosial post TikTok photo carousels?
+
+Yes. TikTok photo posts work once you set `TT_PHOTO_HOST`, because TikTok pulls photos from a domain you have verified. The optional `apps/tiktok-photo-host` service serves them for you.
+
+### Does Sosial have a REST API?
+
+Yes. Posts, scheduling, channels and the content bank are available over plain HTTP under `/api/v1`, with the same workspace API keys and scopes as the MCP server.
+
+### Can I use Sosial for clients or a business?
+
+Yes. You can run Sosial for your own brands or for clients. Under AGPL-3.0, if you modify Sosial and let other people use it over a network, you must offer them the modified source code under the same license.
+
+### Is my data private?
+
+Your posts, tokens, inbox and analytics live in your own database. Nothing in this repository talks to a server you did not configure.
 
 ## 📄 License
 
