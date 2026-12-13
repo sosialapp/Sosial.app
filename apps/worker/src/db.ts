@@ -26,7 +26,9 @@ export interface Job {
     // keyword auto-replies (p115, see src/autoReply.ts)
     | 'auto_reply'
     // phone push for a result: sent / failed / channel expired (p136, see src/pushResults.ts)
-    | 'push_user';
+    | 'push_user'
+    // weekly content bank auto-learn: best posts → style examples (p213)
+    | 'learn_bank';
   payload: Record<string, any>;
   status: string;
   run_at: string;

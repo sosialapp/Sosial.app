@@ -36,7 +36,7 @@ async function connect(req: Request) {
   if (!(await callerCanManageBilling(ctx))) return NextResponse.json({ error: BILLING_FORBIDDEN }, { status: 403 });
   if (!stripeConfigured()) return NextResponse.json({ error: 'Payments aren’t set up yet.' }, { status: 503 });
   const ent = await getEntitlement(ctx.workspace.id).catch(() => null);
-  if (!ent || !canSell(ent.plan)) return NextResponse.json({ error: 'Selling comes with every paid plan and the free trial.' }, { status: 403 });
+  if (!ent || !canSell(ent.plan)) return NextResponse.json({ error: 'Selling is not available on this plan.' }, { status: 403 });
 
   const body = (await req.json().catch(() => ({}))) as { country?: unknown };
   const admin = supabaseAdmin();

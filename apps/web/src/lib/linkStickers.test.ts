@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanStickers, isSticker, placeSticker, STICKER_MAX, STICKER_PACKS } from './linkStickers';
+import { cleanStickers, isGifSticker, isSticker, placeSticker, STICKER_MAX, STICKER_PACKS } from './linkStickers';
 import { bgCss, cleanAppearance, resolveLook } from './linkPage';
 import { CATALOG, catalogFor, looksLikeUrl, QUICK_TILES } from './linkCatalog';
 import { BLOCK_KINDS, blockSummary, cleanBlockData } from './linkBlocks';
@@ -17,6 +17,19 @@ describe('stickers', () => {
 
   it('every pack item is a sticker', () => {
     for (const p of STICKER_PACKS) for (const e of p.items) expect(isSticker(e)).toBe(true);
+  });
+
+  it('accepts GIPHY stickers, refuses lookalike URLs', () => {
+    const gif = 'https://media.giphy.com/media/abc123/giphy.gif';
+    const webp = 'https://media3.giphy.com/media/xyz789/giphy.webp';
+    expect(isGifSticker(gif)).toBe(true);
+    expect(isGifSticker(webp)).toBe(true);
+    expect(isGifSticker('http://media.giphy.com/media/a/giphy.gif')).toBe(false);
+    expect(isGifSticker('https://evil.example/giphy.gif')).toBe(false);
+    expect(isGifSticker('https://giphy.com.evil.example/a.gif')).toBe(false);
+    expect(cleanStickers([{ g: gif, x: 10, y: 20, r: 0, s: 48 }])).toEqual([{ g: gif, x: 10, y: 20, r: 0, s: 48 }]);
+    expect(cleanStickers([{ g: 'https://evil.example/a.gif', x: 10, y: 20, r: 0, s: 48 }])).toEqual([]);
+    expect(placeSticker({ g: gif }, [], () => 0.5).g).toBe(gif);
   });
 
   it('places new stickers on the emptier edge, inside the ranges', () => {

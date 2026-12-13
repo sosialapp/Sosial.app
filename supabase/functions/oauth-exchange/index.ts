@@ -23,6 +23,7 @@
 // YT_CLIENT_SECRET, LI_CLIENT_ID, LI_CLIENT_SECRET.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { logConnect } from "../_shared/connectLog.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -181,6 +182,10 @@ async function instagram(b: ExchangeBody): Promise<Response> {
   const j2 = await json(r2);
   const token = str(j2.access_token);
   if (!token) return bad("Instagram would not issue a long-lived token.", 502);
+  // Long-lived answer carries expires_in (~60 days). Storing it lets the
+  // health RPC flag a token that silently ran out; the worker's Graph ping
+  // is the live check for revocations before that date.
+  const life = Number(j2.expires_in);
   // Mobile parity: the STABLE profile id keys the row, never the username.
   // (A username-keyed row from an id-less exchange would ghost-duplicate the
   // numeric row on every reconnect, invisible to the upsert.)
@@ -202,6 +207,7 @@ async function instagram(b: ExchangeBody): Promise<Response> {
   if (!externalId) return bad("Instagram hid the account id, try again.", 502);
   return ok({
     access_token: token,
+    ...(life > 0 ? { expires_at: new Date(Date.now() + life * 1000).toISOString() } : {}),
     external_id: externalId,
     display_name: username,
     // meta_user_id is what Meta's deauthorize / data-deletion callbacks name.
@@ -209,7 +215,12 @@ async function instagram(b: ExchangeBody): Promise<Response> {
   });
 }
 
-const FB_FIELDS = "id,name,access_token,picture,instagram_business_account{id,username}";
+// The Facebook app is separate from the Instagram app and does not hold
+// instagram_basic. Asking /me/accounts for instagram_business_account made
+// Graph reject the whole Page list with a field-permission error, so the
+// linked IG handle is not requested here. The picker only needs the Page id,
+// name, picture and token; Instagram connects through its own app.
+const FB_FIELDS = "id,name,access_token,picture";
 
 interface FbPage {
   id: string;
@@ -300,7 +311,18 @@ async function facebook(b: ExchangeBody): Promise<Response> {
       true,
     );
   } catch (e) {
-    return bad(`Could not list your Pages. ${str((e as Error)?.message).slice(0, 140)}`, 502);
+    // A field the app cannot read (picture on some Page types) must not take
+    // the whole Page list down: retry with the fields every Page token has.
+    try {
+      accounts = await fbEdge(
+        `${G}/me/accounts?${form({ fields: "id,name,access_token", limit: "100", access_token: userToken })}`,
+        true,
+      );
+    } catch (e2) {
+      const msg = str((e2 as Error)?.message || (e as Error)?.message);
+      console.error(`facebook page list failed: ${msg.slice(0, 300)}`);
+      return bad(`Could not list your Pages. ${msg.slice(0, 140)}`, 502);
+    }
   }
   for (const a of accounts) remember(a, false);
 
@@ -340,7 +362,7 @@ async function facebook(b: ExchangeBody): Promise<Response> {
     userId = str(me.id);
   } catch { /* best-effort */ }
 
-  return ok({ pages: [...pages.values()], ...(userId ? { meta_user_id: userId } : {}) });
+  return ok({ pages: [...pages.values()], ...(userId ? { meta_user_id: userId } : {}), user_token: userToken });
 }
 
 async function xAuth(b: ExchangeBody): Promise<Response> {
@@ -642,10 +664,14 @@ async function threads(b: ExchangeBody): Promise<Response> {
   // Mobile parity: the exchange user id keys the row, a username-keyed row
   // would ghost-duplicate it on reconnect, invisible to the upsert.
   if (!userId) return bad("Threads hid the account, try again.", 502);
+  // Long-lived answer carries expires_in (~60 days). Storing it keeps the
+  // worker from trying to extend a brand-new token (Meta refuses under 24h).
+  const life = Number(j2.expires_in);
   return ok({
     access_token: token,
     external_id: userId,
     display_name: username,
+    ...(life > 0 ? { expires_at: iso(Date.now() + life * 1000) } : {}),
     metadata: picture ? { avatar: picture } : {},
   });
 }
@@ -859,6 +885,26 @@ serve(async (req: Request): Promise<Response> => {
     client_secret: str(body["client_secret"]),
   };
 
+  const res = await exchange(provider, b);
+  // Connect funnel (p244): every refusal this function returns is logged with
+  // the message the user saw. Errors travel in a 200 body (see bad()).
+  try {
+    const j = await res.clone().json() as { error?: unknown };
+    if (typeof j?.error === "string" && j.error) {
+      await logConnect(req, {
+        provider: provider || "?",
+        kind: "error",
+        detail: j.error,
+        workspace_id: str(body["workspace_id"]) || null,
+      });
+    }
+  } catch {
+    /* not JSON: nothing to log */
+  }
+  return res;
+});
+
+async function exchange(provider: string, b: ExchangeBody): Promise<Response> {
   try {
     switch (provider) {
       case "tiktok":
@@ -904,4 +950,4 @@ serve(async (req: Request): Promise<Response> => {
   } catch (e) {
     return bad(`Exchange failed (${String(e).slice(0, 120)}).`, 502);
   }
-});
+}

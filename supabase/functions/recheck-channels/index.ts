@@ -5,8 +5,8 @@
 // endpoint only verifies membership and enqueues one refresh_token job per
 // connected channel plus one sync_avatars job. The worker marks auth-dead
 // channels 'expired' with last_error (refresh.ts outcome policy); bot-token
-// providers (telegram/discord) and Mastodon get a live ping instead of a
-// rotation. Meta-family tokens are long-lived, failures surface at publish.
+// providers (telegram/discord), Mastodon and Meta long-lived tokens get a live
+// ping instead of a rotation.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";

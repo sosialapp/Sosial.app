@@ -98,6 +98,16 @@ serve(async (req: Request): Promise<Response> => {
   const dryRun = body["dry_run"] === true;
   if (typeof workspace_id !== "string" || !workspace_id) return bad("workspace_id required.");
   if (typeof provider !== "string" || !PROVIDERS.has(provider)) return bad("Unknown provider.");
+  // A revoke without external_id hits EVERY account of the provider in the
+  // workspace. Older phone builds sent one on their own during a background
+  // sync whenever the phone stopped listing the network (an expired channel
+  // was enough), revoking a Threads account connected on the web and forcing
+  // a reconnect again and again. Deliberate sweeps now say `all: true`;
+  // anything else is ignored, as an unknown channel already is.
+  if (!external_id && mode === "revoke" && !dryRun && body["all"] !== true) {
+    console.warn(`remove-channel-token: ignored provider-wide revoke of ${provider} without all:true`);
+    return Response.json({ removed: false, ignored: "provider-wide revoke needs all:true" }, { headers: CORS });
+  }
 
   const admin = createClient(supaUrl, serviceKey);
 

@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BLOCK_KINDS, BLOCKS, blockSummary, blockTab, cleanBlockData, clickTarget, countdownText, type LinkBlockKind } from './linkBlocks';
+import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab, cleanBlockData, cleanMapGo, clickTarget, countdownText, inkOn, mapGoLook, type LinkBlockKind } from './linkBlocks';
 import { cleanBlock } from './linkPageClient';
 import type { LinkBlock } from './linkPage';
-import { checkValues } from './testSchema';
+
+const migration = (name: string) =>
+  readFileSync(fileURLToPath(new URL(`../../../../supabase/migrations/${name}`, import.meta.url)), 'utf8');
 
 const block = (kind: LinkBlockKind, o: Partial<LinkBlock> = {}): LinkBlock => ({
   id: 'b', page_id: 'p', position: 0, kind, title: '', subtitle: '', url: null, price: '', media_id: null, media2_id: null,
@@ -11,7 +15,8 @@ const block = (kind: LinkBlockKind, o: Partial<LinkBlock> = {}): LinkBlock => ({
 
 describe('block registry', () => {
   it('has the same kinds as the database', () => {
-    const db = checkValues('link_blocks_kind_check').sort();
+    const sql = migration('20261207180000_p209_link_countdown.sql');
+    const db = [.../kind in \((.*?)\)/s.exec(sql)![1].matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
     expect([...BLOCK_KINDS].sort()).toEqual(db);
     expect(Object.keys(BLOCKS).sort()).toEqual([...BLOCK_KINDS].sort());
   });
@@ -26,7 +31,7 @@ describe('block registry', () => {
       expect(Object.keys(cleaned).sort(), kind).toEqual(Object.keys(def.empty()).sort());
       // A cleaner never returns another kind's fields.
       expect(cleanBlockData(kind, { faq: [{ q: 'q', a: 'a' }], links: [{ title: 't', url: 'https://x.example' }], front: 'image', back: 'image' })).toEqual(
-        kind === 'faq' ? { faq: [{ q: 'q', a: 'a' }] } : kind === 'dropdown' ? { links: [{ title: 't', url: 'https://x.example/' }] } : kind === 'flip' ? { front: 'image', back: 'image' } : kind === 'banner' ? { look: 'text' } : kind === 'video' ? { aspect: '16:9' } : kind === 'collection' ? { items: [], shop: 'grid' } : {},
+        kind === 'faq' ? { faq: [{ q: 'q', a: 'a' }] } : kind === 'dropdown' ? { links: [{ title: 't', url: 'https://x.example/' }] } : kind === 'flip' ? { front: 'image', back: 'image' } : kind === 'banner' ? { look: 'text' } : kind === 'video' ? { aspect: '16:9' } : kind === 'collection' ? { items: [], shop: 'grid' } : kind === 'form' ? { fields: [] } : kind === 'map' ? { place: '', zoom: 15, shape: '16:9' } : kind === 'countdown' ? { timer: 'cards' } : {},
       );
     }
   });
@@ -49,6 +54,11 @@ describe('block registry', () => {
       video: 'Pick a video from your media.',
       collection: 'Add at least one item with its name and link.',
       image: 'Pick a photo from your device.',
+      // A new form starts with name and email questions, so it's ready as it is.
+      form: 'saved',
+      map: 'Type an address or a place name.',
+      // A new countdown starts a week ahead, so it's ready too.
+      countdown: 'saved',
     });
   });
 
@@ -56,7 +66,7 @@ describe('block registry', () => {
     for (const kind of BLOCK_KINDS) {
       const r = cleanBlock({
         kind, title: 'T', subtitle: 'S', url: 'https://x.example', media_id: kind === 'video' || kind === 'image' ? '14141414-1414-4414-8414-141414141414' : null,
-        data: kind === 'faq' ? { faq: [{ q: 'q', a: 'a' }] } : kind === 'dropdown' ? { links: [{ title: 'A', url: 'a.example' }] } : kind === 'collection' ? { items: [{ title: 'A', price: '', url: 'a.example' }] } : { front: 'text', back: 'text' },
+        data: kind === 'faq' ? { faq: [{ q: 'q', a: 'a' }] } : kind === 'dropdown' ? { links: [{ title: 'A', url: 'a.example' }] } : kind === 'collection' ? { items: [{ title: 'A', price: '', url: 'a.example' }] } : kind === 'form' ? { fields: [{ id: 'abcd', type: 'short', label: 'Name' }] } : kind === 'map' ? { place: 'Kuala Lumpur' } : kind === 'countdown' ? { ends: new Date(Date.now() + 864e5).toISOString() } : { front: 'text', back: 'text' },
       });
       expect('row' in r, kind).toBe(true);
       if ('row' in r) expect(r.row.url, kind).toBe(BLOCKS[kind].url ? 'https://x.example/' : null);
@@ -73,7 +83,7 @@ describe('block registry', () => {
   });
 
   it('shows click counts only for blocks visitors click through', () => {
-    expect(BLOCK_KINDS.filter((k) => BLOCKS[k].clicks).sort()).toEqual(['banner', 'collection', 'dropdown', 'embed', 'image', 'link', 'product', 'social']);
+    expect(BLOCK_KINDS.filter((k) => BLOCKS[k].clicks).sort()).toEqual(['banner', 'collection', 'countdown', 'dropdown', 'embed', 'image', 'link', 'product', 'social']);
     expect(BLOCK_KINDS.filter((k) => BLOCKS[k].zone === 'icons')).toEqual(['social']);
   });
 
@@ -96,6 +106,21 @@ describe('block registry', () => {
     // Too far ahead or long ago: no countdown.
     expect(cleanBlockData('banner', { ends: '2999-01-01T00:00:00Z' }).ends).toBeUndefined();
     expect(cleanBlockData('banner', { ends: '1999-01-01T00:00:00Z' }).ends).toBeUndefined();
+  });
+
+  it('puts a countdown where it was placed: top, top banner, below the header, links or bottom', () => {
+    for (const spot of ['top', 'banner', 'below', 'bottom'] as const) {
+      expect(cleanBlockData('countdown', { timer: 'cards', spot }).spot).toBe(spot);
+      expect(blockSpot(block('countdown', { data: { spot } }))).toBe(spot);
+    }
+    // In the links is the default and isn't stored; anything else falls back to it.
+    expect(cleanBlockData('countdown', { timer: 'cards', spot: 'links' }).spot).toBeUndefined();
+    expect(cleanBlockData('countdown', { timer: 'cards', spot: 'sideways' }).spot).toBeUndefined();
+    expect(blockSpot(block('countdown', {}))).toBe('links');
+    // Pinned banners sit in the top banners; other blocks can't take a spot.
+    expect(blockSpot(block('banner', { data: { pin: 'top' } }))).toBe('banner');
+    expect(blockSpot(block('link', { data: { spot: 'top' } }))).toBe('links');
+    expect(blockSummary(block('countdown', { data: { timer: 'flip', spot: 'bottom' } }))).toBe('Flip clock · bottom of page');
   });
 
   it('counts down with days only when there are some, never below zero', () => {
@@ -178,5 +203,27 @@ describe('shop prices', async () => {
     expect(salePct('RM39', 'RM49')).toBe(20);
     expect(salePct('RM49', 'RM39')).toBeNull();
     expect(salePct('RM49', '')).toBeNull();
+  });
+});
+
+describe('map Directions button (p234)', () => {
+  it('keeps words, a hex colour and 20-95% opacity, nothing else', () => {
+    expect(cleanMapGo({ goText: '  Get   here  ', goColor: '#ff5c5c', goAlpha: 62 })).toEqual({ goText: 'Get here', goColor: '#FF5C5C', goAlpha: 60 });
+    expect(cleanMapGo({ goText: 'x'.repeat(40), goColor: 'red', goAlpha: 100 })).toEqual({ goText: 'x'.repeat(24) });
+    expect(cleanMapGo({ goAlpha: 5 })).toEqual({});
+    expect(cleanMapGo(null)).toEqual({});
+  });
+  it('stores the button settings only while the button shows', () => {
+    const on = cleanBlockData('map', { place: 'KL', directions: true, goText: 'Find us', goColor: '#111111', goAlpha: 70 });
+    expect(on).toMatchObject({ directions: true, goText: 'Find us', goColor: '#111111', goAlpha: 70 });
+    const off = cleanBlockData('map', { place: 'KL', goText: 'Find us', goColor: '#111111' });
+    expect(off.goText).toBeUndefined();
+    expect(off.goColor).toBeUndefined();
+  });
+  it('picks readable words on its colour, and falls back to the page accent', () => {
+    expect(inkOn('#111111')).toBe('#FFFFFF');
+    expect(inkOn('#FFE45E')).toBe('#111111');
+    expect(mapGoLook({})).toEqual({ text: null, color: null, ink: null, alpha: 100 });
+    expect(mapGoLook({ goColor: '#4D7CFE', goAlpha: 40 })).toEqual({ text: null, color: '#4D7CFE', ink: '#111111', alpha: 40 });
   });
 });

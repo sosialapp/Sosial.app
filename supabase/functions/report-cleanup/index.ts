@@ -1,15 +1,19 @@
-// report-cleanup · daily cron: purge solved support tickets after 30 days.
+// report-cleanup · purge solved support tickets after their text is kept 30 days.
 //
-// Tickets marked resolved/closed are deleted 30 days after their last
-// update, along with every attachment in the report-media bucket that
-// belongs to them (paths are report-media/<user_id>/<file>, and the ticket
-// row carries the exact storage names in `attachments`).
+// Attachments are deleted the moment a ticket is resolved or closed by the
+// p222 trigger and report-media-purge. This daily job is the safety net: it
+// removes any attachment still named on a solved ticket, then deletes the
+// ticket itself 30 days after its last update. Only the paths named on that
+// ticket are removed, never the user's whole prefix, so another open ticket's
+// files cannot be swept by mistake.
+//
 // Auth: same shared token as dormancy-sweep (DORMANCY_TOKEN secret).
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const AFTER_DAYS = 30;
+const BUCKET = "report-media";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -19,28 +23,6 @@ const CORS: Record<string, string> = {
 
 function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
-}
-
-async function removeStoragePrefix(admin: any, bucket: string, prefix: string): Promise<void> {
-  let offset = 0;
-  for (;;) {
-    const { data, error } = await admin.storage.from(bucket).list(prefix, { limit: 100, offset });
-    if (error || !data || data.length === 0) break;
-    const files: string[] = [];
-    const dirs: string[] = [];
-    for (const e of data as any[]) {
-      if (e.id == null && (e.metadata == null || Object.keys(e.metadata ?? {}).length === 0)) {
-        dirs.push(`${prefix}/${e.name}`);
-      } else {
-        files.push(`${prefix}/${e.name}`);
-      }
-    }
-    for (const d of dirs) await removeStoragePrefix(admin, bucket, d);
-    if (files.length > 0) await admin.storage.from(bucket).remove(files);
-    if (data.length < 100) break;
-    if (dirs.length === 0) offset = 0;
-    else offset += 100;
-  }
 }
 
 serve(async (req: Request): Promise<Response> => {
@@ -60,31 +42,30 @@ serve(async (req: Request): Promise<Response> => {
 
   const { data: rows, error } = await admin
     .from("reports")
-    .select("id, user_id, attachments")
-    .in("status", ["resolved", "closed"])
-    .lt("updated_at", cutoff);
+    .select("id, attachments, updated_at")
+    .in("status", ["resolved", "closed"]);
   if (error) return bad(error.message, 500);
 
   let purged = 0;
   const errors: string[] = [];
-  for (const row of (rows ?? []) as { id: string; user_id: string; attachments: unknown }[]) {
-    // Delete the attachment objects named on the ticket first.
-    const names = Array.isArray(row.attachments) ? row.attachments : [];
-    for (const n of names) {
-      if (typeof n === "string" && n) {
-        const { error: rmErr } = await admin.storage.from("report-media").remove([n]);
-        if (rmErr) errors.push(`${row.id}: ${rmErr.message}`);
+  for (const row of (rows ?? []) as { id: string; attachments: unknown; updated_at: string }[]) {
+    const names = (Array.isArray(row.attachments) ? row.attachments : []).filter(
+      (n): n is string => typeof n === "string" && n.length > 0,
+    );
+    if (names.length) {
+      const { error: rmErr } = await admin.storage.from(BUCKET).remove(names);
+      if (rmErr) {
+        errors.push(`${row.id}: ${rmErr.message}`);
+      } else {
+        const { error: upErr } = await admin.from("reports").update({ attachments: [] }).eq("id", row.id);
+        if (upErr) errors.push(`${row.id}: ${upErr.message}`);
       }
     }
-    // Belt-and-braces: sweep any orphaned files under the user's prefix.
-    try {
-      await removeStoragePrefix(admin, "report-media", row.user_id);
-    } catch (e) {
-      errors.push(`${row.id}: sweep ${e instanceof Error ? e.message : String(e)}`);
+    if (Date.parse(row.updated_at) < Date.parse(cutoff)) {
+      const { error: delErr } = await admin.from("reports").delete().eq("id", row.id);
+      if (delErr) errors.push(`${row.id}: ${delErr.message}`);
+      else purged += 1;
     }
-    const { error: delErr } = await admin.from("reports").delete().eq("id", row.id);
-    if (delErr) errors.push(`${row.id}: ${delErr.message}`);
-    else purged += 1;
   }
 
   return Response.json({ ok: errors.length === 0, purged, errors }, { headers: CORS });

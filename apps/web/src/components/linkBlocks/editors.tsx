@@ -1,12 +1,15 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Film, FlipHorizontal, HelpCircle, ImagePlus, LayoutGrid, Link2, Megaphone, Music, Plus, ShoppingBag, Trash2, Type, Users } from '@/components/icons';
-import { BANNER_CTA_MAX, BANNER_TAGS, BLOCK_ITEMS_MAX, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type BannerTag, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes, type PointerEvent, type ReactNode } from 'react';
+import { ChevronDown, Film, FlipHorizontal, GripVertical, HelpCircle, ImagePlus, LayoutGrid, Link2, Megaphone, Music, Plus, ShoppingBag, Trash2, Type, Users } from '@/components/icons';
+import { ClipboardList, MapPin, Timer } from 'lucide-react';
+import { BANNER_CTA_MAX, BANNER_TAGS, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type BannerTag, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
+import { FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
 import { embedFor, isShortSoundcloud, type LinkBlock } from '@/lib/linkPage';
 import { Checkbox } from '@/components/linkEditor/controls';
 import { formatBytes, fromMinor, MAX_SELL_FILES, minAmount, formatPrice, SELL_CURRENCIES, sellProblem, toMinor, type ProductSell, type SellCurrency, type SellFile } from '@/lib/linkSelling';
 import { uploadSellFile } from '@/lib/linkFileUpload';
+import { dropIndex, rowShift, type DragLines } from '@/lib/linkDrag';
 
 /**
  * Each kind of link page block's settings form (the block registry's editor
@@ -25,13 +28,15 @@ export interface BlockEditorProps {
   onPhoto2: () => void;
   /** Pick the photo of the product at this index (collection). */
   onItemPhoto: (i: number) => void;
+  /** Pick the picture or clip of the form question at this index. */
+  onQuestionMedia?: (i: number) => void;
   /** Enter in a one-line field saves. */
   onSave: () => void;
 }
 
 /** The icon each kind shows in the editor's list. */
 export const BLOCK_ICONS: Record<LinkBlockKind, typeof Link2> = {
-  link: Link2, product: ShoppingBag, embed: Music, social: Users, header: Type, faq: HelpCircle, dropdown: ChevronDown, flip: FlipHorizontal, banner: Megaphone, video: Film, collection: LayoutGrid, image: ImagePlus,
+  link: Link2, product: ShoppingBag, embed: Music, social: Users, header: Type, faq: HelpCircle, dropdown: ChevronDown, flip: FlipHorizontal, banner: Megaphone, video: Film, collection: LayoutGrid, image: ImagePlus, form: ClipboardList, map: MapPin, countdown: Timer,
 };
 
 /**
@@ -320,6 +325,24 @@ function SellFilesField({ edit, set }: Pick<BlockEditorProps, 'edit' | 'set'>) {
     </div>
   );
 }
+/**
+ * A textarea that grows with its text (up to GROW_MAX px, then it scrolls),
+ * so a long answer is never shown half-scrolled with its first line cut.
+ */
+const GROW_MAX = 360;
+function GrowArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const h = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+    el.style.height = `${Math.min(h, GROW_MAX)}px`;
+    el.style.overflowY = h > GROW_MAX ? 'auto' : 'hidden';
+  }, [props.value]);
+  return <textarea ref={ref} {...props} />;
+}
+
 const AREA = 'w-full resize-y rounded-xl bg-surface px-3 py-2.5 text-sm text-ink placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-accent/40';
 
 /** A list row's remove button (FAQ questions, dropdown links). */
@@ -345,6 +368,26 @@ function FaqFields({ edit, set }: BlockEditorProps) {
         placeholder="Heading (optional), e.g. Questions"
         className={FIELD}
       />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface/60 px-3 py-2">
+        <span id="lp-faq-align" className="text-sm font-semibold text-ink">Text alignment</span>
+        <span className="inline-flex rounded-full bg-card p-0.5 text-xs font-semibold" role="radiogroup" aria-labelledby="lp-faq-align">
+          {(['left', 'center', 'right'] as const).map((a) => {
+            const on = (edit.style?.align ?? 'left') === a;
+            return (
+              <button
+                key={a}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => set({ style: { ...(edit.style ?? {}), align: a === 'left' ? undefined : a } })}
+                className={`rounded-full px-3 py-1 capitalize transition ${on ? 'bg-accent text-[#1C1A14] shadow-sm' : 'text-soft hover:text-ink'}`}
+              >
+                {a}
+              </button>
+            );
+          })}
+        </span>
+      </div>
       <ol className="space-y-3">
         {items.map((it, i) => (
           <li key={i} className="flex gap-2 rounded-2xl bg-surface/60 p-2">
@@ -357,7 +400,7 @@ function FaqFields({ edit, set }: BlockEditorProps) {
                 aria-label={`Question ${i + 1}`}
                 className={FIELD}
               />
-              <textarea
+              <GrowArea
                 value={it.a}
                 onChange={(e) => put(items.map((x, j) => (j === i ? { ...x, a: e.target.value.slice(0, FAQ_A_MAX) } : x)))}
                 placeholder="Answer"
@@ -820,6 +863,596 @@ function LayoutGlyph({ layout }: { layout: string }) {
   );
 }
 
+/**
+ * Form: a heading, an intro and a cover picture, then the questions. Each
+ * question has a type (text, email, choices, a file…), its words, whether
+ * it must be answered, and options for the choice types.
+ */
+/**
+ * Drag rows of a list by a grip; the others slide aside to open the slot
+ * (lib/linkDrag, measured once at pick-up, as the page's links do). The
+ * arrow keys on a focused grip move the row one place too.
+ */
+function useRowDrag(count: number, onMove: (from: number, to: number) => void) {
+  const rows = useRef<(HTMLElement | null)[]>([]);
+  const st = useRef<{ from: number; drop: number; y0: number; size: number; lines: DragLines } | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const reset = () => {
+    for (const el of rows.current) {
+      if (!el) continue;
+      el.style.transition = '';
+      el.style.transform = '';
+      el.style.zIndex = '';
+    }
+  };
+  const down = (e: PointerEvent<HTMLElement>, i: number) => {
+    if (e.button !== 0 || count < 2) return;
+    const els = rows.current.slice(0, count);
+    if (els.some((el) => !el)) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const boxes = els.map((el) => el!.getBoundingClientRect());
+    const gap = Math.max(0, boxes[1].top - boxes[0].bottom);
+    st.current = { from: i, drop: i, y0: e.clientY, size: boxes[i].height + gap, lines: { from: i, tops: boxes.map((b) => b.top), heights: boxes.map((b) => b.height) } };
+    els.forEach((el, k) => {
+      el!.style.transition = k === i ? 'none' : 'transform 150ms ease-out';
+    });
+    els[i]!.style.zIndex = '10';
+    setDragging(i);
+  };
+  const move = (e: PointerEvent<HTMLElement>) => {
+    const s = st.current;
+    if (!s) return;
+    const el = rows.current[s.from];
+    if (el) el.style.transform = `translate3d(0, ${e.clientY - s.y0}px, 0)`;
+    const k = dropIndex(e.clientY, s.lines);
+    if (k === s.drop) return;
+    s.drop = k;
+    for (let i = 0; i < count; i++) {
+      const r = rows.current[i];
+      if (!r || i === s.from) continue;
+      const y = rowShift(i, s.from, k, s.size);
+      r.style.transform = y ? `translate3d(0, ${y}px, 0)` : '';
+    }
+  };
+  const up = () => {
+    const s = st.current;
+    if (!s) return;
+    st.current = null;
+    // Transforms off and the new order in the same task: no frame in between.
+    reset();
+    setDragging(null);
+    if (s.drop !== s.from) onMove(s.from, s.drop);
+  };
+  const key = (e: KeyboardEvent<HTMLElement>, i: number) => {
+    const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : -1;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    if (to >= 0 && to < count) onMove(i, to);
+  };
+  return {
+    rows,
+    dragging,
+    grip: (i: number) => ({
+      onPointerDown: (e: PointerEvent<HTMLElement>) => down(e, i),
+      onPointerMove: move,
+      onPointerUp: up,
+      onPointerCancel: up,
+      onLostPointerCapture: up,
+      onKeyDown: (e: KeyboardEvent<HTMLElement>) => key(e, i),
+    }),
+  };
+}
+
+/** A form question's picture or clip in the builder: a preview with Change and Remove, or a button to add one. */
+function QuestionMedia({ media, images, onPick, onRemove, n }: { media?: FormField['media']; images: Record<string, string>; onPick?: () => void; onRemove: () => void; n: number }) {
+  if (!media) {
+    return onPick ? (
+      <button type="button" onClick={onPick} className="btn btn-ghost btn-sm">
+        <ImagePlus className="h-4 w-4" aria-hidden="true" />Add a picture or video
+      </button>
+    ) : null;
+  }
+  const clip = media.kind === 'video';
+  const still = clip ? images[`poster:${media.id}`] : images[media.id];
+  const playable = clip ? images[`clip:${media.id}`] : undefined;
+  const what = clip ? 'video' : 'picture';
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-card p-2">
+      <span className="relative grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface text-faint">
+        {still ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={still} alt="" className="h-full w-full object-cover" />
+        ) : playable ? (
+          <video src={`${playable}#t=0.5`} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+        ) : (
+          <ImagePlus className="h-4 w-4" aria-hidden="true" />
+        )}
+        {clip ? <Film className="absolute bottom-1 right-1 h-3.5 w-3.5 text-white drop-shadow" aria-hidden="true" /> : null}
+      </span>
+      <span className="min-w-0 flex-1 text-xs text-muted">{clip ? 'Video' : 'Picture'} above the answer</span>
+      {onPick ? <button type="button" onClick={onPick} className="btn btn-ghost btn-sm" aria-label={`Change question ${n} ${what}`}>Change</button> : null}
+      <button type="button" onClick={onRemove} className="btn btn-ghost btn-sm" aria-label={`Remove question ${n} ${what}`}>Remove</button>
+    </div>
+  );
+}
+
+function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditorProps) {
+  const d = edit.data ?? {};
+  const fields = (d.fields ?? []) as FormField[];
+  const [open, setOpen] = useState<string | null>(null);
+  const put = (patch: Partial<NonNullable<LinkBlock['data']>>) => set({ data: { ...d, ...patch } });
+  const putFields = (next: FormField[]) => put({ fields: next });
+  const change = (i: number, patch: Partial<FormField>) => putFields(fields.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const drag = useRowDrag(fields.length, (from, to) => {
+    const next = fields.slice();
+    const [f] = next.splice(from, 1);
+    next.splice(to, 0, f);
+    putFields(next);
+  });
+  const retype = (i: number, type: FormFieldType) => {
+    const f = fields[i];
+    const opts = isChoice(type) ? (f.options?.length ? f.options : ['', '']) : undefined;
+    const { options: _o, placeholder: _p, ...rest } = f;
+    void _o;
+    void _p;
+    change(i, { ...rest, type, ...(opts ? { options: opts } : {}), ...(!isChoice(type) && type !== 'file' && type !== 'date' && f.placeholder ? { placeholder: f.placeholder } : {}) });
+  };
+  const files = fields.filter((f) => f.type === 'file').length;
+  const pic = edit.media_id ? images[edit.media_id] : undefined;
+  return (
+    <div className="space-y-3">
+      {/* The banner shows whole on the page, in its own shape, so it does here too. */}
+      <button type="button" onClick={onPhoto} className={`grid w-full place-items-center overflow-hidden rounded-2xl bg-surface text-faint hover:text-ink ${pic ? '' : 'aspect-[3/1]'}`} aria-label={pic ? 'Change the banner picture' : 'Add a banner picture'}>
+        {pic ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={pic} alt="" className="block h-auto w-full" />
+        ) : (
+          <span className="flex flex-col items-center gap-1 text-xs font-semibold"><ImagePlus className="h-5 w-5" aria-hidden="true" />Banner picture (optional)</span>
+        )}
+      </button>
+      <p className="text-xs text-faint">Shown whole, in the picture’s own shape. Suggested: 1200 × 600 px (2:1) for a strip, or 1080 × 1080 px for a square. JPG or PNG.</p>
+      {pic ? (
+        <button type="button" onClick={() => set({ media_id: null, data: { ...edit.data, media_width: undefined, media_height: undefined } })} className="btn btn-ghost btn-sm">Remove banner</button>
+      ) : null}
+      <input id="lp-edit-title" autoFocus value={edit.title} onChange={(e) => set({ title: e.target.value.slice(0, 120) })} placeholder="Form title (optional), e.g. Work with me" className={FIELD} />
+      <GrowArea id="lp-edit-sub" value={edit.subtitle} onChange={(e) => set({ subtitle: e.target.value.slice(0, 300) })} placeholder="A line about it (optional), e.g. Tell me about your brand and I’ll reply in 2 days." rows={2} className={AREA} />
+
+      <p className="pt-1 text-xs font-bold uppercase tracking-wide text-faint">Questions <span className="font-semibold normal-case">({fields.length}/{FORM_FIELDS_MAX})</span></p>
+      <ol className="space-y-2">
+        {fields.map((f, i) => {
+          const expanded = open === f.id || !f.label.trim();
+          const typeLabel = FORM_FIELD_TYPES.find((t) => t.value === f.type)?.label ?? 'Short answer';
+          return (
+            <li
+              key={f.id}
+              ref={(el) => { drag.rows.current[i] = el; }}
+              className={`relative rounded-2xl p-2 ${drag.dragging === i ? 'bg-card shadow-lg ring-2 ring-accent/40' : 'bg-surface/60'}`}
+            >
+              <div className="flex items-center gap-1.5">
+                {fields.length > 1 ? (
+                  <button
+                    type="button"
+                    {...drag.grip(i)}
+                    aria-label={`Drag question ${i + 1} to reorder. Use the up and down arrow keys too.`}
+                    title="Drag to reorder"
+                    className={`grid h-9 w-6 shrink-0 touch-none place-items-center rounded-lg text-faint hover:bg-card hover:text-ink ${drag.dragging === i ? 'cursor-grabbing' : 'cursor-grab'}`}
+                  >
+                    <GripVertical className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
+                <span className="w-4 shrink-0 text-center text-xs font-bold text-faint">{i + 1}</span>
+                <button type="button" onClick={() => setOpen(expanded && f.label.trim() ? null : f.id)} aria-expanded={expanded} className="min-w-0 flex-1 rounded-lg px-1 py-1.5 text-left">
+                  <span className="block truncate text-sm font-semibold text-ink">{f.label || 'New question'}{f.required ? <span className="text-accent"> *</span> : null}</span>
+                  <span className="block text-[11px] text-muted">{typeLabel}{isChoice(f.type) ? ` · ${(f.options ?? []).filter((o) => o.trim()).length} options` : ''}</span>
+                </button>
+                {fields.length > 1 ? <RemoveItem label={`Remove question ${i + 1}`} onClick={() => putFields(fields.filter((_, j) => j !== i))} /> : null}
+              </div>
+              {expanded ? (
+                <div className="mt-2 space-y-2 pl-7">
+                  <input
+                    value={f.label}
+                    onChange={(e) => change(i, { label: e.target.value.slice(0, FORM_LABEL_MAX) })}
+                    placeholder="Question, e.g. What’s your budget?"
+                    aria-label={`Question ${i + 1}`}
+                    autoFocus={!f.label}
+                    className={FIELD}
+                  />
+                  <GrowArea
+                    value={f.help ?? ''}
+                    onChange={(e) => change(i, { help: e.target.value.slice(0, FORM_HELP_MAX) || undefined })}
+                    placeholder="Description (optional): more about the question"
+                    aria-label={`Question ${i + 1} description`}
+                    rows={1}
+                    className={AREA}
+                  />
+                  <QuestionMedia
+                    media={f.media}
+                    images={images}
+                    onPick={onQuestionMedia ? () => onQuestionMedia(i) : undefined}
+                    onRemove={() => change(i, { media: undefined })}
+                    n={i + 1}
+                  />
+                  <select
+                    value={f.type}
+                    onChange={(e) => retype(i, e.target.value as FormFieldType)}
+                    aria-label={`Question ${i + 1} type`}
+                    className={FIELD}
+                  >
+                    {FORM_FIELD_TYPES.map((t) => (
+                      <option key={t.value} value={t.value} disabled={t.value === 'file' && f.type !== 'file' && files >= FORM_FILE_FIELDS_MAX}>
+                        {t.label} · {t.hint}
+                      </option>
+                    ))}
+                  </select>
+                  {isChoice(f.type) ? (
+                    <div className="space-y-1.5">
+                      {(f.options ?? []).map((o, k) => (
+                        <div key={k} className="flex items-center gap-2">
+                          <span className={`h-4 w-4 shrink-0 border-2 border-faint ${f.type === 'multi' ? 'rounded' : 'rounded-full'}`} aria-hidden="true" />
+                          <input
+                            value={o}
+                            onChange={(e) => change(i, { options: (f.options ?? []).map((x, m) => (m === k ? e.target.value.slice(0, FORM_OPTION_MAX) : x)) })}
+                            placeholder={`Option ${k + 1}`}
+                            aria-label={`Question ${i + 1} option ${k + 1}`}
+                            className={FIELD}
+                          />
+                          {(f.options ?? []).length > 2 ? (
+                            <RemoveItem label={`Remove option ${k + 1}`} onClick={() => change(i, { options: (f.options ?? []).filter((_, m) => m !== k) })} />
+                          ) : null}
+                        </div>
+                      ))}
+                      {(f.options ?? []).length < FORM_OPTIONS_MAX ? (
+                        <button type="button" onClick={() => change(i, { options: [...(f.options ?? []), ''] })} className="btn btn-ghost btn-sm">
+                          <Plus className="h-4 w-4" aria-hidden="true" />Add option
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : f.type !== 'file' && f.type !== 'date' ? (
+                    <input
+                      value={f.placeholder ?? ''}
+                      onChange={(e) => change(i, { placeholder: e.target.value.slice(0, FORM_PLACEHOLDER_MAX) || undefined })}
+                      placeholder="Hint inside the box (optional)"
+                      aria-label={`Question ${i + 1} hint`}
+                      className={FIELD}
+                    />
+                  ) : f.type === 'file' ? (
+                    <p className="text-[11px] text-muted">Visitors can attach one photo, video or document, up to 10 MB. You download it from Responses.</p>
+                  ) : null}
+                  <Checkbox checked={!!f.required} onChange={(on) => change(i, { required: on ? true : undefined })} label="Required" />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      {fields.length < FORM_FIELDS_MAX ? (
+        <div className="flex flex-wrap gap-1.5">
+          {([['short', 'Text'], ['long', 'Paragraph'], ['single', 'Single choice'], ['multi', 'Multiple choice'], ['email', 'Email'], ['phone', 'Phone'], ['file', 'File']] as const).map(([type, label]) => (
+            <button
+              key={type}
+              type="button"
+              disabled={type === 'file' && files >= FORM_FILE_FIELDS_MAX}
+              onClick={() => {
+                const f = newField(type);
+                putFields([...fields, f]);
+                setOpen(f.id);
+              }}
+              className="btn btn-ghost btn-sm disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />{label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="grid gap-2 border-t border-line pt-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <label htmlFor="lp-edit-submit" className="block">
+          <span className="mb-1 block px-1 text-xs font-semibold text-soft">Button text</span>
+          <input id="lp-edit-submit" value={d.submit ?? ''} onChange={(e) => put({ submit: e.target.value.slice(0, FORM_SUBMIT_MAX) || undefined })} placeholder="Send" maxLength={FORM_SUBMIT_MAX} className={FIELD} />
+        </label>
+        <label htmlFor="lp-edit-thanks" className="block">
+          <span className="mb-1 block px-1 text-xs font-semibold text-soft">Thank-you message</span>
+          <input id="lp-edit-thanks" value={d.thanks ?? ''} onChange={(e) => put({ thanks: e.target.value.slice(0, FORM_THANKS_MAX) || undefined })} placeholder="Thanks! I’ll be in touch." className={FIELD} />
+        </label>
+      </div>
+      <p className="px-1 text-xs text-faint">Answers land in this block’s Responses tab once your page is published. More types (number, date, dropdown) are in each question’s type menu.</p>
+    </div>
+  );
+}
+
+/** Map: a place on Google Maps, how close it starts, satellite or map, and its shape. */
+function MapFields({ edit, set }: BlockEditorProps) {
+  const d = edit.data ?? {};
+  const put = (patch: Partial<NonNullable<LinkBlock['data']>>) => set({ data: { ...d, ...patch } });
+  const place = placeFromInput(d.place ?? '');
+  const zoom = d.zoom ?? 15;
+  const shape = MAP_ASPECTS.find((a) => a.value === d.shape) ?? MAP_ASPECTS[0];
+  const short = isShortMapsLink(d.place);
+  // A short share link (maps.app.goo.gl) is looked up by the server and swapped for the place it names.
+  const [lookup, setLookup] = useState<{ link: string; state: 'reading' | 'failed' } | null>(null);
+  const live = useRef(edit);
+  live.current = edit;
+  useEffect(() => {
+    const link = (d.place ?? '').trim();
+    if (!isShortMapsLink(link)) return setLookup(null);
+    setLookup({ link, state: 'reading' });
+    let stale = false;
+    fetch(`/api/link/resolve?url=${encodeURIComponent(link)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ place?: string | null }>) : null))
+      .then((body) => {
+        if (stale) return;
+        const now = live.current;
+        if ((now.data?.place ?? '').trim() !== link) return;
+        if (body?.place) {
+          setLookup(null);
+          set({ data: { ...now.data, place: body.place.slice(0, MAP_PLACE_MAX) } });
+        } else setLookup({ link, state: 'failed' });
+      })
+      .catch(() => { if (!stale) setLookup({ link, state: 'failed' }); });
+    return () => { stale = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.place]);
+  return (
+    <div className="space-y-3">
+      <input
+        id="lp-edit-place"
+        autoFocus
+        value={d.place ?? ''}
+        onChange={(e) => put({ place: e.target.value.slice(0, 2000) })}
+        placeholder="Address or place, e.g. Pavilion Kuala Lumpur"
+        aria-label="Address or place"
+        className={FIELD}
+      />
+      {short && lookup?.state === 'failed' ? (
+        <p className="text-xs font-semibold text-red-700">Couldn’t read that short link. Type the address, or paste the long link from your browser’s address bar.</p>
+      ) : short ? (
+        <p className="px-1 text-[11px] font-semibold text-muted">Reading the link…</p>
+      ) : (
+        <p className="px-1 text-[11px] text-muted">An address, a business name, coordinates (3.149,101.713) or a Google Maps link.</p>
+      )}
+      {place && !short ? (
+        <iframe
+          key={`${place}:${zoom}:${d.sat ? 1 : 0}`}
+          src={mapEmbedSrc(place.slice(0, MAP_PLACE_MAX), zoom, !!d.sat)}
+          title="Map preview"
+          loading="lazy"
+          className="block w-full rounded-2xl border-0 bg-surface"
+          style={{ aspectRatio: shape.css }}
+        />
+      ) : (
+        <div className="grid w-full place-items-center rounded-2xl bg-surface text-faint" style={{ aspectRatio: shape.css }}>
+          <span className="flex flex-col items-center gap-1 text-xs font-semibold"><MapPin className="h-6 w-6" aria-hidden="true" />Your map shows here</span>
+        </div>
+      )}
+      <label className="block">
+        <span className="mb-1 flex justify-between px-1 text-xs font-semibold text-soft"><span>Zoom</span><span className="tabular-nums">{zoom <= 10 ? 'City' : zoom <= 14 ? 'Area' : zoom <= 17 ? 'Street' : 'Building'}</span></span>
+        <input type="range" min={3} max={20} value={zoom} onChange={(e) => put({ zoom: Number(e.target.value) })} className="w-full accent-accent" aria-label="Zoom" />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-label="Map view" className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+          {([[false, 'Map'], [true, 'Satellite']] as const).map(([sat, label]) => (
+            <button key={label} type="button" role="radio" aria-checked={!!d.sat === sat} onClick={() => put({ sat: sat ? true : undefined })} className={`h-8 rounded-lg text-xs font-semibold transition ${!!d.sat === sat ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div role="radiogroup" aria-label="Map shape" className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
+          {MAP_ASPECTS.map((a) => (
+            <button key={a.value} type="button" role="radio" aria-checked={shape.value === a.value} onClick={() => put({ shape: a.value })} className={`h-8 rounded-lg text-xs font-semibold transition ${shape.value === a.value ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A small drawing of each countdown look, for its picker. */
+function CountdownGlyph({ timer }: { timer: CountdownStyle }) {
+  const n = (k: number) => <span key={k} className="text-[9px] font-extrabold leading-none">0{k}</span>;
+  if (timer === 'pill') return <span className="flex h-6 w-14 items-center justify-end gap-0.5 rounded-full bg-current/15 px-1.5">{n(1)}:{n(2)}</span>;
+  if (timer === 'minimal') return <span className="flex items-center gap-0.5 text-base font-extrabold leading-none">02<span className="opacity-40">:</span>14</span>;
+  return (
+    <span className="flex gap-1">
+      {[1, 2, 3].map((k) => (
+        <span
+          key={k}
+          className={`grid h-6 w-5 place-items-center ${timer === 'ring' ? 'rounded-full border-2 border-current' : timer === 'flip' ? 'rounded-[3px] bg-current [&>span]:text-card' : timer === 'bold' ? 'rounded-[3px] bg-accent text-ink' : 'rounded-[4px] bg-current/15'}`}
+        >
+          {n(k)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Where a countdown shows: a small drawing of the page with a drop spot at
+ * the top, in the top banners, under the header, in the links and at the
+ * bottom. Drag the countdown chip into one, tap a spot, or use the arrow keys.
+ */
+function CountdownSpotPicker({ spot, onChange }: { spot: PageSpot; onChange: (spot: PageSpot) => void }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ x: number; y: number; dx: number; dy: number; over: PageSpot; rects: { spot: PageSpot; top: number; bottom: number }[] } | null>(null);
+  const done = useRef(false);
+  const spotAt = (y: number, rects: { spot: PageSpot; top: number; bottom: number }[]): PageSpot => {
+    // The spot under the pointer, else the nearest one (above the first or below the last, or between two).
+    let best = rects[0]?.spot ?? spot;
+    let dist = Infinity;
+    for (const r of rects) {
+      const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (d < dist) {
+        dist = d;
+        best = r.spot;
+      }
+    }
+    return best;
+  };
+  const onDown = (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rects = Array.from(boxRef.current?.querySelectorAll<HTMLElement>('[data-spot]') ?? []).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { spot: el.dataset.spot as PageSpot, top: r.top, bottom: r.bottom };
+    });
+    if (!rects.length) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    done.current = false;
+    setDrag({ x: e.clientX, y: e.clientY, dx: 0, dy: 0, over: spot, rects });
+  };
+  const onMove = (e: PointerEvent<HTMLButtonElement>) => {
+    if (!drag) return;
+    const over = spotAt(e.clientY, drag.rects);
+    setDrag({ ...drag, dx: e.clientX - drag.x, dy: e.clientY - drag.y, over });
+  };
+  const onUp = () => {
+    if (!drag || done.current) return;
+    done.current = true;
+    const to = drag.over;
+    setDrag(null);
+    if (to !== spot) onChange(to);
+  };
+  const order = COUNTDOWN_SPOTS.map((x) => x.value);
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const i = order.indexOf(spot) + (e.key === 'ArrowUp' ? -1 : 1);
+    if (i < 0 || i >= order.length) return;
+    onChange(order[i]);
+    requestAnimationFrame(() => boxRef.current?.querySelector<HTMLElement>('[data-spot-chip]')?.focus());
+  };
+  const target = drag?.over ?? spot;
+  const bar = (w: string) => <span className={`block h-1.5 rounded-full bg-current/15 ${w}`} />;
+  const slot = (value: PageSpot, extra?: ReactNode) => {
+    const info = COUNTDOWN_SPOTS.find((x) => x.value === value)!;
+    const here = spot === value;
+    const hot = !!drag && target === value;
+    return (
+      <div
+        key={value}
+        data-spot={value}
+        className={`relative rounded-xl border-2 border-dashed px-2 py-1.5 transition-colors ${hot ? 'border-accent bg-accent-soft' : here ? 'border-line bg-card' : 'border-line/70'}`}
+      >
+        {extra}
+        {here ? (
+          <button
+            type="button"
+            data-spot-chip=""
+            onPointerDown={onDown}
+            onPointerMove={onMove}
+            onPointerUp={onUp}
+            onPointerCancel={onUp}
+            onLostPointerCapture={onUp}
+            onKeyDown={onKey}
+            aria-label={`Countdown: ${info.label}. Drag it to another spot, or use the up and down arrow keys.`}
+            title="Drag to move"
+            style={drag ? { transform: `translate3d(${drag.dx}px, ${drag.dy}px, 0)` } : undefined}
+            className={`relative z-10 flex w-full touch-none items-center gap-2 rounded-lg bg-ink px-2.5 py-1.5 text-left text-xs font-bold text-paper ${drag ? 'cursor-grabbing shadow-lg' : 'cursor-grab'}`}
+          >
+            <GripVertical className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            <Timer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">Countdown</span>
+            <span className="shrink-0 font-semibold opacity-70">{info.label}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => onChange(value)}
+            className={`block w-full rounded-lg px-1 py-1 text-left text-[11px] font-semibold ${hot ? 'text-ink' : 'text-faint hover:text-ink'}`}
+          >
+            {hot ? `Drop here: ${info.label}` : info.label}
+          </button>
+        )}
+      </div>
+    );
+  };
+  return (
+    <div>
+      <p className="mb-2 text-xs font-bold uppercase tracking-wide text-faint">Where it shows</p>
+      <div ref={boxRef} role="group" aria-label="Where the countdown shows" className="mx-auto max-w-xs space-y-1.5 rounded-[22px] bg-surface p-2.5 text-ink">
+        {slot('top')}
+        {slot('banner', <span className="mb-1.5 flex h-3 items-center rounded-md bg-current/10 px-1.5" aria-hidden="true">{bar('w-10')}</span>)}
+        <div className="flex flex-col items-center gap-1 py-1.5" aria-hidden="true">
+          <span className="h-7 w-7 rounded-full bg-current/15" />
+          {bar('w-16')}
+          <span className="block h-1 w-24 rounded-full bg-current/10" />
+          <span className="mt-0.5 text-[10px] font-semibold text-faint">Your name and bio</span>
+        </div>
+        {slot('below')}
+        {slot('links', <span className="mb-1.5 flex flex-col gap-1" aria-hidden="true"><span className="block h-3 rounded-md bg-current/10" /><span className="block h-3 rounded-md bg-current/10" /></span>)}
+        {slot('bottom')}
+      </div>
+      <p className="mt-1.5 px-1 text-[11px] text-muted">{COUNTDOWN_SPOTS.find((x) => x.value === target)?.hint}. Drag the countdown to move it.</p>
+    </div>
+  );
+}
+
+/** Countdown: when it ends, its look, its words, what happens after, and an optional button. */
+function CountdownFields({ edit, set }: BlockEditorProps) {
+  const d = edit.data ?? {};
+  const put = (patch: Partial<NonNullable<LinkBlock['data']>>) => set({ data: { ...d, ...patch } });
+  const timer = COUNTDOWN_STYLES.find((x) => x.value === d.timer)?.value ?? 'cards';
+  const at = (ms: number) => put({ ends: new Date(Math.ceil((Date.now() + ms) / 36e5) * 36e5).toISOString() });
+  const past = d.ends ? Date.parse(d.ends) <= Date.now() : false;
+  return (
+    <div className="space-y-3">
+      <label className="block">
+        <span className="mb-1 block px-1 text-xs font-semibold text-soft">Ends at (your time)</span>
+        <input
+          id="lp-edit-ends"
+          type="datetime-local"
+          value={localInput(d.ends)}
+          onChange={(e) => {
+            const t = e.target.value ? new Date(e.target.value) : null;
+            put({ ends: t && !Number.isNaN(t.getTime()) ? t.toISOString() : undefined });
+          }}
+          className={FIELD}
+        />
+      </label>
+      <div className="flex flex-wrap gap-1.5">
+        {([['1 hour', 36e5], ['Tomorrow', 864e5], ['3 days', 3 * 864e5], ['1 week', 7 * 864e5], ['1 month', 30 * 864e5]] as const).map(([label, ms]) => (
+          <button key={label} type="button" onClick={() => at(ms)} className="btn btn-ghost btn-sm">{label}</button>
+        ))}
+      </div>
+      {past ? <p className="px-1 text-xs font-semibold text-red-700">That time has passed, so visitors see your “when it ends” message.</p> : null}
+      <CountdownSpotPicker spot={blockSpot(edit)} onChange={(spot) => put({ spot: spot === 'links' ? undefined : spot })} />
+      <div>
+        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-faint">Style</p>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Countdown style">
+          {COUNTDOWN_STYLES.map((x) => {
+            const on = timer === x.value;
+            return (
+              <button
+                key={x.value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                title={x.hint}
+                onClick={() => put({ timer: x.value })}
+                className={`flex flex-col items-center gap-1.5 rounded-2xl px-1 py-2.5 text-[11px] font-semibold transition ${on ? 'bg-accent-soft text-ink ring-2 ring-accent' : 'bg-surface text-soft hover:text-ink'}`}
+              >
+                <span className="flex h-7 items-center"><CountdownGlyph timer={x.value} /></span>
+                {x.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1.5 px-1 text-[11px] text-muted">Every style uses your page’s colours, cards and font.</p>
+      </div>
+      <input id="lp-edit-title" value={edit.title} onChange={(e) => set({ title: e.target.value.slice(0, 120) })} placeholder="Title (optional), e.g. New collection drops in" className={FIELD} />
+      <input id="lp-edit-sub" value={edit.subtitle} onChange={(e) => set({ subtitle: e.target.value.slice(0, 300) })} placeholder="A line about it (optional)" className={FIELD} />
+      <input id="lp-edit-done" value={d.done ?? ''} onChange={(e) => put({ done: e.target.value.slice(0, COUNTDOWN_DONE_MAX) || undefined })} placeholder="When it ends, show: It’s live! Shop now" aria-label="Message when it ends" className={FIELD} />
+      <Checkbox checked={d.after === 'hide'} onChange={(on) => put({ after: on ? 'hide' : undefined })} label="Hide it when it ends" hint="Instead of showing the message." />
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <input id="lp-edit-url" value={edit.url ?? ''} onChange={(e) => set({ url: e.target.value })} placeholder="Button link (optional): https://" inputMode="url" className={FIELD} />
+        <input id="lp-edit-cta" value={d.cta ?? ''} onChange={(e) => put({ cta: e.target.value.slice(0, BANNER_CTA_MAX) || undefined })} placeholder="Button words: Remind me" aria-label="Button words" className={FIELD} />
+      </div>
+    </div>
+  );
+}
+
 export const BLOCK_EDITORS: Record<LinkBlockKind, (p: BlockEditorProps) => ReactNode> = {
   link: BasicFields,
   product: BasicFields,
@@ -833,4 +1466,7 @@ export const BLOCK_EDITORS: Record<LinkBlockKind, (p: BlockEditorProps) => React
   video: VideoFields,
   image: ImageFields,
   collection: CollectionFields,
+  form: FormFields,
+  map: MapFields,
+  countdown: CountdownFields,
 };

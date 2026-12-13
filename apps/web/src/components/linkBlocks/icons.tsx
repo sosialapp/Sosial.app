@@ -5,6 +5,7 @@ import {
   Scissors, Send, Shield, Shirt, ShoppingBag, ShoppingCart, Smile, Sparkles, Star, Store, Sun, Tag, ThumbsUp, Ticket, Trophy, Tv, User, Users,
   Utensils, Video, Wrench, Zap, type LucideIcon,
 } from 'lucide-react';
+import NextImage from 'next/image';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import { ICON_EM, type BrandTone, type LucideIconName, type ResolvedIcon } from '@/lib/linkBlockStyle';
 
@@ -25,14 +26,18 @@ export const LUCIDE: Record<LucideIconName, LucideIcon> = {
 };
 
 /** One block icon, sized in em of the button's text. */
-export function BlockIconMark({ icon, images, tone }: { icon: ResolvedIcon; images: Record<string, string>; tone?: BrandTone }) {
+export function BlockIconMark({ icon, images, tone, radius }: { icon: ResolvedIcon; images: Record<string, string>; tone?: BrandTone; radius?: number }) {
   const size = `${ICON_EM[icon.size]}em`;
   const box = { width: size, height: size };
   if (icon.kind === 'image') {
     const src = images[icon.media_id];
-    // Not signed (yet): keep the space so the words don't jump.
-    // eslint-disable-next-line @next/next/no-img-element
-    return src ? <img src={src} alt="" className="lp-icon lp-btn-media object-cover" style={box} /> : <span className="lp-icon" style={box} aria-hidden="true" />;
+    const corners = radius === undefined ? undefined : { borderRadius: `${radius}%` };
+    // Not signed (yet): keep the space so the words don't jump. A resized copy
+    // (a 31px icon used to download the whole upload, often 640px and up);
+    // a local preview (blob:) is shown as it is.
+    return src ? (
+      <NextImage src={src} alt="" width={128} height={128} sizes="48px" quality={90} unoptimized={!/^https:/.test(src)} className="lp-icon lp-btn-media object-cover" style={{ ...box, ...corners }} />
+    ) : <span className="lp-icon" style={{ ...box, ...corners }} aria-hidden="true" />;
   }
   if (icon.kind === 'brand') {
     if (tone === 'brand') {

@@ -35,14 +35,59 @@ function AutoFit({ gap, children }: { gap?: number; children: React.ReactNode })
     const inner = innerRef.current;
     if (!outer || !inner) return;
     let raf = 0;
+    // Scaling down widens the body (width 100/s %), so text re-wraps and the
+    // natural height changes with the scale itself. A one-shot avail/natural
+    // ratio can therefore settle on a scale that still clips (a table row
+    // that only fits once a cell stops wrapping), or flip-flop. Instead, try
+    // candidate scales on the real DOM and keep the largest one whose
+    // rendered height actually fits. Usually 2-3 layouts per measure.
+    const MIN = 0.45;
+    const q = (s: number) => Math.max(MIN, Math.min(1, Math.floor(s * 10000) / 10000));
+    const apply = (s: number) => {
+      inner.style.transform = s < 1 ? `scale(${s})` : '';
+      inner.style.width = s < 1 ? `${100 / s}%` : '';
+    };
+    const probe = (s: number) => {
+      apply(s);
+      // Sub-pixel rects (the inner one already includes the scale), so the
+      // card's last row or table border never loses its final pixel.
+      const avail = outer.getBoundingClientRect().height;
+      const seen = inner.getBoundingClientRect().height;
+      return { fits: seen <= avail + 0.25, k: seen > 0 ? avail / seen : 1 };
+    };
     const measure = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        const avail = outer.clientHeight;
-        const natural = inner.scrollHeight;
-        if (avail <= 0 || natural <= 0) return;
-        const next = natural > avail + 1 ? Math.max(0.45, avail / natural) : 1;
-        setScale((p) => (Math.abs(p - next) > 0.004 ? next : p));
+        if (outer.clientHeight <= 0 || inner.scrollHeight <= 0) return;
+        let best = 1;
+        let r = probe(1);
+        if (!r.fits) {
+          let hi = 1; // smallest scale seen to clip
+          let lo = 0; // largest scale seen to fit (0: none yet)
+          let s = q(r.k);
+          for (let i = 0; i < 6; i++) {
+            r = probe(s);
+            if (r.fits) {
+              lo = s;
+              break;
+            }
+            hi = s;
+            if (s <= MIN) break;
+            s = q(Math.min(s * r.k, s - 0.002));
+          }
+          if (!lo) best = MIN;
+          else {
+            // Narrow the gap so the card isn't shrunk more than it needs.
+            for (let i = 0; i < 4 && hi - lo > 0.004; i++) {
+              const mid = q((lo + hi) / 2);
+              if (probe(mid).fits) lo = mid;
+              else hi = mid;
+            }
+            best = lo;
+          }
+        }
+        apply(best);
+        setScale(best);
       });
     };
     measure();

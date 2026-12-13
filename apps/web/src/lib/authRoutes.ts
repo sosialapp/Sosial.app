@@ -44,7 +44,7 @@ export const GATED_PREFIXES = [
 
 /** Open to signed-out visitors, but the page reads the session on the server
  *  when there is one, so it still needs the refresh. */
-const REFRESH_ONLY_PREFIXES = ['/invite', '/oauth', '/trial'];
+const REFRESH_ONLY_PREFIXES = ['/invite', '/mcp', '/oauth', '/trial'];
 
 function matches(prefixes: string[], path: string): boolean {
   return prefixes.some((p) => path === p || path.startsWith(`${p}/`));

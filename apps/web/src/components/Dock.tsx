@@ -54,7 +54,10 @@ function useCommunityUnseen(workspaceId: string) {
   }, [workspaceId]);
   useEffect(() => {
     void fetchUnseen();
-    const t = setInterval(() => void fetchUnseen(), 60_000);
+    // A hidden tab (left open all day) doesn't poll; focus catches it up.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchUnseen();
+    }, 60_000);
     const onChange = () => void fetchUnseen();
     window.addEventListener('focus', onChange);
     window.addEventListener('sosial:community-seen', onChange);
@@ -156,14 +159,15 @@ export default function Dock({ workspaceId, initialMode = 'social' }: {
 
   // Profile link mode: the link page's own sections, then the shared Profile.
   const view = search.get('view');
-  const onLink = (v: string | null) => (p: string) => p === '/link-page' && (v ? view === v : !view || view === 'content');
+  const onLink = (v: string | null) => (p: string) => p === '/link-page/edit' && (v ? view === v : !view || view === 'content');
   const LINK_ITEMS: DockItem[] = [
     { href: '/dashboard', label: t('modeSocial'), match: () => false, tint: '#6C9BF5', icon: <Send className="h-6 w-6" aria-hidden="true" /> },
-    { href: '/link-page', label: t('dockLinkEdit'), match: onLink(null), tint: '#4CAF7D', icon: <PenLine className="h-6 w-6" aria-hidden="true" /> },
-    { href: '/link-page?view=insights', label: t('dockLinkInsights'), match: onLink('insights'), tint: '#9B7EDE', icon: <ChartColumn className="h-6 w-6" aria-hidden="true" /> },
-    { href: '/link-page?view=shop', label: t('dockLinkShop'), match: onLink('shop'), tint: '#F0924E', icon: <ShoppingBag className="h-6 w-6" aria-hidden="true" /> },
-    { href: '/link-page?view=design', label: t('dockLinkDesign'), match: onLink('design'), tint: '#E87EA1', icon: <Palette className="h-6 w-6" aria-hidden="true" /> },
-    { href: '/link-page?view=settings', label: t('dockLinkSettings'), match: onLink('settings'), tint: '#6C9BF5', icon: <Settings className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page', label: t('dockLinkPages'), match: (p) => p === '/link-page', tint: '#E6B422', icon: <LayoutGrid className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page/edit', label: t('dockLinkEdit'), match: onLink(null), tint: '#4CAF7D', icon: <PenLine className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page/edit?view=insights', label: t('dockLinkInsights'), match: onLink('insights'), tint: '#9B7EDE', icon: <ChartColumn className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page/edit?view=shop', label: t('dockLinkShop'), match: onLink('shop'), tint: '#F0924E', icon: <ShoppingBag className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page/edit?view=design', label: t('dockLinkDesign'), match: onLink('design'), tint: '#E87EA1', icon: <Palette className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/link-page/edit?view=settings', label: t('dockLinkSettings'), match: onLink('settings'), tint: '#6C9BF5', icon: <Settings className="h-6 w-6" aria-hidden="true" /> },
     ITEMS[ITEMS.length - 1],
   ];
   const items = mode === 'link' ? LINK_ITEMS : ITEMS;

@@ -10,6 +10,7 @@ const QPS: Record<string, number> = {
   mastodon: 4,
   bluesky: 2,
   youtube: 2,
+  linkedin: 2,
 };
 
 const lastCall = new Map<string, number>();

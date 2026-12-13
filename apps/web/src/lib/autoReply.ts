@@ -74,7 +74,7 @@ export interface AutoReplyChannel {
 }
 
 const COMMENT_PROVIDERS = new Set([
-  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
 ]);
 const MESSAGE_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky']);
 // X replies and DMs only with the X inbox switch on (self-hosted; lib/xInbox.ts).
@@ -88,6 +88,7 @@ const REPLY_LIMITS: Record<string, { comment: number; message: number }> = {
   bluesky: { comment: 300, message: 1000 },
   mastodon: { comment: 500, message: 500 },
   youtube: { comment: 10000, message: 10000 },
+  linkedin: { comment: 1250, message: 1250 },
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -98,6 +99,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   bluesky: 'Bluesky',
   mastodon: 'Mastodon',
   youtube: 'YouTube',
+  linkedin: 'LinkedIn',
 };
 
 export const MATCH_MODES: { value: MatchMode; label: string; hint: string }[] = [

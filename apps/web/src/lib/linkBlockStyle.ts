@@ -30,11 +30,13 @@ export const BRAND_ICONS = [
   'telegram', 'discord', 'reddit', 'mastodon', 'whatsapp', 'email',
   'wordpress', 'devto', 'hashnode', 'ghost', 'vk', 'gmb', 'google',
   'vimeo', 'twitch', 'snapchat', 'spotify', 'soundcloud', 'applemusic', 'kick', 'medium', 'substack',
-  'weibo', 'naver', 'kakaotalk', 'line', 'wechat', 'kuaishou', 'rednote', 'bilibili', 'qq',
+  'weibo', 'naver', 'kakaotalk', 'line', 'wechat', 'kuaishou', 'rednote', 'bilibili', 'qq', 'appstore', 'googleplay',
 ] as const;
 export type BrandIconName = (typeof BRAND_ICONS)[number];
 
-export type IconSize = 'sm' | 'md' | 'lg';
+/** 'fill' takes the button's height and sits near its edge, like a channel pill's picture. */
+export type IconSize = 'sm' | 'md' | 'lg' | 'xl' | 'fill';
+export const ICON_SIZES: readonly IconSize[] = ['sm', 'md', 'lg', 'xl', 'fill'];
 export type IconSide = 'left' | 'right';
 /** How a social icon's brand mark is painted: the page text colour, black, white, or the platform's colour. */
 export type BrandTone = 'brand' | 'black' | 'white';
@@ -47,6 +49,11 @@ export type BlockIcon =
   /** A picture from the media library (its id; signed like other block pictures). */
   | { kind: 'image'; media_id: string; side?: IconSide; size?: IconSize };
 
+/** An FAQ's own corners, like a link's shape; unset = the page's card corners. */
+export type Corners = 'square' | 'semi' | 'round';
+export const CORNERS_PX: Record<Corners, number> = { square: 0, semi: 12, round: 24 };
+const isCorners = (v: unknown): v is Corners => typeof v === 'string' && v in CORNERS_PX;
+
 export interface BlockStyle extends BlockMotion {
   icon?: BlockIcon;
   /** Where the words sit; unset = the page's alignment. */
@@ -57,6 +64,11 @@ export interface BlockStyle extends BlockMotion {
   text?: string;
   /** Social icon: the platform's own colour, black, or white; unset = page text colour. */
   brand?: BrandTone;
+  /** Picture icons: corner rounding, 0 = square, 50 = round. Unset = the old look. */
+  iconRadius?: number;
+  /** Own card look: background opacity, 0 = clear, 100 = solid. */
+  opacity?: number;
+  corners?: Corners;
 }
 
 /** Kinds whose button can take an icon, an alignment and a look of its own. */
@@ -79,7 +91,24 @@ export function cleanBlockStyle(raw: unknown): BlockStyle {
   if (typeof r.text === 'string' && HEX.test(r.text)) out.text = r.text;
   if (r.brand === true || r.brand === 'brand') out.brand = 'brand';
   else if (r.brand === 'black' || r.brand === 'white') out.brand = r.brand;
+  if (typeof r.iconRadius === 'number' && Number.isFinite(r.iconRadius)) {
+    out.iconRadius = Math.round(Math.min(50, Math.max(0, r.iconRadius)));
+  }
+  if (typeof r.opacity === 'number' && Number.isFinite(r.opacity)) {
+    out.opacity = Math.round(Math.min(100, Math.max(0, r.opacity)));
+  }
+  if (isCorners(r.corners)) out.corners = r.corners;
   return { ...out, ...cleanBlockMotion(r) };
+}
+
+/** Kinds that take an alignment and a card look of their own (besides motion), no icon: FAQ. */
+export const ALIGNABLE_KINDS = ['faq'] as const;
+export const isAlignable = (kind: string) => (ALIGNABLE_KINDS as readonly string[]).includes(kind);
+
+/** Motion, a valid alignment and a card look (material, colours, opacity), for the alignable kinds. */
+export function alignAndMotion(style: unknown): BlockStyle {
+  const { align, material, color, text, opacity, corners, ...rest } = cleanBlockStyle(style);
+  return { ...cleanBlockMotion(rest), ...(align ? { align } : {}), ...(material ? { material } : {}), ...(color ? { color } : {}), ...(text ? { text } : {}), ...(opacity !== undefined ? { opacity } : {}), ...(corners ? { corners } : {}) };
 }
 
 /** Only the motion part of a style (every kind can move; only buttons take icons and looks). */
@@ -92,7 +121,7 @@ function cleanIcon(raw: unknown): BlockIcon | undefined {
   const r = raw as Record<string, unknown>;
   const extra = {
     ...(r.side === 'left' || r.side === 'right' ? { side: r.side } : {}),
-    ...(r.size === 'sm' || r.size === 'md' || r.size === 'lg' ? { size: r.size } : {}),
+    ...((ICON_SIZES as readonly unknown[]).includes(r.size) ? { size: r.size as IconSize } : {}),
   } as { side?: IconSide; size?: IconSize };
   if (r.kind === 'auto') return { kind: 'auto', ...extra };
   if (r.kind === 'lucide' && (LUCIDE_ICONS as readonly string[]).includes(r.name as string)) return { kind: 'lucide', name: r.name as LucideIconName, ...extra };
@@ -121,4 +150,4 @@ export function resolveIcon(style: BlockStyle | null | undefined, url: string | 
 }
 
 /** Icon sizes, in em of the button's text. */
-export const ICON_EM: Record<IconSize, number> = { sm: 1, md: 1.25, lg: 1.75 };
+export const ICON_EM: Record<IconSize, number> = { sm: 1, md: 1.25, lg: 1.75, xl: 2.25, fill: 2.75 };

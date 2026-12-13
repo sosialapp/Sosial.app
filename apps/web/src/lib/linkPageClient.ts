@@ -1,9 +1,10 @@
+import { emptyForm, fieldsProblem } from './linkForms';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { BLOCKS, cleanBlockData, type BlockFields, type BlockRow } from './linkBlocks';
 import { cleanBlockLayout, type BlockLayout } from './linkLayout';
-import { cleanBlockStyle, isStylable, motionOnly, type BlockStyle } from './linkBlockStyle';
+import { alignAndMotion, cleanBlockStyle, isAlignable, isStylable, motionOnly, type BlockStyle } from './linkBlockStyle';
 import { isShortSoundcloud } from './linkUrls';
-import { linkWriteError, normalizeUrl, type LinkBlock, type LinkBlockData, type LinkBlockKind, type LinkPage } from './linkPage';
+import { linkWriteError, normalizeUrl, randomFormHandle, type LinkBlock, type LinkBlockData, type LinkBlockKind, type LinkPage } from './linkPage';
 import { readDoc, type DocContent } from './linkPageDoc';
 
 /**
@@ -11,11 +12,18 @@ import { readDoc, type DocContent } from './linkPageDoc';
  * components), under RLS. The public page uses lib/linkPageServer.ts.
  */
 
-const PAGE_COLUMNS = 'id,handle,title,bio,avatar_media_id,theme,appearance,published,show_branding,show_latest_posts,layout,profile';
+const PAGE_COLUMNS = 'id,handle,title,bio,avatar_media_id,theme,appearance,published,show_branding,show_latest_posts,layout,profile,form_code';
 const BLOCK_COLUMNS = 'id,page_id,position,kind,title,subtitle,url,price,media_id,media2_id,data,visible,layout,style';
 
+/** Before p242 is applied there's no form_code column: the same query again without it. */
+const PAGE_COLUMNS_NO_CODE = PAGE_COLUMNS.replace(',form_code', '');
+async function pageQuery(run: (columns: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<{ data: unknown; error: { message: string } | null }> {
+  const first = await run(PAGE_COLUMNS);
+  return first.error && /form_code/.test(first.error.message) ? run(PAGE_COLUMNS_NO_CODE) : first;
+}
+
 export async function listPages(sb: SupabaseClient, workspaceId: string): Promise<LinkPage[]> {
-  const { data, error } = await sb.from('link_pages').select(PAGE_COLUMNS).eq('workspace_id', workspaceId).order('created_at');
+  const { data, error } = await pageQuery((cols) => sb.from('link_pages').select(cols).eq('workspace_id', workspaceId).order('created_at'));
   if (error) throw new Error('Couldn’t load your link pages.');
   return (data ?? []) as LinkPage[];
 }
@@ -32,18 +40,47 @@ export async function listBlocks(sb: SupabaseClient, workspaceId: string, pageId
   return (data ?? []) as LinkBlock[];
 }
 
-export async function createPage(sb: SupabaseClient, workspaceId: string, handle: string, title: string, pageLimit: number | null): Promise<LinkPage> {
-  const { data, error } = await sb
+export async function createPage(sb: SupabaseClient, workspaceId: string, handle: string, title: string, pageLimit: number | null, profile?: Record<string, unknown>, formCode?: string): Promise<LinkPage> {
+  const insert = (withCode: boolean) => pageQuery((cols) => sb
     .from('link_pages')
-    .insert({ workspace_id: workspaceId, handle, title: title.slice(0, 80) })
-    .select(PAGE_COLUMNS)
-    .single();
+    .insert({
+      workspace_id: workspaceId,
+      handle,
+      title: title.slice(0, 80),
+      ...(profile ? { profile } : {}),
+      // The link the create dialog showed (p245 keeps it when it's free).
+      ...(withCode && formCode ? { form_code: formCode } : {}),
+    })
+    .select(cols)
+    .single());
+  let { data, error } = await insert(true);
+  // Before p242 there is no form_code column: the database names it, try without.
+  if (error && formCode && /form_code/.test(error.message)) ({ data, error } = await insert(false));
   if (error) throw new Error(linkWriteError(error.message, pageLimit));
   return data as LinkPage;
 }
 
+/**
+ * A new form page (profile.kind 'form'): the page and its one form, name and
+ * email to start. `formCode` is the link the create dialog showed.
+ */
+export async function createFormPage(sb: SupabaseClient, workspaceId: string, handle: string | null, pageLimit: number | null, formCode?: string): Promise<LinkPage> {
+  // No handle given: a random one nobody sees (the form is shared at /f/<code>, p242); a clash tries another.
+  let page: LinkPage | null = null;
+  for (let tries = 0; !page; tries++) {
+    try {
+      page = await createPage(sb, workspaceId, handle ?? randomFormHandle(), '', pageLimit, { kind: 'form' }, formCode);
+    } catch (e) {
+      if (handle || tries >= 2) throw e;
+    }
+  }
+  // The page exists either way: without its form, the editor offers to add one.
+  await addBlock(sb, workspaceId, page.id, 0, { kind: 'form', title: 'Untitled form', data: emptyForm() }).catch(() => null);
+  return page;
+}
+
 export async function updatePage(sb: SupabaseClient, workspaceId: string, id: string, patch: Partial<Omit<LinkPage, 'id'>>): Promise<LinkPage> {
-  const { data, error } = await sb.from('link_pages').update(patch).eq('id', id).eq('workspace_id', workspaceId).select(PAGE_COLUMNS).single();
+  const { data, error } = await pageQuery((cols) => sb.from('link_pages').update(patch).eq('id', id).eq('workspace_id', workspaceId).select(cols).single());
   if (error) throw new Error(linkWriteError(error.message));
   return data as LinkPage;
 }
@@ -87,6 +124,11 @@ export function cleanBlock(d: BlockDraft): { row: Record<string, unknown> } | { 
   // Selling switched on, but the price didn't pass: say so rather than "add a link".
   if (d.kind === 'product' && d.data?.sell && !data.sell) return { error: 'Check the price buyers pay: the note under it says what’s wrong.' };
   if (d.kind === 'product' && !url && !data.sell) return { error: 'Add your buy link, or turn on Sell on this page.' };
+  // A half-written question is pointed out rather than dropped without a word.
+  if (d.kind === 'form') {
+    const p = fieldsProblem(d.data?.fields);
+    if (p) return { error: p };
+  }
   const problem = def.check?.(fields, data);
   if (problem) return { error: problem };
   let row: BlockRow = {
@@ -99,8 +141,8 @@ export function cleanBlock(d: BlockDraft): { row: Record<string, unknown> } | { 
     media2_id: null,
     data,
     layout: cleanBlockLayout(d.layout),
-    // Social icons keep the logo colour; other non-stylable kinds only move.
-    style: isStylable(d.kind) || d.kind === 'social' ? cleanBlockStyle(d.style) : motionOnly(d.style),
+    // Social icons keep the logo colour; an FAQ keeps its alignment; other non-stylable kinds only move.
+    style: isStylable(d.kind) || d.kind === 'social' ? cleanBlockStyle(d.style) : isAlignable(d.kind) ? alignAndMotion(d.style) : motionOnly(d.style),
   };
   if (def.finish) row = def.finish(row, fields, data);
   return { row: { ...row, ...(d.visible !== undefined ? { visible: d.visible } : {}) } };
@@ -239,5 +281,27 @@ export async function pageStats(sb: SupabaseClient, pageId: string, days: number
     else if (r.day) out.days.push({ day: r.day, views: Number(r.day_views ?? 0), clicks: Number(r.day_clicks ?? 0) });
   }
   out.days.sort((a, b) => a.day.localeCompare(b.day));
+  return out;
+}
+
+/**
+ * Every page's views and clicks over the last `days`, keyed by page id, in
+ * one call (link_pages_overview, p225). Before that function exists it falls
+ * back to one link_page_stats call per page.
+ */
+export async function pagesOverview(sb: SupabaseClient, workspaceId: string, pageIds: string[], days: number): Promise<Record<string, { views: number; clicks: number }>> {
+  const out: Record<string, { views: number; clicks: number }> = {};
+  const { data, error } = await sb.rpc('link_pages_overview', { p_workspace_id: workspaceId, p_days: days });
+  if (!error && Array.isArray(data)) {
+    for (const r of data as { page_id: string; views: number | null; clicks: number | null }[]) {
+      out[r.page_id] = { views: Number(r.views ?? 0), clicks: Number(r.clicks ?? 0) };
+    }
+    return out;
+  }
+  const each = await Promise.all(pageIds.map((id) => pageStats(sb, id, days).catch(() => null)));
+  pageIds.forEach((id, i) => {
+    const s = each[i];
+    if (s) out[id] = { views: s.views, clicks: s.clicks };
+  });
   return out;
 }

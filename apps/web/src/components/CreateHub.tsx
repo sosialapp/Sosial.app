@@ -46,6 +46,7 @@ import {
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
+import { setHubHandoff, takeHubHandoff } from '@/lib/hubHandoff';
 
 interface IdeaMedia {
   url: string;
@@ -97,27 +98,13 @@ export interface BankTabData {
   itemCount: number;
   itemLimit: number | null;
   bankLimit: number | null;
+  /** Winners the weekly auto-learn may add on this plan (p213). */
+  learnWeekly: number;
 }
 
-interface HubHandoff {
-  prefill?: { title: string; body: string; key: number; thread?: boolean; parts?: string[] };
-  files?: File[] | null;
-}
-
-/**
- * Cross-tab handoff: tab switches are real navigations (fresh component),
- * so flows that hand content to the composer (template use, studio export,
- * idea posting) stash it here instead of component state. Consumed once on
- * the next mount. Ideas/templates/projects persist via localStorage and need
- * no handoff; draft edits travel via ?edit= and reload from the server.
- */
-let hubHandoff: HubHandoff | null = null;
-
-function takeHubHandoff(): HubHandoff | null {
-  const h = hubHandoff;
-  hubHandoff = null;
-  return h;
-}
+// Cross-tab handoff (template use, studio export, idea posting, /start/post)
+// lives in lib/hubHandoff. Ideas/templates/projects persist via localStorage
+// and need no handoff; draft edits travel via ?edit= and reload from the server.
 
 const ideasKey = (workspaceId: string) => `sosial-ideas-${workspaceId}`;
 const templatesKey = (workspaceId: string) => `sosial-templates-${workspaceId}`;
@@ -720,7 +707,7 @@ export default function CreateHub({
   };
 
   const useIntoComposer = (t: { title: string; body: string }) => {
-    hubHandoff = { prefill: { title: t.title, body: t.body, key: Date.now() } };
+    setHubHandoff({ prefill: { title: t.title, body: t.body, key: Date.now() } });
     goTab('post');
   };
 
@@ -862,10 +849,10 @@ export default function CreateHub({
       const blob = await watermarkBlob(await exportCanvasPng(node, 2160));
       const page = project.pages[pageIndex] ?? project.pages[0];
       const file = new File([blob], `${project.name || 'design'}-p${pageIndex + 1}.png`, { type: 'image/png' });
-      hubHandoff = {
+      setHubHandoff({
         files: [file],
         prefill: { title: page?.title.text || project.name, body: page?.caption ?? '', key: Date.now() },
-      };
+      });
       setEditing(null);
       goTab('post');
       persistRecent(
@@ -908,7 +895,7 @@ export default function CreateHub({
       }
     }
     const parts = [idea.body, ...(idea.thread ?? [])];
-    hubHandoff = {
+    setHubHandoff({
       files: files.length ? files : null,
       prefill: {
         title: idea.title,
@@ -917,7 +904,7 @@ export default function CreateHub({
         thread: (idea.thread?.length ?? 0) > 0,
         parts: parts.length > 1 ? parts : undefined,
       },
-    };
+    });
     goTab('post');
   };
 
@@ -1031,6 +1018,7 @@ export default function CreateHub({
             initialItemCount={bankData.itemCount}
             itemLimit={bankData.itemLimit}
             bankLimit={bankData.bankLimit}
+            learnWeekly={bankData.learnWeekly}
             templates={templates.filter((x) => !x.builtIn)}
           />
         ) : (
@@ -1276,7 +1264,7 @@ export default function CreateHub({
               const files = blobs.map(
                 (b, i) => new File([b], `${editing.name || 'design'}-p${i + 1}.png`, { type: 'image/png' }),
               );
-              hubHandoff = { files, prefill: { title: t, body: caption, key: Date.now() } };
+              setHubHandoff({ files, prefill: { title: t, body: caption, key: Date.now() } });
               persistRecent(
                 [{ project: editing, pageIndex: 0, at: Date.now() }, ...recent.filter((r) => r.project.id !== editing.id)].slice(0, 12),
               );

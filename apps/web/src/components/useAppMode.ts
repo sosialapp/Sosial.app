@@ -36,7 +36,7 @@ export function useAppMode(initial: AppMode) {
   }, []);
 
   const choose = useCallback((next: AppMode) => {
-    // The cookie first: the middleware reads it when Home is opened.
+    // The cookie first: the layout reads it for pages both modes share.
     document.cookie = modeCookie(next);
     setLast(next);
     window.dispatchEvent(new CustomEvent<AppMode>(EVENT, { detail: next }));

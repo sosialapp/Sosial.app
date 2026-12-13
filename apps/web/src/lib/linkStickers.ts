@@ -15,7 +15,10 @@
  */
 
 export interface Sticker {
-  e: string;
+  /** An emoji from the packs below. Exactly one of `e` or `g` is set. */
+  e?: string;
+  /** A GIPHY sticker URL (https, *.giphy.com, .gif or .webp). */
+  g?: string;
   x: number;
   y: number;
   r: number;
@@ -42,10 +45,27 @@ export const STICKER_PACKS: { id: string; label: string; blurb: string; items: s
 const ALL = new Set(STICKER_PACKS.flatMap((p) => p.items));
 export const isSticker = (e: unknown): e is string => typeof e === 'string' && ALL.has(e);
 
+/** A GIPHY sticker URL: https, a giphy.com host, a .gif or .webp path. */
+export function isGifSticker(url: unknown): url is string {
+  if (typeof url !== 'string' || url.length > 500) return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (host !== 'giphy.com' && !host.endsWith('.giphy.com')) return false;
+    return /\.(gif|webp)$/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** The image source for a GIF sticker, or null for an emoji one. */
+export const stickerGif = (s: Sticker): string | null => (isGifSticker(s.g) ? s.g : null);
+
 const clampNum = (v: unknown, min: number, max: number): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(max, Math.max(min, v))) : null;
 
-/** Keep only well-formed stickers from the packs, in range, at most STICKER_MAX. */
+/** Keep only well-formed stickers from the packs or GIPHY, in range, at most STICKER_MAX. */
 export function cleanStickers(raw: unknown): Sticker[] {
   if (!Array.isArray(raw)) return [];
   const out: Sticker[] = [];
@@ -53,13 +73,15 @@ export function cleanStickers(raw: unknown): Sticker[] {
     if (out.length >= STICKER_MAX) break;
     if (!it || typeof it !== 'object') continue;
     const r = it as Record<string, unknown>;
-    if (!isSticker(r.e)) continue;
+    const emoji = isSticker(r.e) ? r.e : null;
+    const gif = isGifSticker(r.g) ? r.g : null;
+    if (!emoji && !gif) continue;
     const x = clampNum(r.x, STICKER_RANGE.x.min, STICKER_RANGE.x.max);
     const y = clampNum(r.y, STICKER_RANGE.y.min, STICKER_RANGE.y.max);
     const rot = clampNum(r.r, STICKER_RANGE.r.min, STICKER_RANGE.r.max);
     const s = clampNum(r.s, STICKER_RANGE.s.min, STICKER_RANGE.s.max);
     if (x === null || y === null || rot === null || s === null) continue;
-    out.push({ e: r.e, x, y, r: rot, s });
+    out.push({ ...(emoji ? { e: emoji } : {}), ...(gif ? { g: gif } : {}), x, y, r: rot, s });
   }
   return out;
 }
@@ -69,9 +91,10 @@ export function cleanStickers(raw: unknown): Sticker[] {
  * edge (so it decorates rather than covers the name), tilted a little.
  * `rand` is injectable for tests.
  */
-export function placeSticker(e: string, existing: Sticker[], rand: () => number = Math.random): Sticker {
+export function placeSticker(item: string | Pick<Sticker, 'e' | 'g'>, existing: Sticker[], rand: () => number = Math.random): Sticker {
+  const base = typeof item === 'string' ? { e: item } : { ...(item.e ? { e: item.e } : {}), ...(item.g ? { g: item.g } : {}) };
   const left = existing.filter((s) => s.x < 50).length <= existing.filter((s) => s.x >= 50).length;
   const x = left ? 6 + rand() * 18 : 76 + rand() * 18;
   const y = 24 + rand() * 190;
-  return { e, x: Math.round(x), y: Math.round(y), r: Math.round(rand() * 40 - 20), s: Math.round(40 + rand() * 24) };
+  return { ...base, x: Math.round(x), y: Math.round(y), r: Math.round(rand() * 40 - 20), s: Math.round(40 + rand() * 24) };
 }

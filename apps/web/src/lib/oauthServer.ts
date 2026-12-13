@@ -30,6 +30,10 @@ export interface PickState {
   /** App-scoped id of the Facebook login, kept on the Page row for Meta's
    *  deauthorize / data-deletion callbacks. */
   meta_user_id?: string;
+  /** Long-lived Facebook user token, kept server-side in this httpOnly cookie
+   *  for ten minutes so a Page missing from /me/accounts can be fetched by
+   *  its direct Page id. Never rendered. */
+  user_token?: string;
   pages: {
     id: string;
     name: string;

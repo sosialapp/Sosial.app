@@ -72,7 +72,7 @@ interface EventRow {
 
 /** Comment replies exist on these providers (see reply-comment edge fn). */
 const COMMENT_PROVIDERS = new Set([
-  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
 ]);
 
 /** DM sends exist on these providers (Threads/YouTube have no DM surface). */
@@ -93,6 +93,7 @@ const REPLY_LIMITS: Record<string, { comment: number; message: number }> = {
   bluesky: { comment: 300, message: 1000 },
   mastodon: { comment: 500, message: 500 },
   youtube: { comment: 10000, message: 10000 },
+  linkedin: { comment: 1250, message: 1250 },
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -103,6 +104,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   bluesky: 'Bluesky',
   mastodon: 'Mastodon',
   youtube: 'YouTube',
+  linkedin: 'LinkedIn',
 };
 
 /* ------------------------------ pure matcher ------------------------------ */
@@ -376,6 +378,8 @@ export interface TargetContext {
   participantName: string | null;
   externalPostId: string | null;
   parentExternalId: string | null;
+  /** Stars (1-5) when the comment is a Google review; null otherwise. */
+  rating?: number | null;
 }
 
 export async function loadTarget(kind: TargetKind, id: string): Promise<TargetContext | null> {
@@ -403,6 +407,7 @@ export async function loadTarget(kind: TargetKind, id: string): Promise<TargetCo
       participantName: null,
       externalPostId: r.external_post_id ? String(r.external_post_id) : null,
       parentExternalId: r.parent_external_id ? String(r.parent_external_id) : null,
+      rating: typeof r.rating === 'number' ? r.rating : null,
     };
   }
 

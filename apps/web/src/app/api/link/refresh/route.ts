@@ -32,11 +32,21 @@ export async function POST(req: Request) {
     global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data } = await sb.from('link_pages').select('handle').eq('id', pageId).maybeSingle();
+  const { data, error } = await sb.from('link_pages').select('handle').eq('id', pageId).maybeSingle();
   const handle = (data as { handle: string } | null)?.handle;
-  if (!handle) return NextResponse.json({ error: 'Page not found.' }, { status: 404 });
-
   const previous = typeof body.previousHandle === 'string' ? body.previousHandle.toLowerCase() : '';
+  if (!handle) {
+    // A page just deleted: clear its old address so it stops showing now.
+    // Clearing a cache only makes the next visit read the database again.
+    const { data: auth } = await sb.auth.getUser(token);
+    if (!error && auth.user && previous && HANDLE_RE.test(previous)) {
+      revalidateTag(linkPageTag(previous));
+      revalidatePath(`/u/${previous}`);
+      return NextResponse.json({ ok: true });
+    }
+    return NextResponse.json({ error: 'Page not found.' }, { status: 404 });
+  }
+
   for (const h of new Set([handle.toLowerCase(), ...(previous && HANDLE_RE.test(previous) ? [previous] : [])])) {
     revalidateTag(linkPageTag(h));
     revalidatePath(`/u/${h}`);

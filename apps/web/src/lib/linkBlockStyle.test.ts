@@ -24,6 +24,9 @@ describe('a block’s own style', () => {
 
   it('resolves Auto to the link’s brand, or nothing for an unknown site', () => {
     expect(resolveIcon({ icon: { kind: 'auto' } }, 'https://instagram.com/batik')).toEqual({ kind: 'brand', name: 'instagram', side: 'left', size: 'md' });
+    expect(cleanBlockStyle({ icon: { kind: 'auto', size: 'fill' } }).icon).toEqual({ kind: 'auto', size: 'fill' });
+    expect(cleanBlockStyle({ icon: { kind: 'auto', size: 'xl' } }).icon).toEqual({ kind: 'auto', size: 'xl' });
+    expect(cleanBlockStyle({ icon: { kind: 'auto', size: 'huge' } }).icon).toEqual({ kind: 'auto' });
     expect(resolveIcon({ icon: { kind: 'auto', side: 'right' } }, 'https://www.tiktok.com/@batik')?.side).toBe('right');
     expect(resolveIcon({ icon: { kind: 'auto' } }, 'https://shop.batik.example')).toBeNull();
     expect(resolveIcon({}, 'https://instagram.com/batik')).toBeNull();
@@ -38,6 +41,16 @@ describe('a block’s own style', () => {
     // Social icons keep only the logo tone (and their motion).
     const social = cleanBlock({ kind: 'social', title: 'IG', url: 'instagram.com/batik', style: { brand: 'black' } });
     expect('row' in social && social.row.style).toEqual({ brand: 'black' });
+  });
+
+  it('an FAQ keeps its text alignment, card look and motion, never an icon', () => {
+    const faq = { kind: 'faq' as const, title: 'Questions', data: { faq: [{ q: 'Ship abroad?', a: 'Yes.' }] } };
+    const centred = cleanBlock({ ...faq, style: { align: 'center', icon: { kind: 'lucide', name: 'Star' }, material: 'clay', color: '#FFE14D', text: 'red', opacity: 62.4, brand: 'black', enter: 'rise', corners: 'semi' } as never });
+    expect('row' in centred && centred.row.style).toEqual({ align: 'center', material: 'clay', color: '#FFE14D', opacity: 62, enter: 'rise', corners: 'semi' });
+    const odd2 = cleanBlock({ ...faq, style: { corners: 'pill' } as never });
+    expect('row' in odd2 && odd2.row.style).toEqual({});
+    const odd = cleanBlock({ ...faq, style: { align: 'justify' } as never });
+    expect('row' in odd && odd.row.style).toEqual({});
   });
 
   it('gives one button its own look as the page’s variables, set on that button', () => {

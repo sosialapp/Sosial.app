@@ -29,6 +29,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   bluesky: "Bluesky",
   mastodon: "Mastodon",
   youtube: "YouTube",
+  linkedin: "LinkedIn",
 };
 
 function json(body: unknown, status = 200): Response {

@@ -108,7 +108,9 @@ export async function getUsage(workspaceId: string, plan: PlanKey): Promise<Usag
         const { count } = await admin
           .from('connected_channels')
           .select('id', { count: 'exact', head: true })
-          .in('workspace_id', ownedIds);
+          .in('workspace_id', ownedIds)
+          // Only connected accounts hold a slot (p226), as the cap counts them.
+          .eq('status', 'connected');
         out.channelsConnected = count ?? 0;
       }
     }

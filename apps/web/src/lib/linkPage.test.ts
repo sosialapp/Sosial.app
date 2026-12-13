@@ -1,18 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   BG_ALIVE, bgCss, cleanBlockData, ctr, detectLink, embedFor, moveTo, handleProblem, LINK_PAGE_LIMITS, linkWriteError, normalizeHandle, normalizeUrl, RESERVED_HANDLES, socialOf,
 } from './linkPage';
 import { cleanBlock, moved } from './linkPageClient';
 import { PLANS } from './billing/plans';
-import { checkValues, functionSql, planLimits } from './testSchema';
+import { checkValues, functionSql } from './testSchema';
+
+const limitsSql = readFileSync(
+  fileURLToPath(new URL('../../../../supabase/migrations/20261211140000_p224_link_limits.sql', import.meta.url)),
+  'utf8',
+);
 
 describe('link pages', () => {
   it('plan limits and reserved names mirror the database', () => {
-    const caps = planLimits('link_pages');
+    const block = /link_pages = case plan(.*?)end/s.exec(limitsSql)?.[1] ?? '';
+    const caps = Object.fromEntries([...block.matchAll(/when '(\w+)' then (\d+)/g)].map((m) => [m[1], Number(m[2])]));
     for (const plan of Object.keys(PLANS) as (keyof typeof PLANS)[]) expect(LINK_PAGE_LIMITS[plan], plan).toBe(caps[plan] ?? null);
     const reserved = /handle = any \(array\[(.*?)\]\)/s.exec(functionSql('link_page_check'))?.[1] ?? '';
     const dbList = [...reserved.matchAll(/'([a-z]+)'/g)].map((m) => m[1]).sort();
     expect(dbList).toEqual([...RESERVED_HANDLES].sort());
+    // The migration carries the same Ultimate-only rule the editor shows.
+    expect(limitsSql).toContain("char_length(new.handle) = 3");
+    expect(limitsSql).toContain("handle_ultimate");
   });
 
   it('checks handles', () => {
@@ -23,6 +34,10 @@ describe('link pages', () => {
     expect(handleProblem('.batik')).toMatch(/Start with/);
     expect(handleProblem('bad name')).toMatch(/letters/);
     expect(handleProblem('admin')).toMatch(/reserved/);
+    expect(handleProblem('abc', 'solo')).toMatch(/Ultimate/);
+    expect(handleProblem('999', 'free')).toMatch(/Ultimate/);
+    expect(handleProblem('abc', 'ultimate')).toBeNull();
+    expect(handleProblem('abcd', 'free')).toBeNull();
     expect(normalizeHandle(' @Batik Co ')).toBe('batikco');
   });
 

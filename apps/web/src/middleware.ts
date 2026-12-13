@@ -1,8 +1,7 @@
-import { MODE_COOKIE, MODE_HOME } from '@/lib/appMode';
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { isGated, needsSession } from '@/lib/authRoutes';
-import { DEFAULT_LOCALE, LOCALE_COOKIE } from '@/lib/i18n/locales';
+import { DEFAULT_LOCALE, LOCALE_COOKIE, isPublicLocale } from '@/lib/i18n/locales';
 import { LOCALE_HEADER, isLocalizedPath, splitLocalePath } from '@/lib/i18n/routing';
 import { publicOrigin } from '@/lib/site';
 
@@ -22,7 +21,7 @@ function routeLocale(request: NextRequest): NextResponse | null {
   if (!locale) return null;
   const url = request.nextUrl.clone();
   url.pathname = path;
-  if (locale === DEFAULT_LOCALE || !isLocalizedPath(path)) {
+  if (locale === DEFAULT_LOCALE || !isPublicLocale(locale) || !isLocalizedPath(path)) {
     return NextResponse.redirect(publicUrl(request, path), 308);
   }
   const headers = new Headers(request.headers);
@@ -99,12 +98,8 @@ export async function middleware(request: NextRequest) {
   if (user && path === '/login') {
     return NextResponse.redirect(publicUrl(request, '/dashboard'));
   }
-  // The last mode sticks: someone who was in Profile link mode lands on their
-  // link page, not the scheduler (the mode switch rewrites the cookie before
-  // it navigates, so choosing Social media still reaches Home).
-  if (user && path === '/dashboard' && request.cookies.get(MODE_COOKIE)?.value === 'link') {
-    return NextResponse.redirect(publicUrl(request, MODE_HOME.link));
-  }
+  // Home is always Social media. Signing in or opening the app never jumps to
+  // the link page; Profile link opens from the rail's grid menu.
   return response;
 }
 

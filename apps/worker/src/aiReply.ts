@@ -253,7 +253,10 @@ async function run(target: TargetContext): Promise<void> {
     kind: target.kind,
     platform: target.platform,
     author_name: target.authorName ?? '',
-    text: target.body,
+    // A review's stars matter as much as its words (a star-only review has none).
+    text: typeof target.rating === 'number'
+      ? `${target.rating} of 5 stars. ${target.body.trim() || '(No written review, stars only.)'}`
+      : target.body,
     thread,
     parent,
     limit,

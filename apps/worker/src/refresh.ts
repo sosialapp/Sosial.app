@@ -34,11 +34,12 @@ import { ensureSession as ensureBlueskySession } from './bsky';
 import { ensureToken as ensureThreadsToken } from './threads';
 import { ensureToken as ensureGmbToken } from './gmb';
 
-/** Providers with a worker-side rotation helper. Anything else (Facebook and
- *  Instagram long-lived tokens, which the connect flow already extends;
- *  Mastodon, non-expiring) refreshes at connect time or publish time and is
- *  skipped here. Threads is refreshable because nothing else extends its
- *  token: it dies 60 days after connect unless this job keeps it alive. */
+/** Providers with a worker-side health check. Rotation helpers refresh the
+ *  ones with a grant; Facebook and Instagram long-lived tokens have no refresh
+ *  grant, so they get a cheap Graph read instead (see pingChannel). Mastodon
+ *  and bot tokens get a live ping too. Threads is refreshable because nothing
+ *  else extends its token: it dies 60 days after connect unless this job keeps
+ *  it alive. */
 export const REFRESHABLE_PROVIDERS = [
   'tiktok',
   'x',
@@ -49,6 +50,8 @@ export const REFRESHABLE_PROVIDERS = [
   'mastodon',
   'threads',
   'gmb',
+  'instagram',
+  'facebook',
 ] as const;
 
 async function getChannel(channelId: string): Promise<ChannelRow | null> {
@@ -81,6 +84,29 @@ async function pingChannel(c: ChannelRow, t: TokenRow): Promise<void> {
       throw new Error('Discord rejected the bot token (unauthorized), reconnect the channel.');
     }
     if (!r.ok) throw new Error(`Discord ping failed (${r.status})`);
+    return;
+  }
+  // Facebook and Instagram long-lived tokens have no refresh grant. A cheap
+  // Graph read is the only way to prove the login still works; Meta answers
+  // 401 or error.code 190 when the user changed their password, removed the
+  // app, or the token otherwise died.
+  if (c.provider === 'instagram' || c.provider === 'facebook') {
+    const label = c.provider === 'instagram' ? 'Instagram' : 'Facebook';
+    const base =
+      c.provider === 'instagram'
+        ? 'https://graph.instagram.com/v23.0'
+        : 'https://graph.facebook.com/v21.0';
+    const r = await fetch(`${base}/me?fields=id`, {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    const j = (await r.json().catch(() => null)) as
+      | { error?: { code?: number; message?: string; type?: string } }
+      | null;
+    const code = Number(j?.error?.code ?? 0);
+    if (r.status === 401 || r.status === 403 || [102, 190, 463, 467].includes(code)) {
+      throw new Error(`${label} session expired, reconnect the channel.`);
+    }
+    if (!r.ok) throw new Error(`${label} ping failed (${r.status}).`);
     return;
   }
   // Mastodon: same base normalization as the publisher.
@@ -140,8 +166,15 @@ export async function refreshChannelToken(
   const b = bundleFor(c, t);
   try {
     // Bot-token providers don't rotate, a live ping is the health check.
-    // Mastodon tokens don't expire either; verify_credentials proves them.
-    if (c.provider === 'telegram' || c.provider === 'discord' || c.provider === 'mastodon') {
+    // Meta long-lived tokens don't rotate either; a Graph /me read proves them.
+    // Mastodon tokens don't expire; verify_credentials proves them.
+    if (
+      c.provider === 'telegram' ||
+      c.provider === 'discord' ||
+      c.provider === 'mastodon' ||
+      c.provider === 'instagram' ||
+      c.provider === 'facebook'
+    ) {
       await pingChannel(c, t);
       await restPatch('connected_channels', c.id, {
         status: 'connected',

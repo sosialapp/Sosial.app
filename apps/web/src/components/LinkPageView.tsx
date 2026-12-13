@@ -3,9 +3,9 @@ import Image from 'next/image';
 import { MapPin } from 'lucide-react';
 import './linkPage.css';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
-import { cleanProfile, hasProfile, isBigHeader } from '@/lib/linkProfile';
+import { cleanProfile, hasProfile, isBigHeader, isFormPage, pagePath } from '@/lib/linkProfile';
 import { badgeText, type Identity } from '@/lib/linkVerify';
-import LinkQrWheel from '@/components/LinkQrWheel';
+import LinkQrCorner from '@/components/LinkQrCorner';
 import LinkProductSheet from '@/components/LinkProductSheet';
 import { qrItems } from '@/lib/linkQr';
 import { PRIVACY_URL, SITE_URL, SUPPORT_EMAIL, TERMS_URL } from '@/lib/instance';
@@ -28,9 +28,9 @@ import { LazyCoverVideo as LinkCoverVideo, LazyInteractions as LinkInteractions,
 import type { Sticker } from '@/lib/linkStickers';
 import { BlockView, BRANDS, type BlockContext } from '@/components/linkBlocks/views';
 import { cleanTune, contrast, overrideVars, readableOn } from '@/lib/linkDesign';
-import { cleanBlockStyle, isStylable } from '@/lib/linkBlockStyle';
+import { cleanBlockStyle, CORNERS_PX, isStylable } from '@/lib/linkBlockStyle';
 import { cellSize, resolveLayout, resolveShopLayout } from '@/lib/linkLayout';
-import { blockTab } from '@/lib/linkBlocks';
+import { blockSpot, blockTab, type PageSpot } from '@/lib/linkBlocks';
 import { blockMotion, cleanBlockMotion, cleanPageMotion, hasMotion, interactionsOf, motionVars } from '@/lib/linkMotion';
 import { bgCss, BLOCKS, resolveLook, type LinkBlock, type LinkLatestPost, type LinkPage } from '@/lib/linkPage';
 import { isParallaxBg } from '@/lib/linkParallax';
@@ -92,24 +92,37 @@ export default function LinkPageView({
   const shown = blocks.filter((b) => b.visible).sort((a, b) => a.position - b.position);
   // Icons go in the row under the bio, everything else in the body (BLOCKS[kind].zone).
   const socials = shown.filter((b) => BLOCKS[b.kind]?.zone === 'icons' && (b.url || b.data?.email));
-  // Banners pinned to the top go above the header, the rest in the body.
-  const isPinned = (b: LinkBlock) => b.kind === 'banner' && b.data?.pin === 'top';
-  const pinned = shown.filter(isPinned);
-  const body = shown.filter((b) => BLOCKS[b.kind]?.zone !== 'icons' && !isPinned(b));
+  // Where each block goes (lib/linkBlocks blockSpot): banners pinned to the top
+  // and countdowns placed at the top, under the header or at the bottom leave
+  // the links; the rest is the body.
+  const inSpot = (spot: PageSpot) => shown.filter((b) => BLOCKS[b.kind]?.zone !== 'icons' && blockSpot(b) === spot);
+  const topSpot = inSpot('top');
+  const pinned = inSpot('banner');
+  const belowSpot = inSpot('below');
+  const bottomSpot = inSpot('bottom');
+  const body = inSpot('links');
   const tune = cleanTune(page.appearance?.tune);
   // A block's own look (lib/linkBlockStyle): buttons override the button
   // variables, a dropdown (a panel) the card ones. Nothing set, nothing added.
   const attrs: BlockContext['attrs'] = (b) => {
-    if (!isStylable(b.kind)) return {};
+    // FAQ items are cards, so a custom look there overrides the card variables.
+    const cardRole = b.kind === 'dropdown' || b.kind === 'faq';
+    if (!isStylable(b.kind) && !cardRole) return {};
     const st = cleanBlockStyle(b.style);
     const out: { style?: CSSProperties; 'data-align'?: string } = {};
     if (st.material || st.color || st.text) {
-      out.style = (b.kind === 'dropdown' ? overrideVars('card', t.card, st, tune) : overrideVars('btn', t.button, st, tune)) as CSSProperties;
+      out.style = (cardRole ? overrideVars('card', t.card, st, tune) : overrideVars('btn', t.button, st, tune)) as CSSProperties;
+    }
+    // Its own corners win over the page's and over a hand-drawn material's wobble.
+    if (cardRole && st.corners) {
+      const r = `${CORNERS_PX[st.corners]}px`;
+      out.style = { ...out.style, '--lp-card-r': r, '--lp-card-shape': r } as CSSProperties;
     }
     if (st.align) out['data-align'] = st.align;
     return out;
   };
-  const ctx: BlockContext = { images, hrefFor, tall, text: look.fg, attrs, dims };
+  // Forms send only from the real page: the editor's preview (wrapBlock) shows them without sending.
+  const ctx: BlockContext = { images, hrefFor, tall, text: look.fg, attrs, dims, formHandle: wrapBlock ? null : page.handle, editing: !!wrapBlock };
   const inner = (b: LinkBlock) => (wrapBlock ? wrapBlock(b, <BlockView block={b} ctx={ctx} />) : <BlockView block={b} ctx={ctx} />);
   const draw = (b: LinkBlock) =>
     wrapBlock ? <Fragment key={b.id}>{wrapBlock(b, <BlockView block={b} ctx={ctx} />)}</Fragment> : <BlockView key={b.id} block={b} ctx={ctx} />;
@@ -173,9 +186,11 @@ export default function LinkPageView({
     <Image src={bigAvatar} alt="" width={1080} height={1080} sizes="(max-width: 640px) 100vw, 576px" priority className="lp-avatar lp-avatar-big object-cover" />
   ) : avatar ? (
     // The profile picture is usually the first thing painted: fetch it early
-    // and never let it shift the layout.
-    // eslint-disable-next-line @next/next/no-img-element
-    <Image src={avatar} alt="" width={192} height={192} sizes="96px" priority className="lp-avatar object-cover" />
+    // and never let it shift the layout. Sized for how big it really shows
+    // (the page's picture size, a little over for text scaling) at quality 90:
+    // a 96px copy stretched to 130+ screen pixels blurred its edge and any ring
+    // drawn in the picture.
+    <Image src={avatar} alt="" width={320} height={320} sizes={`${Math.round((t.avatar.size ?? 104) * 1.15)}px`} quality={90} priority className="lp-avatar object-cover" />
   ) : (
     <span
       className="lp-avatar grid place-items-center text-[1.875em]/[calc(2.25/1.875)] font-bold"
@@ -256,6 +271,26 @@ export default function LinkPageView({
     <p className="lp-card px-4 py-8 text-center text-[0.875em] opacity-70">{text}</p>
   );
 
+  // A form page (profile.kind 'form'): its first visible form is the page,
+  // Google Forms style, with the profile above it only when asked for.
+  const formPage = isFormPage(prof);
+  const theForm = formPage ? shown.find((b) => b.kind === 'form') : undefined;
+  const formBody = formPage ? (
+    <>
+      {prof.formHeader ? (
+        <div className="lp-head lp-form-head mb-6 flex w-full flex-col" {...enterAttrs(0)}>
+          {prof.avatar === 'hide' ? null : avatarShown}
+          <NameTag className="lp-name mt-3 text-[1.125em]/[calc(1.5/1.125)] font-extrabold tracking-tight [text-wrap:balance]">{name}{nameBadge}</NameTag>
+          {badgeNote}
+          {page.bio.trim() ? <p className="lp-muted mt-1 max-w-sm whitespace-pre-line text-[0.875em]/[calc(1.25/0.875)]">{page.bio}</p> : null}
+        </div>
+      ) : (
+        <NameTag className="sr-only">{name}</NameTag>
+      )}
+      {theForm ? <div className="w-full" {...enterAttrs(1)}>{draw(theForm)}</div> : tabEmpty('This form isn’t ready yet.')}
+    </>
+  ) : null;
+
   return (
     <div
       data-link-page=""
@@ -299,8 +334,8 @@ export default function LinkPageView({
         <LinkParallaxBackground scene={look.bgKind} compact={compact} speed={t.speed} motion={look.bgMotion} {...(phoneOnly ? { className: phoneOnly } : {})} />
       ) : look.bgKind === 'pixel' ? (
         <LinkPixelBackground color={look.bgColor} color2={look.bgColor2} compact={compact} speed={t.speed} still={!look.bgMotion} {...(phoneOnly ? { className: phoneOnly } : {})} />
-      ) : look.bgMotion && (look.bgKind === 'topo' || look.bgKind === 'tunnel') ? (
-        <LinkLiveBackground kind={look.bgKind} color={look.bgColor} color2={look.bgColor2} compact={compact} speed={t.speed} {...(phoneOnly ? { className: phoneOnly } : {})} />
+      ) : look.bgMotion && (look.bgKind === 'topo' || look.bgKind === 'tunnel' || look.bgKind === 'ascii') ? (
+        <LinkLiveBackground kind={look.bgKind} color={look.bgColor} color2={look.bgColor2} color3={look.bgColor3} compact={compact} speed={t.speed} {...(phoneOnly ? { className: phoneOnly } : {})} />
       ) : look.bgMotion && (look.bgKind === 'liquid' || look.bgKind === 'sand') ? (
         <LinkLiquidBackground sand={look.bgKind === 'sand'} color={look.bgColor} color2={look.bgColor2} compact={compact} speed={t.speed} {...(phoneOnly ? { className: phoneOnly } : {})} />
       ) : look.bgMotion && look.bgKind === 'silk' ? (
@@ -374,8 +409,8 @@ export default function LinkPageView({
           <span />
         )}
         <span className="pointer-events-auto">
-          <LinkQrWheel
-            items={qrItems(prof.qr, blocks, `${SITE_URL}/@${page.handle}`, name, prof.qrLook)}
+          <LinkQrCorner
+            items={qrItems(prof.qr, blocks, `${SITE_URL}${pagePath(page)}`, name, prof.qrLook)}
             handle={page.handle}
             title={name}
             look={prof.qrLook}
@@ -386,8 +421,14 @@ export default function LinkPageView({
           />
         </span>
       </div>
-      <div className="lp-col flex w-full flex-col items-center" {...(grid ? { 'data-lp-grid': '' } : {})}>
-        {pinned.length ? <div className="lp-pinned mb-6 flex w-full flex-col gap-2">{pinned.map((b) => draw(b))}</div> : null}
+      <div className="lp-col flex w-full flex-col items-center" {...(grid && !formPage ? { 'data-lp-grid': '' } : {})} {...(formPage ? { 'data-lp-form': '' } : {})}>
+        {formPage ? formBody : (<>
+        {topSpot.length || pinned.length ? (
+          <div className="lp-pinned mb-6 flex w-full flex-col gap-2">
+            {topSpot.map((b) => draw(b))}
+            {pinned.map((b) => draw(b))}
+          </div>
+        ) : null}
         {hasProfile(prof) ? (
           // The profile header (lib/linkProfile): a cover, the picture beside or above the name, a headline and a location.
           <div className="lp-head lp-prof flex w-full flex-col" {...(prof.header ? { 'data-lp-header': prof.header } : {})} {...(cover ? { 'data-lp-cover': '' } : {})} {...enterAttrs(0)}>
@@ -427,6 +468,8 @@ export default function LinkPageView({
 
         {socials.length && !socialsBottom ? iconRow : null}
 
+        {belowSpot.length ? <div className="lp-spot mt-6 flex w-full flex-col gap-2">{belowSpot.map((b) => draw(b))}</div> : null}
+
         {tabbed ? (
           <LinkTabs
             links={linksBody.length ? bodyList(linksBody) : tabEmpty('No links yet.')}
@@ -464,16 +507,19 @@ export default function LinkPageView({
           </section>
         ) : null}
 
+        {bottomSpot.length ? <div className="lp-spot mt-8 flex w-full flex-col gap-2">{bottomSpot.map((b) => draw(b))}</div> : null}
+        </>)}
+
         {page.show_branding ? (
           <>
             <a
               href={SITE_URL}
               target="_blank"
               rel="noopener"
-              className="lp-card group mt-10 inline-flex items-center gap-2 px-4 py-2.5 text-[0.75em]/[calc(1/0.75)] font-bold"
+              className="lp-made group mt-10 inline-flex items-center gap-2 px-4 py-2 text-[0.75em]/[calc(1/0.75)] font-bold"
             >
               <SosialBolt className="lp-corner-bolt h-[1.35em] w-auto" />
-              <span className="opacity-80 transition group-hover:opacity-100">Made with Sosial</span>
+              <span className="opacity-90 transition group-hover:opacity-100">Made with Sosial</span>
             </a>
             {/* The instance's own contact and policies (lib/instance), each only when set. */}
             {footerLinks(page.handle).length ? (

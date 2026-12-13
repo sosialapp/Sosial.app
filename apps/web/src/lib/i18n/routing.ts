@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, LOCALES, isLocale, type Locale } from './locales';
+import { DEFAULT_LOCALE, PUBLIC_LOCALES, isLocale, isPublicLocale, type Locale } from './locales';
 
 /**
  * Locale URLs for search. The UI language normally follows the
@@ -38,6 +38,7 @@ const HREFLANG: Record<Locale, string> = {
   ja: 'ja',
   ko: 'ko',
   zh: 'zh-Hans',
+  ms: 'ms',
 };
 
 /** Open Graph og:locale values. */
@@ -49,6 +50,7 @@ export const OG_LOCALE: Record<Locale, string> = {
   ja: 'ja_JP',
   ko: 'ko_KR',
   zh: 'zh_CN',
+  ms: 'ms_MY',
 };
 
 export function isLocalizedPath(path: string): boolean {
@@ -62,16 +64,17 @@ export function splitLocalePath(pathname: string): { locale: Locale | null; path
   return { locale: m[1], path: m[2] && m[2] !== '/' ? m[2] : '/' };
 }
 
-/** The URL of `path` in `locale`: unprefixed for English, `/es`, `/es/pricing`… */
+/** The URL of `path` in `locale`: unprefixed for English, `/es`, `/es/pricing`…
+ *  A non-public locale keeps the unprefixed URL (cookie-only preview). */
 export function localizedPath(path: string, locale: Locale): string {
-  if (locale === DEFAULT_LOCALE || !isLocalizedPath(path)) return path;
+  if (locale === DEFAULT_LOCALE || !isPublicLocale(locale) || !isLocalizedPath(path)) return path;
   return path === '/' ? `/${locale}` : `/${locale}${path}`;
 }
 
 /** hreflang map for a localized page (x-default is the English URL). */
 export function hreflangAlternates(path: string, base = ''): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const l of LOCALES) out[HREFLANG[l]] = `${base}${localizedPath(path, l)}`;
+  for (const l of PUBLIC_LOCALES) out[HREFLANG[l]] = `${base}${localizedPath(path, l)}`;
   out['x-default'] = `${base}${path}`;
   return out;
 }

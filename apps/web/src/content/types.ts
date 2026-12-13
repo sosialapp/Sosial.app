@@ -6,8 +6,11 @@ export type Block =
   | { t: 'ul'; c: string[] }
   | { t: 'quote'; c: string }
   | { t: 'img'; c: string; alt?: string; caption?: string }
-  | { t: 'video'; c: string }
+  /** A video file, or a YouTube / Vimeo / TikTok link shown with the platform's own player; caption credits the creator. */
+  | { t: 'video'; c: string; caption?: string }
   | { t: 'table'; c: string[][]; head?: boolean }
+  /** A small bar chart of verified numbers, e.g. audience growth. */
+  | { t: 'chart'; c: { label: string; value: number }[]; title?: string; unit?: string; caption?: string }
   /** Key takeaways box at the top of daily articles (answer engines quote it). */
   | { t: 'tldr'; c: string[] }
   /** Call to action card: heading, one line, a button. */
@@ -24,12 +27,13 @@ export type Category =
   | 'AI'
   | 'Automation'
   | 'Teams'
-  | 'Product';
+  | 'Product'
+  | 'Case study';
 
 /** Blog tag filter options (client-safe, no server imports). Sosial is a
  *  social media manager, so the blog covers the whole job: content,
  *  marketing, PR, comments and DMs, the profile link and automation. */
-export const BLOG_TAGS = ['Content', 'Marketing', 'PR', 'Community', 'Profile link', 'AI', 'Automation', 'Teams', 'Product'] as const;
+export const BLOG_TAGS = ['Content', 'Marketing', 'PR', 'Community', 'Profile link', 'AI', 'Automation', 'Teams', 'Product', 'Case study'] as const;
 
 /** Tags used before the social-media-manager repositioning (2026-12), still
  *  stored on older rows; read through blogTag() so they land on a live topic. */
@@ -57,6 +61,7 @@ export const BLOG_TAG_STYLES: Record<Category, string> = {
   Automation: 'bg-[#E7EBEF] text-[#46525E]',
   Teams: 'bg-[#E3EDF9] text-[#2B4E7E]',
   Product: 'bg-[#F9E4EC] text-[#8A3358]',
+  'Case study': 'bg-[#F1EDE2] text-[#5B4A22]',
 };
 
 export function blogTagClass(tag: Category): string {
@@ -74,10 +79,27 @@ export const BLOG_TAG_BORDERS: Record<Category, string> = {
   Automation: '#A9B6C2',
   Teams: '#8FB4DF',
   Product: '#E295B4',
+  'Case study': '#C9B98A',
 };
 
 export function blogTagBorder(tag: Category): string {
   return BLOG_TAG_BORDERS[blogTag(tag)] ?? 'var(--color-line)';
+}
+
+export interface SourceRef {
+  title: string;
+  url: string;
+  publisher?: string | null;
+  published_at?: string | null;
+  primary?: boolean;
+  used_for?: string | null;
+}
+
+export interface CaseStudySubject {
+  name: string;
+  type?: 'person' | 'brand' | 'moment' | string;
+  official_urls?: string[];
+  handles?: Record<string, string>;
 }
 
 export interface Article {
@@ -96,12 +118,21 @@ export interface Article {
   /** Cover thumbnail (public blog-media URL), null when unset. */
   coverUrl: string | null;
   coverAlt: string | null;
+  /** Photo credit, required when the cover is a licensed subject photo. */
+  coverCredit?: string | null;
   /** Show the cover on the homepage News cards. Defaults true. */
   showCoverHome: boolean;
   /** Q&As for FAQPage JSON-LD (daily articles), [] otherwise. */
   faq: { q: string; a: string }[];
   /** Target keywords, primary first (daily articles), [] otherwise. */
   keywords: string[];
+  /** Source-backed case study (blog only). */
+  caseStudy?: boolean;
+  subject?: CaseStudySubject | null;
+  sources?: SourceRef[];
+  disclaimer?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
   /** Last edit, ISO. */
   updatedAt: string | null;
 }

@@ -37,6 +37,15 @@ export async function GET(request: Request) {
       const dest = isNew && (next === '/dashboard' || next === '/') ? '/start' : next;
       return NextResponse.redirect(`${origin}${dest}`);
     }
+    // Operator log: the user only sees the friendly banner, this says why
+    // (a missing PKCE cookie, a code used twice, a reused tab...).
+    console.warn(`[auth/callback] ${errCode}: code exchange failed: ${error.message}`);
+  } else {
+    // Supabase Auth came back without a code: it says why in error /
+    // error_description (Google refused the client secret, the redirect URL
+    // isn't allowed, the user cancelled...).
+    const why = searchParams.get('error_description') || searchParams.get('error') || 'no code returned';
+    console.warn(`[auth/callback] ${errCode}: ${why.slice(0, 300)}`);
   }
   return NextResponse.redirect(`${origin}/login?error=${errCode}`);
 }

@@ -48,10 +48,15 @@ const TTL_HOURS = Number(process.env.TTL_HOURS || 24);
 const BASE_URL = String(process.env.BASE_URL || '').replace(/\/+$/, '');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const MAX_BYTES = 10 * 1024 * 1024; // comfortably under TikTok's 20 MB per-photo cap
-const TT_PHOTO_BOX = 1920; // TikTok photo posts cap at 1080p (longest side 1920px)
-// TikTok photo posts cap at 1080p — anything taller/wider fails with
-// picture_size_check_failed. Phone screenshots (e.g. 1080x2400) exceed it,
-// so downscale the longest side to fit 1920.
+// TikTok's photo limit is called "1080p", and it is a box, not a single side:
+// long side ≤ 1920 AND short side ≤ 1080, honouring orientation, with at least
+// 360 px on each side. A square 1920×1920 or a 1920×1200 canvas is rejected
+// with picture_size_check_failed even though its longest side is 1920, so the
+// box has to follow the image's orientation.
+const TT_MAX_LONG = 1920;
+const TT_MAX_SHORT = 1080;
+const TT_MIN_SIDE = 360;
+const TT_ABS_MAX = 4096; // documented absolute cap; never exceed it
 
 if (!UPLOAD_KEY) {
   console.error('FATAL: UPLOAD_KEY env is required (refusing to run an open relay).');
@@ -118,9 +123,27 @@ function dims(buf) {
 }
 
 /**
- * TikTok photo posts accept only JPEG/WEBP capped at 1080p (longest side
- * 1920px) and 20 MB. Normalize every upload here, once, so app and worker
- * both benefit: apply EXIF rotation, downscale to 1080p, emit JPEG.
+ * The output size that fits TikTok's 1080p box for this orientation. A normal
+ * photo is only ever downscaled; the sole upscale is an image whose short side
+ * is under TikTok's 360 px floor.
+ */
+function ttTarget(w, h) {
+  const landscape = w >= h;
+  const boxW = landscape ? TT_MAX_LONG : TT_MAX_SHORT;
+  const boxH = landscape ? TT_MAX_SHORT : TT_MAX_LONG;
+  let scale = Math.min(1, boxW / w, boxH / h);
+  const short = Math.min(w, h);
+  if (short * scale < TT_MIN_SIDE) scale = TT_MIN_SIDE / short;
+  const long = Math.max(w, h) * scale;
+  if (long > TT_ABS_MAX) scale *= TT_ABS_MAX / long;
+  return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)), scale };
+}
+
+/**
+ * TikTok photo posts accept only JPEG/WEBP inside its 1080p box (long side
+ * ≤1920, short side ≤1080, at least 360 on both) and 20 MB. Normalize every
+ * upload here, once, so app and worker both benefit: apply EXIF rotation, fit
+ * the orientation-aware box, emit JPEG.
  * Returns { buf, ext, mime, note }.
  */
 async function normalize(buf) {
@@ -135,9 +158,11 @@ async function normalize(buf) {
     // silently served and rejected by TikTok with picture_size_check_failed.
     if (kind === 'jpeg' || kind === 'webp') {
       const d = dims(buf);
-      if (Math.max(d.w, d.h) > TT_PHOTO_BOX) {
+      const max = Math.max(d.w, d.h);
+      const min = Math.min(d.w, d.h);
+      if (max > TT_MAX_LONG || min > TT_MAX_SHORT || min < TT_MIN_SIDE) {
         const e = new Error(
-          `photo is ${d.w}x${d.h}, over TikTok's 1080p limit, and this host build has no sharp — redeploy so sharp installs.`,
+          `photo is ${d.w}x${d.h}, outside TikTok's 1080p box (long side ≤${TT_MAX_LONG}, short side ≤${TT_MAX_SHORT}, at least ${TT_MIN_SIDE} on both), and this host build has no sharp — redeploy so sharp installs.`,
         );
         e.status = 500;
         throw e;
@@ -151,18 +176,20 @@ async function normalize(buf) {
   }
   try {
     const meta = await sharp(buf, { failOn: 'none' }).metadata();
-    const w = meta.width || 0;
-    const h = meta.height || 0;
-    const longest = Math.max(w, h);
-    const down = longest > TT_PHOTO_BOX;
+    const rawW = meta.width || 0;
+    const rawH = meta.height || 0;
+    // metadata() reports stored dimensions; EXIF 5–8 rotate the image 90°.
+    const swap = (meta.orientation || 1) >= 5;
+    const w = swap ? rawH : rawW;
+    const h = swap ? rawW : rawH;
+    const target = ttTarget(w, h);
     let img = sharp(buf, { failOn: 'none' }).rotate(); // apply EXIF orientation before we drop it
-    if (down) img = img.resize({ width: TT_PHOTO_BOX, height: TT_PHOTO_BOX, fit: 'inside' });
-    const out = await img
+    if (target.scale !== 1) img = img.resize({ width: target.w, height: target.h, fit: 'inside' });
+    const { data, info } = await img
       .flatten({ background: '#ffffff' }) // JPEG has no alpha; don't let transparency go black
       .jpeg({ quality: 90, mozjpeg: true })
-      .toBuffer();
-    const note = kind === 'jpeg' && !down ? 'jpeg' : `${kind}${down ? `(1080p ${w}x${h})` : ''}->jpeg`;
-    return { buf: out, ext: '.jpg', mime: 'image/jpeg', note };
+      .toBuffer({ resolveWithObject: true });
+    return { buf: data, ext: '.jpg', mime: 'image/jpeg', note: `${kind}(${w}x${h}->${info.width}x${info.height})` };
   } catch {
     const e = new Error(`could not convert ${kind} image to JPEG`);
     e.status = 415;

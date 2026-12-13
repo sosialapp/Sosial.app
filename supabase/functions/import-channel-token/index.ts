@@ -13,6 +13,7 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { logConnect } from "../_shared/connectLog.ts";
 
 const PROVIDERS = new Set([
   "facebook", "instagram", "threads", "tiktok", "x",
@@ -29,7 +30,46 @@ async function sha256(v: string): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Connect funnel (p244): what handle() learned about the call, so the wrapper
+// can log the outcome once the answer is known.
+interface ImportLog {
+  authed: boolean;
+  provider: string;
+  workspace_id: string | null;
+  /** status of an existing row for this account, null when it is new */
+  prior: string | null;
+}
+
 serve(async (req: Request): Promise<Response> => {
+  const ev: ImportLog = { authed: false, provider: "?", workspace_id: null, prior: null };
+  const res = await handle(req, ev);
+  // Unauthenticated calls can't be attributed to anyone, so they are skipped.
+  if (ev.authed) {
+    try {
+      const j = await res.clone().json() as { error?: unknown; channel_id?: unknown; kept?: unknown };
+      if (res.status >= 400 && typeof j?.error === "string") {
+        // 402 = channel cap or paid-only network, 403 = not an owner/admin:
+        // Sosial's own rules, not a failure.
+        const kind = res.status === 402 || res.status === 403 ? "blocked" : "error";
+        await logConnect(req, { provider: ev.provider, kind, detail: j.error, workspace_id: ev.workspace_id });
+      } else if (typeof j?.channel_id === "string" && j.kept !== true) {
+        // A phone re-sending a token the server already holds answers kept:
+        // that is a sync, not a connect, so only fresh tokens are logged.
+        await logConnect(req, {
+          provider: ev.provider,
+          kind: "ok",
+          detail: ev.prior === null ? "new" : `reconnect (was ${ev.prior})`,
+          workspace_id: ev.workspace_id,
+        });
+      }
+    } catch {
+      /* analytics only */
+    }
+  }
+  return res;
+});
+
+async function handle(req: Request, ev: ImportLog): Promise<Response> {
   if (req.method !== "POST") return bad("POST only", 405);
 
   // Env fallbacks: newer projects inject SB_* instead of SUPABASE_*.
@@ -65,6 +105,9 @@ serve(async (req: Request): Promise<Response> => {
   if (typeof provider !== "string" || !PROVIDERS.has(provider)) return bad("Unknown provider.");
   if (typeof external_id !== "string" || !external_id) return bad("external_id required.");
   if (typeof access_token !== "string" || !access_token) return bad("access_token required.");
+  ev.authed = true;
+  ev.provider = provider;
+  ev.workspace_id = workspace_id;
   const refresh_token = typeof body["refresh_token"] === "string" ? body["refresh_token"] : null;
   const metadata =
     body["metadata"] && typeof body["metadata"] === "object" && !Array.isArray(body["metadata"])
@@ -127,13 +170,16 @@ serve(async (req: Request): Promise<Response> => {
   // NULL channels = unlimited (ultimate); only a missing row falls back to free.
   const cap: number | null = limRow ? limRow.channels : 3;
   if (cap !== null) {
-    // Reconnects of an already-connected account never count against the cap.
+    // Signing a connected account in again never counts against the cap. An
+    // expired, errored or disconnected one needs a free slot like a new one
+    // (p226: only connected accounts hold a slot).
     const { data: same } = await admin
       .from("connected_channels")
       .select("id")
       .eq("workspace_id", workspace_id)
       .eq("provider", provider)
       .eq("external_id", external_id)
+      .eq("status", "connected")
       .limit(1);
     if (!same || same.length === 0) {
       // The cap is a shared pool across every team the OWNER runs (mirrors
@@ -153,8 +199,9 @@ serve(async (req: Request): Promise<Response> => {
           .from("connected_channels")
           .select("id", { count: "exact", head: true })
           .in("workspace_id", ownedIds)
-          // Revoked rows are post history, not capacity (p102).
-          .neq("status", "revoked");
+          // Only connected accounts hold a slot: revoked rows are history
+          // (p102) and expired ones can't post (p226).
+          .eq("status", "connected");
         totalInPool = res.count ?? 0;
       }
       if (totalInPool >= cap) {
@@ -204,19 +251,21 @@ serve(async (req: Request): Promise<Response> => {
   // or the prompt, and once a new sign-in has replaced it, it must not come back.
   const { data: prior } = await admin
     .from("connected_channels")
-    .select("id, status, metadata, channel_tokens(refresh_fingerprint)")
+    .select("id, status, metadata, channel_tokens(access_token_secret_id, refresh_fingerprint)")
     .eq("workspace_id", workspace_id)
     .eq("provider", provider)
     .eq("external_id", external_id)
     .maybeSingle();
+  type PriorTok = { access_token_secret_id: string | null; refresh_fingerprint: string | null };
   const priorRow = prior as
     | {
       id: string;
       status: string;
       metadata: Record<string, unknown> | null;
-      channel_tokens: { refresh_fingerprint: string | null } | { refresh_fingerprint: string | null }[] | null;
+      channel_tokens: PriorTok | PriorTok[] | null;
     }
     | null;
+  ev.prior = priorRow?.status ?? null;
   const priorMeta = priorRow?.metadata ?? {};
   const priorTok = Array.isArray(priorRow?.channel_tokens) ? priorRow?.channel_tokens[0] : priorRow?.channel_tokens;
   const priorFingerprint = priorTok?.refresh_fingerprint ?? null;
@@ -238,6 +287,51 @@ serve(async (req: Request): Promise<Response> => {
       .eq("id", priorRow.id);
     return Response.json({ channel_id: priorRow.id, kept: true });
   }
+  // The phone re-sends every stored token each time Connect opens. Replacing
+  // the Vault secret for a token the server already holds deleted the secret a
+  // running job had just loaded (it then read nothing and marked the channel
+  // expired) and wiped Threads' expiry stamp. Same token as the one stored:
+  // keep the server's tokens, update only the profile.
+  const keepServerTokens = async (): Promise<Response> => {
+    await admin
+      .from("connected_channels")
+      .update({
+        display_name: typeof body["display_name"] === "string" ? body["display_name"] : undefined,
+        handle: typeof body["handle"] === "string" ? body["handle"] : undefined,
+        metadata: { ...priorMeta, ...metadata } as never,
+      })
+      .eq("id", priorRow!.id);
+    return Response.json({ channel_id: priorRow!.id, kept: true });
+  };
+  if (priorRow?.status === "connected" && priorTok?.access_token_secret_id) {
+    const { data: stored } = await admin.rpc("vault_read_secret", {
+      secret_id: priorTok.access_token_secret_id,
+    });
+    const sameRefresh = !fingerprint || fingerprint === priorFingerprint;
+    if (typeof stored === "string" && stored === access_token && sameRefresh) {
+      return await keepServerTokens();
+    }
+    // Threads: never swap a working login for a dead one. A stale device copy
+    // (Meta stopped honouring it) would otherwise overwrite the live token the
+    // worker keeps extending. A real reconnect sends a token that reads /me.
+    if (provider === "threads" && typeof stored === "string" && stored) {
+      const alive = async (tok: string): Promise<boolean | null> => {
+        try {
+          const r = await fetch("https://graph.threads.net/v1.0/me?fields=id", {
+            headers: { Authorization: `Bearer ${tok}` },
+          });
+          const j = await r.json().catch(() => ({})) as { id?: unknown; error?: { code?: number } };
+          if (r.ok && typeof j.id === "string" && j.id) return true;
+          if (r.status === 401 || j.error?.code === 190) return false;
+          return null; // unknown (outage, rate limit): no verdict
+        } catch {
+          return null;
+        }
+      };
+      if ((await alive(access_token)) === false) return await keepServerTokens();
+    }
+  }
+
   // Past here the token is replaced. The channel's own settings survive (a
   // picked LinkedIn Page, Pinterest board, TikTok defaults…): only the flags
   // that described the OLD token are dropped, and the incoming metadata wins
@@ -306,12 +400,20 @@ serve(async (req: Request): Promise<Response> => {
       },
       { onConflict: "workspace_id,provider,external_id" },
     )
-    .select("id")
+    .select("id, status")
     .single();
   if (cErr || !ch) {
     await admin.rpc("vault_delete_secret", { secret_id: accessId });
     if (refreshId) await admin.rpc("vault_delete_secret", { secret_id: refreshId });
     return bad("Could not register the channel.", 500);
+  }
+  // The pool filled up between the check above and the save: the database
+  // keeps the account as it was (p226 revival trigger). Say why.
+  if ((ch as { status?: string }).status !== "connected") {
+    return bad(
+      `Your plan connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+      402,
+    );
   }
 
   // IG/Threads publish through the FB Page token server-side, so their rows
@@ -382,4 +484,4 @@ serve(async (req: Request): Promise<Response> => {
   });
 
   return Response.json({ channel_id: ch.id });
-});
+}

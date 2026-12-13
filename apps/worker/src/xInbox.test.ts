@@ -32,6 +32,6 @@ describe('X inbox switch (X_INBOX)', () => {
     expect(providerCanReply('comment', 'facebook')).toBe(true);
     expect(providerCanReply('message', 'threads')).toBe(false);
     process.env.X_INBOX = 'true';
-    expect(providerCanReply('comment', 'linkedin')).toBe(false);
+    expect(providerCanReply('comment', 'tiktok')).toBe(false);
   });
 });

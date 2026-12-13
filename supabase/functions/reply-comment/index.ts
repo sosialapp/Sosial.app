@@ -7,9 +7,10 @@
 // (comment → connected_channels → workspace_members via their JWT —
 // never trust body workspace ids). The reply posts AS the connected
 // identity, matching the publishing model. Supported providers:
-// facebook, instagram, threads, mastodon, bluesky, youtube, and x when the
+// facebook, instagram, threads, mastodon, bluesky, youtube, linkedin (Company
+// Page comments, p228), and x when the
 // X inbox switch is on (public.x_inbox_enabled(), p207). Others
-// (linkedin/tiktok/pinterest) refuse with a plain-language error.
+// (tiktok/pinterest) refuse with a plain-language error.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -24,9 +25,8 @@ function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
 }
 
-const SUPPORTED = new Set(["facebook", "instagram", "threads", "mastodon", "bluesky", "youtube"]);
+const SUPPORTED = new Set(["facebook", "instagram", "threads", "mastodon", "bluesky", "youtube", "linkedin"]);
 const NOT_YET: Record<string, string> = {
-  linkedin: "Unified comments for LinkedIn are planned.",
   tiktok: "Unified comments for TikTok are planned.",
   pinterest: "Comment replies are not exposed by the Pinterest API.",
 };

@@ -59,34 +59,41 @@ export async function signAssetUrls(sb: SupabaseClient, assets: MediaAssetRow[])
 
   // The media edge function rejects more than 100 items in one call; chunk so
   // a workspace with many assets still gets previews instead of none at all.
+  // Batches run side by side so a big library costs one round trip, not ten.
   const SIGN_BATCH = 100;
   const signed = new Map<string, string>();
-  const supabaseList = [...supabasePaths];
-  for (let i = 0; i < supabaseList.length; i += SIGN_BATCH) {
-    const { data: urls } = await sb.storage
-      .from('post-media')
-      .createSignedUrls(supabaseList.slice(i, i + SIGN_BATCH), 3600);
-    for (const s of (urls ?? []) as { path: string; signedUrl: string | null }[]) {
-      if (s.signedUrl) signed.set(s.path, s.signedUrl);
-    }
-  }
-  const r2List = [...r2Paths];
-  for (let i = 0; i < r2List.length; i += SIGN_BATCH) {
-    const batch = r2List.slice(i, i + SIGN_BATCH);
-    try {
-      const { data: res, error: signErr } = await sb.functions.invoke('media', {
-        body: { action: 'sign', items: batch.map((path) => ({ path, bucket: 'post-media' })), expiresIn: 3600 },
-      });
-      if (!signErr && res && !(res as { error?: string }).error) {
-        const urls = (res as { urls: string[] }).urls ?? [];
-        batch.forEach((path, j) => {
-          if (urls[j]) signed.set(path, urls[j]);
-        });
+  const batches = (list: string[]) => {
+    const out: string[][] = [];
+    for (let i = 0; i < list.length; i += SIGN_BATCH) out.push(list.slice(i, i + SIGN_BATCH));
+    return out;
+  };
+  await Promise.all([
+    ...batches([...supabasePaths]).map(async (batch) => {
+      try {
+        const { data: urls } = await sb.storage.from('post-media').createSignedUrls(batch, 3600);
+        for (const s of (urls ?? []) as { path: string; signedUrl: string | null }[]) {
+          if (s.signedUrl) signed.set(s.path, s.signedUrl);
+        }
+      } catch {
+        // Best-effort, as below.
       }
-    } catch {
-      // Preview signing is best-effort; the list still renders without thumbs.
-    }
-  }
+    }),
+    ...batches([...r2Paths]).map(async (batch) => {
+      try {
+        const { data: res, error: signErr } = await sb.functions.invoke('media', {
+          body: { action: 'sign', items: batch.map((path) => ({ path, bucket: 'post-media' })), expiresIn: 3600 },
+        });
+        if (!signErr && res && !(res as { error?: string }).error) {
+          const urls = (res as { urls: string[] }).urls ?? [];
+          batch.forEach((path, j) => {
+            if (urls[j]) signed.set(path, urls[j]);
+          });
+        }
+      } catch {
+        // Preview signing is best-effort; the list still renders without thumbs.
+      }
+    }),
+  ]);
 
   for (const a of assets) {
     if (!a) continue;
@@ -114,17 +121,28 @@ export async function fetchMediaForPosts(
 ): Promise<Record<string, MediaAssetRow[]>> {
   const out: Record<string, MediaAssetRow[]> = {};
   if (postIds.length === 0) return out;
-  const { data, error } = await sb
-    .from('posts')
-    .select(
-      'id, post_media(position, media_assets(id, workspace_id, storage_path, thumb_path, storage_backend, kind, mime_type, byte_size, width, height, duration_ms, status))',
-    )
-    .eq('workspace_id', workspaceId)
-    .in('id', postIds)
-    .order('position', { referencedTable: 'post_media', ascending: true });
-  if (error) return out;
+  // The ids travel in the URL (`id=in.(...)`). Past ~300 of them the URL tops
+  // the proxy's limit and Cloudflare answers 520, which the client retries
+  // with backoff: the calendar (every post in the workspace) then hung for
+  // minutes and died. 100 ids keep each URL near 4 KB.
+  const ID_BATCH = 100;
+  const chunks: string[][] = [];
+  for (let i = 0; i < postIds.length; i += ID_BATCH) chunks.push(postIds.slice(i, i + ID_BATCH));
+  const results = await Promise.all(
+    chunks.map((ids) =>
+      sb
+        .from('posts')
+        .select(
+          'id, post_media(position, media_assets(id, workspace_id, storage_path, thumb_path, storage_backend, kind, mime_type, byte_size, width, height, duration_ms, status))',
+        )
+        .eq('workspace_id', workspaceId)
+        .in('id', ids)
+        .order('position', { referencedTable: 'post_media', ascending: true }),
+    ),
+  );
+  const rows = results.flatMap(({ data, error }) => (error ? [] : (data ?? [])));
   const assets: MediaAssetRow[] = [];
-  for (const row of (data ?? []) as unknown as { id: string; post_media: PostMediaRow[] }[]) {
+  for (const row of rows as unknown as { id: string; post_media: PostMediaRow[] }[]) {
     const list = [...(row.post_media ?? [])]
       .sort((a, b) => a.position - b.position)
       .map((m) => m.media_assets)

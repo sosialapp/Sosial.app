@@ -43,6 +43,7 @@ export const CATALOG: CatalogItem[] = [
   { id: 'faq', label: 'FAQ', desc: 'Answer the questions people always ask', cats: ['suggested', 'basics', 'contact'], kind: 'faq', tint: '#E3F6EC' },
   { id: 'flip', label: 'Flip card', desc: 'A card that turns over: a picture, then the story', cats: ['basics'], kind: 'flip', tint: '#FCE7EE' },
   { id: 'banner', label: 'Banner', desc: 'A strip with words, a countdown or a picture', cats: ['suggested', 'basics', 'shop'], kind: 'banner', tint: '#FFE9B3' },
+  { id: 'countdown', label: 'Countdown', desc: 'A timer to a launch, a sale or a live, in six styles', cats: ['suggested', 'basics', 'shop'], kind: 'countdown', tint: '#FFE1DA' },
   { id: 'image', label: 'Photo', desc: 'A picture from your device, with a caption and optional link', cats: ['suggested', 'basics', 'media'], kind: 'image', tint: '#F6E3C5' },
 
   // Shop
@@ -100,9 +101,12 @@ export const CATALOG: CatalogItem[] = [
   // Contact
   { id: 'whatsapp', label: 'WhatsApp', desc: 'A button that opens a chat with you', cats: ['suggested', 'contact'], kind: 'link', init: { title: 'Chat on WhatsApp', url: 'https://wa.me/' }, tint: '#D7F5E1' },
   { id: 'telegram', label: 'Telegram', desc: 'A button that opens a chat with you', cats: ['contact'], kind: 'link', brand: 'telegram', init: { title: 'Message me on Telegram', url: 'https://t.me/' } },
-  { id: 'maps', label: 'Location', desc: 'Directions to your shop or studio on Google Maps', cats: ['contact'], kind: 'link', init: { title: 'Find us', url: 'https://maps.google.com/?q=' }, tint: '#D9E7FF' },
+  { id: 'map', label: 'Google Maps', desc: 'A live map of your shop or studio, with directions', cats: ['suggested', 'contact'], kind: 'map', tint: '#D7F5E1' },
+  { id: 'maps', label: 'Location link', desc: 'A button that opens your place on Google Maps', cats: ['contact'], kind: 'link', init: { title: 'Find us', url: 'https://maps.google.com/?q=' }, tint: '#D9E7FF' },
   { id: 'booking', label: 'Bookings', desc: 'Let people book a call or a session (Calendly, Cal.com…)', cats: ['contact', 'shop'], kind: 'link', init: { title: 'Book a session', url: 'https://calendly.com/' }, tint: '#E4E0FF' },
-  { id: 'form', label: 'Google Form', desc: 'Sign-ups, orders or a quick survey', cats: ['contact'], kind: 'link', init: { title: 'Fill in the form', url: 'https://forms.gle/' }, tint: '#E4E0FF' },
+  { id: 'form', label: 'Form', desc: 'Collect sign-ups, orders, bookings or a survey, with answers saved for you', cats: ['suggested', 'basics', 'contact'], kind: 'form', tint: '#E4E0FF' },
+  { id: 'contact-form', label: 'Contact form', desc: 'Name, email and a message, sent to your Responses', cats: ['contact'], kind: 'form', init: { title: 'Get in touch', data: { fields: [{ id: 'name01', type: 'short', label: 'Name', required: true }, { id: 'mail01', type: 'email', label: 'Email', required: true }, { id: 'msg001', type: 'long', label: 'Message', required: true }], submit: 'Send message' } }, tint: '#E4E0FF' },
+  { id: 'gform', label: 'Google Form link', desc: 'A button to a Google Form you already have', cats: ['contact'], kind: 'link', init: { title: 'Fill in the form', url: 'https://forms.gle/' }, tint: '#E4E0FF' },
 ];
 
 /** The big tiles across the top of Suggested: the four things most pages start with. */

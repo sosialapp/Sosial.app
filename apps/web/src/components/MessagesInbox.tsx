@@ -20,8 +20,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { ArrowLeft, Link2, LoaderCircle, Lock, Mail, Send } from '@/components/icons';
 import SafeImg from '@/components/SafeImg';
 import {
-  ChannelStrip, Face, InboxShell, PaneEmpty, Segmented, clock, dayLabel, composerText, errorBox, grow, isWide, paneFoot, paneHead, useSeen, when,
+  ChannelStrip, Face, Highlight, InboxShell, PaneEmpty, Segmented, clock, dayLabel, composerText, errorBox, grow, isWide, paneFoot, paneHead, useSeen, when,
 } from '@/components/community/parts';
+import { aroundMatch } from '@/lib/communitySearch';
 import { createClient } from '@/lib/supabase/client';
 import { edgeErrorMessage } from '@/lib/functions';
 import { providerMeta } from '@/lib/providers';
@@ -64,11 +65,14 @@ export default function MessagesInbox({
   channels,
   paid,
   reloadKey = 0,
+  query = '',
 }: {
   workspaceId: string;
   channels: ConnectedChannel[];
   paid: boolean;
   reloadKey?: number;
+  /** Search words (lib/communitySearch searchTerm); empty = every conversation. */
+  query?: string;
 }) {
   const [convs, setConvs] = useState<ConversationRow[] | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview>>({});
@@ -91,10 +95,14 @@ export default function MessagesInbox({
   const channelById = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
   const { seen, markSeen } = useSeen(workspaceId, 'messages');
   const dmChannels = useMemo(() => channels.filter((c) => DM_PROVIDERS.has(c.provider)), [channels]);
+  /** Search results: conversations whose person or a message matched, and the
+   *  newest matching line of each. Null when not searching. */
+  const [found, setFound] = useState<{ term: string; convs: ConversationRow[]; lines: Record<string, Preview> } | null>(null);
+  const term = found?.term ?? '';
   const visibleConvs = useMemo(() => {
-    const list = (convs ?? []).filter((c) => chan === 'all' || c.channel_id === chan);
+    const list = (found ? found.convs : convs ?? []).filter((c) => chan === 'all' || c.channel_id === chan);
     return order === 'new' ? list : [...list].reverse();
-  }, [convs, chan, order]);
+  }, [convs, found, chan, order]);
   // Channels whose provider refused DM reads (paid tier / scope). The worker
   // backs off, so say it here instead of showing a permanently empty inbox.
   const blockedNote = useMemo(() => {
@@ -174,6 +182,53 @@ export default function MessagesInbox({
     void loadConvs();
   }, [paid, dmChannels.length, loadConvs, reloadKey]);
 
+  const searchSeq = useRef(0);
+  const runSearch = useCallback(async () => {
+    const seq = ++searchSeq.current;
+    if (!query || !paid || dmChannels.length === 0) {
+      setFound(null);
+      return;
+    }
+    const sb = createClient();
+    // Lines that match, newest first (RLS keeps them to this account's workspaces).
+    const { data: lines, error } = await sb
+      .from('messages')
+      .select('conversation_id,direction,body,attachments,sent_at')
+      .ilike('body', `%${query}%`)
+      .order('sent_at', { ascending: false })
+      .limit(300);
+    if (seq !== searchSeq.current) return;
+    if (error) {
+      setErr(error.message);
+      return;
+    }
+    const byConv: Record<string, Preview> = {};
+    for (const m of (lines ?? []) as MessageRow[]) {
+      if (byConv[m.conversation_id]) continue;
+      byConv[m.conversation_id] = { direction: m.direction, body: m.body ?? '', attachments: false };
+    }
+    const ids = Object.keys(byConv).slice(0, 100);
+    const or = `participant_name.ilike.*${query}*` + (ids.length ? `,id.in.(${ids.join(',')})` : '');
+    const { data: rows, error: cErr } = await sb
+      .from('conversations')
+      .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
+      .eq('workspace_id', workspaceId)
+      .neq('platform', X_INBOX ? '' : 'x')
+      .or(or)
+      .order('last_message_at', { ascending: false, nullsFirst: false })
+      .limit(100);
+    if (seq !== searchSeq.current) return;
+    if (cErr) {
+      setErr(cErr.message);
+      return;
+    }
+    setFound({ term: query, convs: (rows ?? []) as ConversationRow[], lines: byConv });
+  }, [query, paid, dmChannels.length, workspaceId]);
+
+  useEffect(() => {
+    void runSearch();
+  }, [runSearch, reloadKey]);
+
   // Live inbox: a DM the worker just fetched, or a reply a provider stored,
   // arrives as a change instead of waiting for a manual refresh. `messages`
   // carries no workspace_id (it hangs off a conversation), so that one is
@@ -182,7 +237,10 @@ export default function MessagesInbox({
     table: 'conversations',
     filter: `workspace_id=eq.${workspaceId}`,
     enabled: paid && dmChannels.length > 0,
-    onChange: () => void loadConvs(),
+    onChange: () => {
+      void loadConvs();
+      if (query) void runSearch();
+    },
   });
 
   usePostgresChanges({
@@ -190,6 +248,7 @@ export default function MessagesInbox({
     enabled: paid && dmChannels.length > 0,
     onChange: () => {
       void loadConvs();
+      if (query) void runSearch();
       const id = openId.current;
       if (id) void loadThread(id);
     },
@@ -206,6 +265,14 @@ export default function MessagesInbox({
     },
     [loadThread, markSeen],
   );
+
+  // A new search on desktop: if the open chat isn't a result, show the first one.
+  useEffect(() => {
+    if (!found || !isWide() || !visibleConvs.length) return;
+    if (open && visibleConvs.some((c) => c.id === open.id)) return;
+    void openConv(visibleConvs[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found]);
 
   // Desktop shows both panes: open the newest chat instead of an empty side.
   useEffect(() => {
@@ -334,7 +401,7 @@ export default function MessagesInbox({
         <ChannelStrip channels={dmChannels} value={chan} onChange={setChan} />
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] font-bold uppercase tracking-wide text-faint">
-            {convs ? `${visibleConvs.length} conversation${visibleConvs.length === 1 ? '' : 's'}` : 'Inbox'}
+            {convs ? `${visibleConvs.length} conversation${visibleConvs.length === 1 ? '' : 's'}${found ? ' found' : ''}` : 'Inbox'}
           </p>
           <Segmented
             label="Sort conversations"
@@ -350,10 +417,14 @@ export default function MessagesInbox({
           <p className="rounded-xl bg-surface px-3 py-2 text-[11px] leading-relaxed text-muted">{blockedNote}</p>
         ) : null}
       </div>
-      {convs === null ? (
+      {convs === null || (query && found?.term !== query) ? (
         <div className="flex flex-1 items-center justify-center">
           <LoaderCircle className="h-5 w-5 animate-spin text-faint" aria-hidden="true" />
         </div>
+      ) : visibleConvs.length === 0 && found ? (
+        <PaneEmpty icon={<Mail className="h-5 w-5" />} title={`No messages match "${found.term}"`}>
+          {chan !== 'all' ? 'Try every channel, or other words.' : 'Search looks in message text and names. Try other words.'}
+        </PaneEmpty>
       ) : visibleConvs.length === 0 ? (
         <PaneEmpty
           icon={<Mail className="h-5 w-5" />}
@@ -374,7 +445,8 @@ export default function MessagesInbox({
                 : 0
               : Math.max(0, Number(c.unread_count ?? 0));
             const on = open?.id === c.id;
-            const p = previews[c.id];
+            // Searching: the line that matched, else the newest one.
+            const p = found?.lines[c.id] ?? previews[c.id];
             const line = p
               ? `${p.direction === 'out' ? 'You: ' : ''}${p.body || (p.attachments ? 'Sent an attachment' : '')}`
               : `via ${providerMeta(c.platform).label}${ch?.display_name ? ` · ${ch.display_name}` : ''}`;
@@ -393,7 +465,7 @@ export default function MessagesInbox({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className={`min-w-0 flex-1 truncate text-sm ${unread > 0 ? 'font-extrabold text-ink' : 'font-bold text-soft'}`}>
-                        {c.participant_name || 'Unknown'}
+                        <Highlight text={c.participant_name || 'Unknown'} term={term} />
                       </span>
                       <span className={`shrink-0 text-[11px] ${unread > 0 ? 'font-bold text-ink' : 'text-faint'}`}>
                         {when(c.last_message_at)}
@@ -401,7 +473,7 @@ export default function MessagesInbox({
                     </span>
                     <span className="mt-0.5 flex items-center gap-2">
                       <span className={`min-w-0 flex-1 truncate text-[13px] ${unread > 0 ? 'text-ink' : 'text-muted'}`}>
-                        {line}
+                        <Highlight text={aroundMatch(line, term)} term={term} />
                       </span>
                       {unread > 0 ? (
                         <span className="min-w-[18px] shrink-0 rounded-full bg-accent px-1.5 text-center text-[10px] font-extrabold leading-[18px] text-[#0b1220]">
@@ -497,7 +569,7 @@ export default function MessagesInbox({
                       } ${m.status === 'pending' ? 'opacity-70' : ''}`}
                       title={clock(m.sent_at)}
                     >
-                      {m.body ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
+                      {m.body ? <p className="whitespace-pre-wrap break-words"><Highlight text={m.body} term={term} /></p> : null}
                       {(m.attachments ?? []).map((a, k) =>
                         a?.url ? (
                           <SafeImg

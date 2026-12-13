@@ -61,12 +61,12 @@ export const POST_CHANNELS: readonly OfferChannel[] = [
 ];
 
 /** Comments are synced into the inbox and can be answered from it. */
-export const COMMENT_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'threads', 'youtube', 'bluesky', 'mastodon'];
+export const COMMENT_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'threads', 'youtube', 'bluesky', 'mastodon', 'linkedin'];
 
 /** Direct messages are read and sent from the inbox. */
 export const MESSAGE_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'bluesky', 'mastodon'];
 
-/** Auto-reply rules run on comments (all six) and messages (four of them). */
+/** Auto-reply rules run on comments and messages (four channels). */
 export const AUTO_REPLY_CHANNELS: readonly OfferChannel[] = COMMENT_CHANNELS;
 
 /** Post stats come back from these. */

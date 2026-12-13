@@ -8,7 +8,8 @@ export type AiAction =
   | "thread" | "repurpose" | "variations"
   | "longform"
   | "describe"
-  | "reply";
+  | "reply"
+  | "style";
 
 export const AI_CREDIT_COSTS: Record<AiAction, number> = {
   rewrite: 1, shorten: 1, expand: 1, tone: 1, hashtags: 1, idea: 1,
@@ -16,6 +17,8 @@ export const AI_CREDIT_COSTS: Record<AiAction, number> = {
   describe: 1,
   // inbox copilot: one AI reply to a comment or DM (p203)
   reply: 1,
+  // content bank: the weekly Style card distilled from the best posts (p213)
+  style: 1,
   caption: 2, post: 2, adapt: 2,
   thread: 3, repurpose: 3, variations: 3,
   longform: 5,

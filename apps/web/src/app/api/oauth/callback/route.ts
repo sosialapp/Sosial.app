@@ -13,6 +13,7 @@ import {
   type PickState,
 } from '@/lib/oauthServer';
 import { publicOrigin } from '@/lib/site';
+import { isCancel, logConnect, type ConnectKind } from '@/lib/connectEvents';
 
 interface ExchangePayload {
   error?: string;
@@ -28,6 +29,7 @@ interface ExchangePayload {
   metadata?: Record<string, string>;
   pages?: PickState['pages'];
   meta_user_id?: string;
+  user_token?: string;
 }
 
 /**
@@ -115,14 +117,23 @@ export async function GET(req: Request) {
     return res;
   };
 
+  // Connect funnel (p244). Success and the errors raised inside the
+  // oauth-exchange / import-channel-token functions are logged there; this
+  // route logs only what happens outside them.
+  const log = async (kind: ConnectKind, detail?: string | null) =>
+    logConnect(await createClient(), flow?.provider, kind, { detail, workspaceId: flow?.workspace_id });
+
   const state = url.searchParams.get('state');
   if (!flow || !isOAuthProvider(flow.provider) || !flow.workspace_id || !flow.nonce || flow.nonce !== state) {
+    await log('error', flow ? 'login expired (state mismatch)' : 'login expired (no flow cookie)');
     return done(`?error=${encodeURIComponent('That login expired, try connecting again.')}`);
   }
   const providerErr = url.searchParams.get('error');
   const code = url.searchParams.get('code');
   if (providerErr || !code) {
     const desc = url.searchParams.get('error_description');
+    const cancelled = isCancel(providerErr, url.searchParams.get('error_reason'));
+    await log(cancelled ? 'cancel' : 'error', [providerErr, desc].filter(Boolean).join(': ') || 'no code returned');
     return done(`?error=${encodeURIComponent(desc || 'The provider refused the login.')}`);
   }
 
@@ -132,7 +143,10 @@ export async function GET(req: Request) {
   } = await sb.auth.getSession();
   if (!session) return done(`?error=${encodeURIComponent('Sign in first.')}`);
   const denied = await channelManageError(sb, flow.workspace_id);
-  if (denied) return done(`?error=${encodeURIComponent(denied)}`);
+  if (denied) {
+    await log('blocked', denied);
+    return done(`?error=${encodeURIComponent(denied)}`);
+  }
 
   const { data, error: fnErr } = await sb.functions.invoke('oauth-exchange', {
     body: {
@@ -147,17 +161,34 @@ export async function GET(req: Request) {
   });
   const payload = (data ?? {}) as ExchangePayload;
   const fail = payload.error ?? (await edgeDetail(fnErr)) ?? fnErr?.message;
-  if (fail) return done(`?error=${encodeURIComponent(fail)}`);
+  if (fail) {
+    // oauth-exchange logs its own refusals; a call that never got an answer
+    // from it (no payload.error) is logged here.
+    if (!payload.error) await log('error', `oauth-exchange: ${fail}`);
+    return done(`?error=${encodeURIComponent(fail)}`);
+  }
 
   // Meta tokens are per-Page, stash the list and let the user pick one.
   if (flow.provider === 'facebook') {
+    await log('pick', payload.pages?.length ? `${payload.pages.length} pages` : 'no pages listed');
     if (!payload.pages?.length) {
-      return done(`?error=${encodeURIComponent('No Facebook Pages found on that account.')}`);
+      // A Page owned through a Business Portfolio does not appear in
+      // /me/accounts without business_management. Keep the user token for ten
+      // minutes so the Channels page can fetch that Page by its direct id.
+      const pick: PickState = {
+        workspace_id: flow.workspace_id,
+        nonce: flow.nonce,
+        pages: [],
+        ...(payload.user_token ? { user_token: payload.user_token } : {}),
+        ...(payload.meta_user_id ? { meta_user_id: payload.meta_user_id } : {}),
+      };
+      return done('?connect=facebook&manual=1', fitPick(pick));
     }
     const pick: PickState = {
       workspace_id: flow.workspace_id,
       nonce: flow.nonce,
       pages: payload.pages,
+      ...(payload.user_token ? { user_token: payload.user_token } : {}),
       ...(payload.meta_user_id ? { meta_user_id: payload.meta_user_id } : {}),
     };
     return done('?connect=facebook', fitPick(pick));
@@ -167,8 +198,10 @@ export async function GET(req: Request) {
   if (flow.provider === 'gmb') {
     const gg = payload as ExchangePayload & { locations?: { name: string; title: string }[] };
     if (!payload.access_token || !Array.isArray(gg.locations)) {
+      await log('error', 'Google returned no token or locations');
       return done(`?error=${encodeURIComponent('Google hid the login, try connecting again.')}`);
     }
+    await log('pick', `${gg.locations.length} locations`);
     const pick: PickState = {
       workspace_id: flow.workspace_id,
       nonce: flow.nonce,
@@ -184,6 +217,7 @@ export async function GET(req: Request) {
   }
 
   if (!payload.access_token || !payload.external_id) {
+    await log('error', 'exchange returned no token or account id');
     return done(`?error=${encodeURIComponent('The provider hid the account, try again.')}`);
   }
 
@@ -234,7 +268,12 @@ export async function GET(req: Request) {
       refresh_expires_at: payload.refresh_expires_at,
     },
   });
-  if (impErr) return done(`?error=${encodeURIComponent((await edgeDetail(impErr)) ?? impErr.message)}`);
+  if (impErr) {
+    // import-channel-token logs its own refusals (they carry a detail).
+    const detail = await edgeDetail(impErr);
+    if (!detail) await log('error', `import-channel-token: ${impErr.message}`);
+    return done(`?error=${encodeURIComponent(detail ?? impErr.message)}`);
+  }
   return done(`?connected=${flow.provider}`);
 }
 

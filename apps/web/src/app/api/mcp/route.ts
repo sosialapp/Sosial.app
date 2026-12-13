@@ -70,6 +70,16 @@ export async function POST(req: Request) {
     .maybeSingle();
   const role = (mem as { role?: string } | null)?.role ?? 'member';
 
+  // OAuth connections (the Claude/ChatGPT connector) ask the signed-in user to
+  // approve each gated action in Sosial. A pasted MCP key keeps the token
+  // round-trip so headless automations still work.
+  const { data: grant } = await admin
+    .from('oauth_grants')
+    .select('id')
+    .eq('key_id', ctx.keyId)
+    .maybeSingle();
+  const approvalMode = Boolean(grant);
+
   // p173: other teams this key may work on (tools take an optional team_id).
   // Old keys with no creator stay on their own team.
   let teams: TeamRef[] = [{ id: ctx.workspaceId, name: 'This team', role, home: true }];
@@ -92,6 +102,8 @@ export async function POST(req: Request) {
     role,
     scopes,
     teams,
+    approvalMode,
+    origin: publicOrigin(req),
   });
 
   const transport = new WebStandardStreamableHTTPServerTransport({

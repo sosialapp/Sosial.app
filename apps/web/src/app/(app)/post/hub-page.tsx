@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import CreateHub, { type BankTabData, type Tab } from '@/components/CreateHub';
 import { getEntitlement } from '@/lib/billing/entitlement';
-import { BANK_ITEM_LIMITS, BANK_LIMITS, countItems, listBanks, listFolders, listItems } from '@/lib/contentBank';
+import { BANK_ITEM_LIMITS, BANK_LEARN_WEEKLY, BANK_LIMITS, countItems, listBanks, listFolders, listItems } from '@/lib/contentBank';
 import { fetchLiveChannels, fetchPosts } from '@/lib/posts';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
@@ -45,6 +45,7 @@ async function readBank(sb: Sb, workspaceId: string): Promise<BankTabData> {
     itemCount,
     itemLimit: BANK_ITEM_LIMITS[plan],
     bankLimit: BANK_LIMITS[plan],
+    learnWeekly: BANK_LEARN_WEEKLY[plan],
   };
 }
 

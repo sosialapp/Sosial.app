@@ -137,6 +137,7 @@ export function socialOf(url: string | null): string | null {
       'weixin.qq.com': 'wechat', 'u.wechat.com': 'wechat', 'wechat.com': 'wechat',
       'kuaishou.com': 'kuaishou', 'xiaohongshu.com': 'rednote', 'xhslink.com': 'rednote', 'rednote.com': 'rednote',
       'bilibili.com': 'bilibili', 'b23.tv': 'bilibili', 'qq.com': 'qq',
+      'apps.apple.com': 'appstore', 'itunes.apple.com': 'appstore', 'play.google.com': 'googleplay',
     };
     if (map[host]) return map[host];
     // Profiles on a subdomain: name.substack.com, blog.naver.com, space.bilibili.com, qm.qq.com…
@@ -157,6 +158,7 @@ const SOCIAL_NAMES: Record<string, string> = {
   vimeo: 'Vimeo', twitch: 'Twitch', snapchat: 'Snapchat', soundcloud: 'SoundCloud', applemusic: 'Apple Music',
   kick: 'Kick', medium: 'Medium', substack: 'Substack', weibo: 'Weibo', naver: 'Naver', kakaotalk: 'KakaoTalk',
   line: 'LINE', wechat: 'WeChat', kuaishou: 'Kuaishou', rednote: 'RedNote', bilibili: 'bilibili', qq: 'QQ',
+  appstore: 'App Store', googleplay: 'Google Play',
 };
 
 /**

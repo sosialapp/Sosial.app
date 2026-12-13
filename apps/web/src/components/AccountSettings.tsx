@@ -20,12 +20,14 @@ import {
   Compass,
   CreditCard,
   FileText,
+  Film,
   Flag,
   Image as ImageIcon,
   Camera,
   LogOut,
   KeyRound,
   Mail,
+  MessageCircle,
   Scale,
   Send,
   ShieldCheck,
@@ -70,7 +72,7 @@ interface TicketMessage {
   created_at: string;
 }
 
-const MAX_ATTACHMENTS = 3;
+const MAX_ATTACHMENTS = 5;
 const MAX_FILE_MB = 10;
 const TICKET_STATUSES: Record<string, { label: string; tone: string }> = {
   open: { label: 'stTicketOpen', tone: 'bg-[#FFF4DC] text-[#8a6116] dark:bg-[#332a15] dark:text-[#e8c877]' },
@@ -245,6 +247,13 @@ export default function AccountSettings({
   const [repFiles, setRepFiles] = useState<File[]>([]);
   const [myTickets, setMyTickets] = useState<UserReport[] | null>(null);
   const [thread, setThread] = useState<TicketMessage[]>([]);
+  /** Latest support reply on the open ticket, until the user opens it. */
+  const [supportUpdate, setSupportUpdate] = useState<{
+    ticketId: string;
+    messageId: string;
+    subject: string;
+    preview: string;
+  } | null>(null);
   const [tkReply, setTkReply] = useState('');
   const [tkBusy, setTkBusy] = useState(false);
   const [cloudInfo, setCloudInfo] = useState(false);
@@ -279,6 +288,63 @@ export default function AccountSettings({
     })();
     return () => { dead = true; };
   }, []);
+
+  /** A support reply on the open ticket, until this browser opens it. */
+  useEffect(() => {
+    let dead = false;
+    const check = async () => {
+      try {
+        const sb = createClient();
+        const { data: tickets } = await sb
+          .from('reports')
+          .select('id, subject, status')
+          .eq('user_id', userId)
+          .in('status', ['open', 'triaged'])
+          .order('updated_at', { ascending: false })
+          .limit(1);
+        const ticket = (tickets ?? [])[0] as { id?: string; subject?: string } | undefined;
+        if (!ticket?.id) {
+          if (!dead) setSupportUpdate(null);
+          return;
+        }
+        const { data: msgs } = await sb
+          .from('report_messages')
+          .select('id, author, body')
+          .eq('report_id', ticket.id)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        const m = (msgs ?? [])[0] as { id?: string; author?: string; body?: string } | undefined;
+        if (!m?.id || m.author !== 'support') {
+          if (!dead) setSupportUpdate(null);
+          return;
+        }
+        let seen: string | null = null;
+        try {
+          seen = localStorage.getItem(`sosial_support_seen_${ticket.id}`);
+        } catch { /* private mode: show it */ }
+        if (!dead) {
+          setSupportUpdate(
+            seen === m.id
+              ? null
+              : { ticketId: ticket.id, messageId: m.id, subject: ticket.subject ?? '', preview: m.body ?? '' },
+          );
+        }
+      } catch {
+        if (!dead) setSupportUpdate(null);
+      }
+    };
+    void check();
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void check();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      dead = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [userId]);
 
   /** Upload → compress server-side → refresh. */
   async function changeAvatar(file: File) {
@@ -481,15 +547,35 @@ export default function AccountSettings({
     }
   }
 
-  async function loadThread(reportId: string) {
-    try {
+  function openSupportUpdate() {
+    if (supportUpdate) {
+      try {
+        localStorage.setItem(`sosial_support_seen_${supportUpdate.ticketId}`, supportUpdate.messageId);
+      } catch { /* private mode */ }
+    }
+    setSupportUpdate(null);
+    setErr(null);
+    setNote(null);
+    setView('ticket');
+    void loadTickets();
+  }
+
+  async function loadThread(reportId: string) {    try {
       const sb = createClient();
       const { data } = await sb
         .from('report_messages')
         .select('id, author, body, created_at')
         .eq('report_id', reportId)
         .order('created_at', { ascending: true });
-      setThread((data ?? []) as TicketMessage[]);
+      const rows = (data ?? []) as TicketMessage[];
+      setThread(rows);
+      const last = rows[rows.length - 1];
+      if (last?.author === 'support') {
+        try {
+          localStorage.setItem(`sosial_support_seen_${reportId}`, last.id);
+        } catch { /* private mode */ }
+        setSupportUpdate((cur) => (cur?.ticketId === reportId ? null : cur));
+      }
     } catch {
       setThread([]);
     }
@@ -522,7 +608,7 @@ export default function AccountSettings({
         setErr(fill(t('asErrMaxShots'), { n: MAX_ATTACHMENTS }));
         break;
       }
-      if (!f.type.startsWith('image/')) {
+      if (!f.type.startsWith('image/') && !f.type.startsWith('video/')) {
         setErr(t('asErrShotsOnly'));
         continue;
       }
@@ -708,6 +794,30 @@ export default function AccountSettings({
               </div>
             </div>
           </Card>
+
+          {supportUpdate ? (
+            <div className="rounded-2xl border border-[#E9C766] bg-[#FDF3D7] p-4 text-[#1C1A14] sm:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#FFC62E]">
+                  <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold">{t('asSupportUpdateTitle')}</p>
+                  {supportUpdate.subject ? (
+                    <p className="truncate text-xs font-semibold text-[#1C1A14]/60">{supportUpdate.subject}</p>
+                  ) : null}
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#1C1A14]/70">{supportUpdate.preview}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openSupportUpdate}
+                  className="btn btn-primary btn-sm w-full shrink-0 sm:w-auto"
+                >
+                  {t('asSupportUpdateCta')}
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           <Section title={t('asSecAccount')}>
             <Row icon={<Bell aria-hidden="true" />} label={t('asRowNotif')} sub={t('asRowNotifSub')} onClick={() => setView('notif')} />
@@ -998,7 +1108,11 @@ export default function AccountSettings({
               <div className="flex flex-wrap gap-2">
                 {repFiles.map((f, i) => (
                   <span key={`${f.name}-${i}`} className="flex items-center gap-1.5 rounded-full border border-line bg-paper-dim px-2.5 py-1 text-[11px] font-bold text-soft">
-                    <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    {f.type.startsWith('video/') ? (
+                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
                     <span className="max-w-[140px] truncate">{f.name}</span>
                     <button
                       type="button"
@@ -1017,7 +1131,7 @@ export default function AccountSettings({
               {fill(t('asAttach'), { n: MAX_ATTACHMENTS, mb: MAX_FILE_MB })}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,video/*"
                 multiple
                 className="hidden"
                 onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}

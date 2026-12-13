@@ -4,6 +4,7 @@
  * Official endpoints:
  *   Posts:    GET  /<threads-user-id>/threads
  *   Replies:  GET  /<media-id>/replies
+ *   Ours:     GET  /<threads-user-id>/replies  (our replies on others' posts)
  *   Reply:    POST /<threads-user-id>/threads (reply_to_id) → threads_publish
  *   Docs:     https://developers.facebook.com/docs/threads
  *
@@ -24,6 +25,10 @@ const THREADS = 'https://graph.threads.net/v1.0';
 const MAX_REPLY = 500;
 /** How many comments per page may be expanded into their nested replies. */
 const MAX_NESTED_PARENTS = 10;
+/** How many of our newest replies on other people's posts are watched. */
+const MAX_OWN_REPLIES = 25;
+/** Shown above a thread that hangs off our reply on someone else's post. */
+export const OWN_REPLY_LABEL = 'Your reply: ';
 
 const selfCache = new Map<string, { username: string | null; at: number }>();
 const SELF_TTL_MS = 10 * 60 * 1000;
@@ -53,6 +58,40 @@ async function ownUsername(account: Account): Promise<string | null> {
   const username = seen ? seen.toLowerCase() : fallback;
   selfCache.set(account.externalId, { username, at: Date.now() });
   return username;
+}
+
+/**
+ * Our replies on other people's posts that got answers. Each one is swept
+ * like a post of our own (its `/replies` are the answers to us), so people
+ * answering a comment we left elsewhere land in Community too. Replies under
+ * our own posts are skipped: the post's own sweep already reads them.
+ * Best-effort: a failed read only means this sweep sees our posts alone.
+ */
+async function ownRepliesElsewhere(account: Account, ownPostIds: Set<string>) {
+  try {
+    const r = await httpJson({
+      url: withParams(`${THREADS}/${account.externalId}/replies`, {
+        fields: 'id,text,permalink,timestamp,has_replies,root_post',
+        limit: MAX_OWN_REPLIES,
+      }),
+      provider: 'threads',
+      headers: { Authorization: `Bearer ${account.token}` },
+    });
+    if (r.status !== 200 && r.status !== 201) return [];
+    return (Array.isArray(r.data?.data) ? r.data.data : [])
+      .filter((p: any) => p?.has_replies && !ownPostIds.has(String(p?.root_post?.id ?? '')))
+      .map((p: any) => ({
+        externalId: String(p.id),
+        commentCount: 1,
+        url: p?.permalink ?? null,
+        text: previewText(`${OWN_REPLY_LABEL}${typeof p?.text === 'string' ? p.text : ''}`),
+        thumbnail: null,
+        postedAt: isoDate(p?.timestamp),
+        mediaKind: 'text',
+      }));
+  } catch {
+    return [];
+  }
 }
 
 function noMessaging(): never {
@@ -143,7 +182,7 @@ export const threads: InboxAdapter = {
     });
     const r = await httpJson({ url, provider: 'threads', headers: { Authorization: `Bearer ${account.token}` } });
     if (r.status !== 200 && r.status !== 201) throw threadsError('Threads posts', r.data, r.status);
-    return (r.data?.data ?? []).map((p: any) => ({
+    const posts = (r.data?.data ?? []).map((p: any) => ({
       externalId: String(p.id),
       commentCount: p?.has_replies ? 1 : 0,
       url: p?.permalink ?? null,
@@ -153,6 +192,7 @@ export const threads: InboxAdapter = {
       postedAt: isoDate(p?.timestamp),
       mediaKind: mediaKind(p?.media_type),
     }));
+    return posts.concat(await ownRepliesElsewhere(account, new Set(posts.map((p: any) => p.externalId))));
   },
 
   async replyToComment(account, commentId, content): Promise<SendResult> {

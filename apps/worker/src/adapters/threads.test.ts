@@ -109,7 +109,7 @@ describe('threads adapter', () => {
   });
 
   it('enumerates own threads with the post context the inbox shows', async () => {
-    stubRoutes(() => [{
+    stubRoutes((url) => url.includes('/900/replies') ? [{ data: [] }] : [{
       data: [
         {
           id: 'p1',
@@ -143,6 +143,56 @@ describe('threads adapter', () => {
         mediaKind: 'text',
       },
     ]);
+  });
+
+  it('also sweeps our answered replies on other people\'s posts', async () => {
+    const calls = stubRoutes((url) => {
+      if (url.includes('/900/replies')) {
+        return [{
+          data: [
+            // Answered, on someone else's post: swept.
+            {
+              id: 'r1', has_replies: true, text: 'Great tip, thanks',
+              permalink: 'https://www.threads.net/post/r1',
+              timestamp: '2026-12-12T09:00:00+0000', root_post: { id: 'theirs' },
+            },
+            // Nobody answered: skipped.
+            { id: 'r2', has_replies: false, text: 'Nice', root_post: { id: 'theirs2' } },
+            // Under our own post: that post's sweep already reads it.
+            { id: 'r3', has_replies: true, text: 'Thanks all', root_post: { id: 'p1' } },
+          ],
+        }];
+      }
+      return [{ data: [{ id: 'p1', has_replies: true, text: 'Launch day' }] }];
+    });
+    const own = await threads.listOwnPosts?.(account, 10);
+    expect(own?.map((p) => p.externalId)).toEqual(['p1', 'r1']);
+    expect(own?.[1]).toMatchObject({
+      commentCount: 1,
+      url: 'https://www.threads.net/post/r1',
+      text: 'Your reply: Great tip, thanks',
+      postedAt: '2026-12-12T09:00:00.000Z',
+    });
+    expect(calls.some((c) => c.url.includes('/900/replies'))).toBe(true);
+  });
+
+  it('keeps our own posts when the replies read fails', async () => {
+    stubRoutes((url) => url.includes('/900/replies')
+      ? [{ error: { message: 'nope' } }, 400]
+      : [{ data: [{ id: 'p1', has_replies: true }] }]);
+    const own = await threads.listOwnPosts?.(account, 10);
+    expect(own?.map((p) => p.externalId)).toEqual(['p1']);
+  });
+
+  it('roots answers to our reply at the top of its thread', async () => {
+    stubRoutes(() => [{
+      data: [{
+        id: 'a1', text: 'Glad it helped', username: 'fan',
+        timestamp: '2026-12-12T10:00:00+0000', replied_to: { id: 'r1' }, has_replies: false,
+      }],
+    }]);
+    const page = await threads.listComments(account, 'r1', null);
+    expect(page.items[0]).toMatchObject({ externalId: 'a1', parentExternalId: null, isOwn: false });
   });
 
   it('replies through a TEXT container with reply_to_id, then publishes', async () => {

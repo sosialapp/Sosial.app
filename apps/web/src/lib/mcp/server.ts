@@ -13,7 +13,7 @@ import type { TeamRef } from '@/lib/teamAccess';
  *   posts:read      get_post, get_scheduled_posts, resources
  *   posts:write     create_post (drafts), update_post
  *   posts:schedule  schedule_post, unschedule_post
- *   posts:delete    delete_post (off by default, do not grant to clients)
+ *   posts:delete    delete_post (off by default on MCP keys; OAuth grants it, with confirmation)
  *   channels:read   get_channels, get_channel_status
  *   media:read      get_media
  *   comments:read   list_comments
@@ -31,17 +31,65 @@ const SCOPE_ORDER = ['posts:read', 'posts:write', 'posts:schedule', 'posts:delet
 type Scope = (typeof SCOPE_ORDER)[number];
 
 /** Implied scopes: schedule ⇒ write ⇒ read (a scheduler must read). */
-function hasScope(granted: string[], needed: Scope): boolean {
-  if (!granted.includes(needed)) return false;
-  const implies: Partial<Record<Scope, Scope[]>> = {
-    'posts:schedule': ['posts:write'],
-    'posts:write': ['posts:read'],
-    'comments:write': ['comments:read'],
+const IMPLIES: Partial<Record<Scope, Scope[]>> = {
+  'posts:schedule': ['posts:write', 'posts:read'],
+  'posts:write': ['posts:read'],
+  'comments:write': ['comments:read'],
+  'bank:write': ['bank:read'],
+};
+
+export function hasScope(granted: string[], needed: Scope): boolean {
+  if (granted.includes(needed)) return true;
+  return Object.entries(IMPLIES).some(([s, implied]) => granted.includes(s) && implied.includes(needed));
+}
+
+/**
+ * What each tool does, for clients and directory reviewers (Claude, ChatGPT):
+ * a human title plus the MCP hints, all set explicitly on every tool.
+ *   readOnly     changes nothing in Sosial or on any network
+ *   destructive  overwrites or removes something the user made
+ *   idempotent   repeating the same call has no further effect
+ *   openWorld    reaches social networks or reads content from the public
+ * Typed against McpTools so a new tool cannot ship without its entry.
+ */
+type Hints = { title: string; readOnly: boolean; destructive: boolean; idempotent: boolean; openWorld: boolean };
+const RO = (title: string, openWorld = false): Hints => ({ title, readOnly: true, destructive: false, idempotent: true, openWorld });
+export const TOOL_HINTS: Record<keyof McpTools | 'list_teams', Hints> = {
+  list_teams: RO('List teams'),
+  create_post: { title: 'Create post', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  update_post: { title: 'Edit post', readOnly: false, destructive: true, idempotent: true, openWorld: true },
+  schedule_post: { title: 'Schedule post', readOnly: false, destructive: false, idempotent: true, openWorld: true },
+  unschedule_post: { title: 'Unschedule post', readOnly: false, destructive: false, idempotent: true, openWorld: false },
+  delete_post: { title: 'Delete post', readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  get_post: RO('Get post'),
+  get_scheduled_posts: RO('List scheduled posts'),
+  get_channels: RO('List channels'),
+  get_channel_status: RO('Check channel status'),
+  get_media: RO('Browse media'),
+  list_comments: RO('List comments', true),
+  reply_to_comment: { title: 'Reply to comment', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  list_design_templates: RO('List design templates'),
+  create_design: { title: 'Create design', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  post_design: { title: 'Post design', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  render_design: RO('Render design'),
+  list_content_banks: RO('List content banks'),
+  search_content_bank: RO('Search content bank'),
+  read_content_bank: RO('Read content bank'),
+  add_to_content_bank: { title: 'Add to content bank', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+};
+
+function toolMeta(name: keyof typeof TOOL_HINTS) {
+  const h = TOOL_HINTS[name];
+  return {
+    title: h.title,
+    annotations: {
+      title: h.title,
+      readOnlyHint: h.readOnly,
+      destructiveHint: h.destructive,
+      idempotentHint: h.idempotent,
+      openWorldHint: h.openWorld,
+    },
   };
-  for (const [s, implied] of Object.entries(implies)) {
-    if (implied.includes(needed) && granted.includes(s)) return true;
-  }
-  return true;
 }
 
 export function buildMcpServer(ctx: {
@@ -54,6 +102,10 @@ export function buildMcpServer(ctx: {
   scopes: string[];
   /** Teams this connection may reach (default team first). */
   teams?: TeamRef[];
+  /** OAuth connections require approval in Sosial before gated actions run. */
+  approvalMode?: boolean;
+  /** Public origin for approval links (e.g. https://example.com). */
+  origin?: string;
 }): { server: McpServer; tools: McpTools } {
   const tools = createMcpTools(ctx);
   const server = new McpServer({ name: 'sosial', version: '1.0.0' });
@@ -81,6 +133,7 @@ export function buildMcpServer(ctx: {
   server.registerTool(
     'list_teams',
     {
+      ...toolMeta('list_teams'),
       description:
         'List the Sosial teams (workspaces) this connection may work on, with your role in each. ' +
         (multi ? 'Pass a team id as team_id on any other tool to act on that team.' : 'This connection works on one team only.'),
@@ -109,9 +162,13 @@ export function buildMcpServer(ctx: {
       def.shape instanceof z.ZodObject
         ? (def.shape.shape as Record<string, z.ZodTypeAny>)
         : (def.shape as Record<string, z.ZodTypeAny>);
+    // A tool this connection can never call is not listed (a key made with
+    // fewer permissions), so clients and reviewers only see what works.
+    if (!hasScope(ctx.scopes, def.scope)) return;
     server.registerTool(
       name,
       {
+        ...toolMeta(name),
         description: `[${def.scope}] ${def.summaryText}`,
         inputSchema: multi ? { ...rawShape, team_id: teamIdArg } : rawShape,
       },

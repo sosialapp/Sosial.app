@@ -53,6 +53,11 @@ import {
 
 /* ------------------------------- schemas ------------------------------- */
 
+/** Same field on every gated tool: it is the user's approval, not the agent's. */
+const CONFIRM_DESC =
+  'From a prior confirmation_required response: the approval_id after the user taps Approve in Sosial ' +
+  '(OAuth connections), or the confirmation_token for an MCP key. Never send this unless the user explicitly approved this exact action.';
+
 const SearchBankShape = z.object({
   query: z.string().min(1).max(500).describe('What you are writing about, e.g. "shipping to Singapore" or "summer sale".'),
   bank_id: z.string().uuid().optional().describe('A bank id from list_content_banks. Default: the default bank.'),
@@ -96,7 +101,11 @@ const CreatePostShape = z.object({
   scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
   timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
-  confirm: z.string().optional().describe('confirmation_token from a prior confirmation_required response.'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
+});
+
+const RenderDesignShape = z.object({
+  design_id: z.string().min(1).max(80).describe('A design from create_design (design_id) or list_design_templates (saved_designs[].id).'),
 });
 
 const PostDesignShape = z.object({
@@ -107,11 +116,7 @@ const PostDesignShape = z.object({
   scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
   timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
-  confirm: z.string().optional().describe('confirmation_token from a prior confirmation_required response.'),
-});
-
-const RenderDesignShape = z.object({
-  design_id: z.string().min(1).max(80).describe('A design from create_design (design_id) or list_design_templates (saved_designs[].id).'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
 const UpdatePostShape = z.object({
@@ -121,14 +126,14 @@ const UpdatePostShape = z.object({
   scheduled_at: z.string().optional().describe('Move the schedule. Requires posts:schedule.'),
   timezone: z.string().optional(),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
-  confirm: z.string().optional(),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
 const ScheduleShape = z.object({
   post_id: z.string().uuid(),
   scheduled_at: z.string().describe('ISO 8601 datetime, at least 5 minutes in the future.'),
   timezone: z.string().optional(),
-  confirm: z.string().optional(),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
 const ListCommentsShape = z.object({
@@ -142,10 +147,10 @@ const ListCommentsShape = z.object({
 const ReplyCommentShape = z.object({
   comment_id: z.string().uuid().describe('The comment to answer (from list_comments).'),
   text: z.string().min(1).max(2000).describe('Reply body, 1-2000 characters. Public on the platform.'),
-  confirm: z.string().optional(),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
-const DesignBlockShape = z.discriminatedUnion('type', [
+const DesignBlockShape = z.union([
   z.object({ type: z.literal('free'), heading: z.string().max(120).optional(), lines: z.array(z.string().max(300)).min(1).max(5) }),
   z.object({ type: z.enum(['bullets', 'numbered']), heading: z.string().max(120).optional(), items: z.array(z.string().max(200)).min(1).max(6) }),
   z.object({
@@ -217,6 +222,27 @@ function targetChannels<T extends { id: string }>(channels: T[], ids: string[]):
   return channels.filter((c) => set.has(c.id));
 }
 
+/** Human labels for the channels an approval summary names. */
+function channelNames(
+  channels: { id: string; provider: ProviderKey; handle?: string | null; display_name?: string | null }[],
+  ids: string[],
+): string {
+  const chosen = targetChannels(channels, ids);
+  if (!chosen.length) return `${ids.length} channel(s)`;
+  return chosen
+    .map((c) => {
+      const label = providerMeta(c.provider).label;
+      const who = c.handle ? `@${String(c.handle).replace(/^@/, '')}` : c.display_name ?? '';
+      return who ? `${label} ${who}` : label;
+    })
+    .join(', ');
+}
+
+/** A long body as the user should see it on the approval page. */
+function preview(text: string, max = 1800): string {
+  return `${text.slice(0, max)}${text.length > max ? '\n… (truncated)' : ''}`;
+}
+
 /* -------------------------------- tools -------------------------------- */
 
 export function createMcpTools(opts: {
@@ -226,28 +252,50 @@ export function createMcpTools(opts: {
   userId: string;
   keyId: string;
   role: string;
+  /** OAuth connections need a real user approval; MCP keys use tokens. */
+  approvalMode?: boolean;
+  /** Public origin, for approval links. */
+  origin?: string;
 }) {
   const { sb, admin, workspaceId, userId, keyId, role } = opts;
-  const writeGuard = mcpConfirmGuard(admin, workspaceId, keyId);
+  const writeGuard = mcpConfirmGuard(admin, workspaceId, keyId, {
+    approval: opts.approvalMode === true,
+    origin: opts.origin,
+  });
   const rate = mcpRate(admin, keyId);
 
   const guard = async (
     tool: string,
     args: Record<string, unknown>,
-    opts2: { destructive?: boolean; write?: boolean; summary: () => Promise<string> | string },
+    opts2: { destructive?: boolean; write?: boolean; needsConfirmation?: boolean; summary: () => Promise<string> | string },
   ): Promise<{ blocked?: ReturnType<typeof fail> } & Record<string, unknown>> => {
     const r = rate.take(tool, opts2.write ? 'write' : 'read');
     if (!r.allowed) {
       await logTool(admin, keyId, workspaceId, userId, tool, 'rate_limited', 0);
       return { blocked: fail('rate_limited', `Rate limit reached. Retry after ${r.retryAfterSeconds}s.`) };
     }
-    // Only destructive or externally-visible calls need a confirmation
-    // round-trip; plain reads (and other harmless calls) execute straight away.
-    if (opts2.destructive !== true && opts2.write !== true) return {};
+    // Destructive or externally-visible calls need the user's approval. A
+    // plain draft is harmless, so `needsConfirmation` can override `write`.
+    const needsApproval =
+      opts2.needsConfirmation ?? (opts2.destructive === true || opts2.write === true);
+    if (!needsApproval) return {};
     const c = await writeGuard.check(tool, args, opts2.summary, opts2.destructive === true, (args as { confirm?: string }).confirm);
+    if (c.denied) {
+      await logTool(admin, keyId, workspaceId, userId, tool, 'denied', 0);
+      return { blocked: fail('forbidden', c.message ?? 'The user denied this action.') };
+    }
     if (c.required) {
       await logTool(admin, keyId, workspaceId, userId, tool, 'confirmation_required', 0);
-      return { blocked: fail('confirmation_required', c.message ?? 'Confirmation required.', { confirmation_token: c.token, summary: c.summary, expires_in: c.expiresIn }) };
+      const target = c.approvalId
+        ? { approval_id: c.approvalId, approval_url: c.approvalUrl }
+        : { confirmation_token: c.token };
+      return {
+        blocked: fail('confirmation_required', c.message ?? 'Confirmation required.', {
+          ...target,
+          summary: c.summary,
+          expires_in: c.expiresIn,
+        }),
+      };
     }
     return {};
   };
@@ -255,7 +303,7 @@ export function createMcpTools(opts: {
   const guardTyped = <A extends object>(
     tool: string,
     args: A,
-    opts2: { destructive?: boolean; write?: boolean; summary: () => Promise<string> | string },
+    opts2: { destructive?: boolean; write?: boolean; needsConfirmation?: boolean; summary: () => Promise<string> | string },
   ): Promise<{ blocked?: ReturnType<typeof fail> } & Record<string, unknown>> =>
     guard(tool, args as Record<string, unknown>, opts2);
 
@@ -285,13 +333,17 @@ export function createMcpTools(opts: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: CreatePostShape,
-      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list.',
+      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list. Drafts are created directly; scheduling requires the user’s approval in Sosial.',
       run: async (args: z.infer<typeof CreatePostShape>) => {
         const g = await guardTyped('create_post', args, {
           write: true,
-          summary: () => {
+          // A draft touches nothing public; scheduling or publishing does.
+          needsConfirmation: Boolean(args.scheduled_at),
+          summary: async () => {
             const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
-            return `${when ? 'Schedule' : 'Create'} a post on ${args.channel_ids.length} channel(s): “${args.content.slice(0, 80)}${args.content.length > 80 ? '…' : ''}-${when ? ` at ${when.local} (${when.zone})` : ''}`;
+            const channels = await fetchLiveChannels(admin, workspaceId);
+            const where = channelNames(channels, args.channel_ids);
+            return `${when ? 'Schedule' : 'Create'} a post on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}:\n\n${preview(args.content)}`;
           },
         });
         if (g.blocked) return g.blocked;
@@ -371,13 +423,20 @@ export function createMcpTools(opts: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: UpdatePostShape,
-      summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing.',
+      summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing. Requires the user’s approval in Sosial.',
       run: async (args: z.infer<typeof UpdatePostShape>) => {
         const g = await guardTyped('update_post', args, {
           write: true,
           summary: async () => {
             const { data: p } = await admin.from('posts').select('title, body, scheduled_at').eq('id', args.post_id).eq('workspace_id', workspaceId).maybeSingle();
-            return `Edit post “${(p as { title?: string } | null)?.title ?? (p as { body?: string } | null)?.body?.slice(0, 60) ?? args.post_id}-`;
+            const pp = p as { title?: string | null; body?: string | null } | null;
+            const name = pp?.title ?? pp?.body?.slice(0, 60) ?? args.post_id.slice(0, 8);
+            const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
+            const changes: string[] = [];
+            if (args.title) changes.push(`New title: “${args.title}”`);
+            if (args.content) changes.push(`New content:\n\n${preview(args.content)}`);
+            if (when) changes.push(`New time: ${when.local} (${when.zone})`);
+            return `Edit post “${name}”.\n\n${changes.join('\n\n') || 'No visible change.'}`;
           },
         });
         if (g.blocked) return g.blocked;
@@ -392,13 +451,16 @@ export function createMcpTools(opts: {
       scope: 'posts:schedule' as const,
       destructive: false,
       shape: ScheduleShape,
-      summaryText: 'Schedule an existing draft for publishing at the given time. It will go out to its channels at that time.',
+      summaryText: 'Schedule an existing draft for publishing at the given time. It will go out to its channels at that time. Requires the user’s approval in Sosial.',
       run: async (args: z.infer<typeof ScheduleShape>) => {
         const g = await guardTyped('schedule_post', args, {
           write: true,
-          summary: () => {
+          summary: async () => {
             const when = resolveTime(args.scheduled_at, args.timezone);
-            return `Schedule post ${args.post_id.slice(0, 8)}… for ${when?.local ?? args.scheduled_at} (${when?.zone ?? '?'})`;
+            const { data: p } = await admin.from('posts').select('title, body').eq('id', args.post_id).eq('workspace_id', workspaceId).maybeSingle();
+            const pp = p as { title?: string | null; body?: string | null } | null;
+            const name = pp?.title ?? pp?.body?.slice(0, 60) ?? args.post_id.slice(0, 8);
+            return `Schedule post “${name}” for ${when?.local ?? args.scheduled_at} (${when?.zone ?? '?'}).`;
           },
         });
         if (g.blocked) return g.blocked;
@@ -410,8 +472,8 @@ export function createMcpTools(opts: {
     unschedule_post: {
       scope: 'posts:schedule' as const,
       destructive: false,
-      shape: { post_id: z.string().uuid(), confirm: z.string().optional() },
-      summaryText: 'Return a scheduled post to draft status. It will stop being published.',
+      shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
+      summaryText: 'Return a scheduled post to draft status. It will stop being published. Requires the user’s approval in Sosial.',
       run: async (args: { post_id: string; confirm?: string }) => {
         const g = await guardTyped('unschedule_post', args, {
           destructive: true,
@@ -429,8 +491,8 @@ export function createMcpTools(opts: {
     delete_post: {
       scope: 'posts:delete' as const,
       destructive: true,
-      shape: { post_id: z.string().uuid(), confirm: z.string().optional() },
-      summaryText: 'Delete a post in this workspace. This permanently removes the post and its per-channel targets.',
+      shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
+      summaryText: 'Delete a post in this workspace. This permanently removes the post and its per-channel targets. Requires the user’s approval in Sosial.',
       run: async (args: { post_id: string; confirm?: string }) => {
         const g = await guardTyped('delete_post', args, {
           destructive: true,
@@ -596,7 +658,7 @@ export function createMcpTools(opts: {
       scope: 'comments:write' as const,
       destructive: true,
       shape: ReplyCommentShape,
-      summaryText: 'Post a public reply to a comment, as the connected channel. This is externally visible.',
+      summaryText: 'Post a public reply to a comment, as the connected channel. This is externally visible. Requires the user’s approval in Sosial.',
       run: async (args: z.infer<typeof ReplyCommentShape>) => {
         const g = await guardTyped('reply_to_comment', args, {
           destructive: true,
@@ -608,8 +670,9 @@ export function createMcpTools(opts: {
               .eq('id', args.comment_id)
               .eq('workspace_id', workspaceId)
               .maybeSingle();
-            const cm = c as { author_name?: string | null } | null;
-            return `Reply to ${cm?.author_name ?? 'a comment'}: \u201c${args.text.slice(0, 80)}${args.text.length > 80 ? '\u2026' : ''}\u201d`;
+            const cm = c as { author_name?: string | null; body?: string | null } | null;
+            const quote = cm?.body ? ` on “${cm.body.slice(0, 140)}${cm.body.length > 140 ? '…' : ''}”` : '';
+            return `Reply publicly to ${cm?.author_name ?? 'a comment'}${quote}:\n\n${preview(args.text, 1500)}`;
           },
         });
         if (g.blocked) return g.blocked;
@@ -797,13 +860,27 @@ export function createMcpTools(opts: {
       summaryText:
         'Turn a Studio design into a post: every card is rendered to an image exactly as the Studio draws it (full cards at the card size, rounded corners kept), ' +
         'and the images are attached in card order to a new post on the channels you list. Draft by default; scheduled when scheduled_at is given. ' +
-        'Takes about 5-20 s per design. Pass the same idempotency_key to retry safely.',
+        'Drafts are created directly; scheduling requires the user’s approval in Sosial. Takes about 5-20 s per design. Pass the same idempotency_key to retry safely.',
       run: async (args: z.infer<typeof PostDesignShape>) => {
         const g = await guardTyped('post_design', args, {
           write: true,
-          summary: () => {
+          // A draft design post touches nothing public; scheduling does.
+          needsConfirmation: Boolean(args.scheduled_at),
+          summary: async () => {
             const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
-            return `${when ? 'Schedule' : 'Create'} a post from design ${args.design_id} on ${args.channel_ids.length} channel(s)${when ? ` at ${when.local} (${when.zone})` : ''}`;
+            const { data: d } = await admin
+              .from('library_items')
+              .select('title')
+              .eq('workspace_id', workspaceId)
+              .eq('kind', 'project')
+              .eq('client_id', args.design_id)
+              .is('deleted_at', null)
+              .maybeSingle();
+            const name = (d as { title?: string | null } | null)?.title ?? args.design_id;
+            const channels = await fetchLiveChannels(admin, workspaceId);
+            const where = channelNames(channels, args.channel_ids);
+            const caption = args.content ? `\n\nCaption:\n${preview(args.content, 1500)}` : '';
+            return `${when ? 'Schedule' : 'Create'} a post from design “${name}” on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}.${caption}`;
           },
         });
         if (g.blocked) return g.blocked;

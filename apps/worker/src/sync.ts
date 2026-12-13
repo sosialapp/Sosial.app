@@ -20,6 +20,8 @@ import { instagramCommentExtras } from './adapters/instagram';
 import type { Account, InboxAdapter, NormalizedComment, OwnPost } from './adapters/types';
 import { ensureToken as ensureXToken } from './x';
 import { ensureToken as ensureYtToken } from './youtube';
+import { ensureToken as ensureLiToken } from './linkedin';
+import { liPostUrl } from './adapters/linkedin';
 import { ensureToken as ensureThreadsToken } from './threads';
 import { debug, info, warn } from './logger';
 import { reconnectMessage } from './channelAuth';
@@ -49,7 +51,7 @@ interface DbChannel {
     | null;
 }
 
-const UNIFIED_PROVIDERS = ['facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube', 'x'];
+const UNIFIED_PROVIDERS = ['facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube', 'linkedin', 'x'];
 
 async function loadChannel(channelId: string): Promise<DbChannel | null> {
   const rows = await rest<DbChannel[]>(
@@ -82,8 +84,9 @@ async function channelToken(c: DbChannel): Promise<string> {
   } as any);
   // Google access tokens last an hour, so comments/replies need the same
   // refresh treatment X gets; the old token is useless by the next sweep.
-  if (c.provider === 'youtube') return ensureYtToken({
-    target: { id: '', provider: 'youtube', caption: null, options: {}, status: 'inbox' },
+  // LinkedIn's ~60-day token refreshes the same way (rotating refresh token).
+  if (c.provider === 'youtube' || c.provider === 'linkedin') return (c.provider === 'linkedin' ? ensureLiToken : ensureYtToken)({
+    target: { id: '', provider: c.provider, caption: null, options: {}, status: 'inbox' },
     post: { id: '', title: '', body: '' },
     media: [],
     channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {} },
@@ -375,6 +378,11 @@ interface CommentTarget {
  * caption and a link. Failures are logged, never raised: the strip is
  * decoration and must not fail a comment sweep.
  */
+/** A link for posts the platform gave none for (LinkedIn publishes return a URN only). */
+function fallbackPostUrl(provider: string, id: string): string | null {
+  return provider === 'linkedin' ? liPostUrl(id) : null;
+}
+
 async function cachePostContext(
   channel: DbChannel,
   targets: CommentTarget[],
@@ -398,7 +406,7 @@ async function cachePostContext(
     rows.push({
       ...base,
       external_id: id,
-      url: p.url ?? t.remote_url ?? null,
+      url: p.url || t.remote_url || fallbackPostUrl(channel.provider, id),
       body: p.text ? p.text.slice(0, POST_CONTEXT_CHARS) : null,
       thumbnail: p.thumbnail ?? null,
       media_kind: p.mediaKind ?? null,
@@ -421,7 +429,7 @@ async function cachePostContext(
         rows.push({
           ...base,
           external_id: String(m.remote_id),
-          url: m.remote_url ?? null,
+          url: m.remote_url || fallbackPostUrl(channel.provider, String(m.remote_id)),
           body: caption ? caption.slice(0, POST_CONTEXT_CHARS) : null,
           thumbnail: null,
           media_kind: null,
@@ -611,6 +619,12 @@ export async function handleSyncComments(job: Job): Promise<void> {
     debug(`sync_comments channel ${channelId}: ${c.provider} comments permission missing, backing off`);
     return;
   }
+  // LinkedIn comments are read for Company Pages only (posting as the member
+  // has no comment scope): skip quietly, publishing is unaffected.
+  if (c.provider === 'linkedin' && !String(c.metadata?.liOrgId ?? '').trim()) {
+    debug(`sync_comments channel ${channelId}: linkedin posts as the member, no Page comments to read`);
+    return;
+  }
   const adapter = adapterFor(c.provider);
   const account = accountOf(c, await channelToken(c));
 
@@ -659,6 +673,7 @@ export async function handleSyncComments(job: Job): Promise<void> {
   // thread, which used up Instagram's hourly calls and YouTube's daily quota.
   const stored = await threadRows(c.id, [...remoteIds]);
   const covers = COUNT_COVERS_REPLIES.has(c.provider);
+  const onDemand = job.payload?.on_demand === true;
   const due = [...remoteIds].filter((id) => {
     const row = stored.get(id);
     return threadNeedsRead({
@@ -667,9 +682,10 @@ export async function handleSyncComments(job: Job): Promise<void> {
       syncedAt: row?.comments_synced_at ?? null,
       postedAt: postedAt.get(id) ?? row?.posted_at ?? null,
       countCoversReplies: covers,
+      onDemand,
     });
   });
-  debug(`sync_comments channel ${channelId}: ${remoteIds.size} threads, ${due.length} to read`);
+  debug(`sync_comments channel ${channelId}: ${remoteIds.size} threads, ${due.length} to read${onDemand ? ' (refresh)' : ''}`);
   if (!due.length) return;
 
   // What each thread is about, cached before the per-thread reads so a

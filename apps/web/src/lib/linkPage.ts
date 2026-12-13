@@ -8,6 +8,7 @@ import { cleanPageMotion, type PageMotion } from './linkMotion';
 import { blendHex, buildTokens, cleanTune, cssVars, isMaterial, MATERIALS, PILL, type DesignTokens, type Material, type Tune } from './linkDesign';
 import { cleanStickers, type Sticker } from './linkStickers';
 import { PARALLAX_SCENES } from './linkParallax';
+import { asciiStill } from './linkAscii';
 
 /**
  * Link pages (p184): a link-in-bio page per brand at <site>/@handle.
@@ -29,10 +30,10 @@ export { detectLink, embedFor, isShortSoundcloud, normalizeUrl, socialOf, type E
 export type ButtonStyle = Material;
 export type ButtonShape = 'square' | 'rounded' | 'pill';
 /** flat / gradient / image / video, or a pattern drawn in CSS (color = base, color2 = the pattern). */
-export type BgKind = 'flat' | 'gradient' | 'image' | 'video' | 'polka' | 'stripe' | 'waves' | 'zigzag' | 'grid' | 'liquid' | 'sand' | 'silk' | 'topo' | 'pixel' | 'tunnel' | 'meadow' | 'cyber' | 'quest' | 'deep_space' | 'haunted_forest' | 'neon_city' | 'sakura' | 'sunny_meadow';
+export type BgKind = 'flat' | 'gradient' | 'image' | 'video' | 'polka' | 'stripe' | 'waves' | 'zigzag' | 'grid' | 'liquid' | 'sand' | 'silk' | 'topo' | 'pixel' | 'tunnel' | 'ascii' | 'meadow' | 'cyber' | 'quest' | 'deep_space' | 'haunted_forest' | 'neon_city' | 'sakura' | 'sunny_meadow';
 export const BG_PATTERNS = ['polka', 'stripe', 'waves', 'zigzag'] as const;
 /** Backgrounds whose own point is movement: on by default, still frame where motion is off. */
-export const BG_ALIVE = ['waves', 'liquid', 'sand', 'silk', 'topo', 'pixel', 'tunnel', 'deep_space', 'haunted_forest', 'neon_city', 'sakura', 'sunny_meadow'] as const;
+export const BG_ALIVE = ['waves', 'liquid', 'sand', 'silk', 'topo', 'pixel', 'tunnel', 'ascii', 'deep_space', 'haunted_forest', 'neon_city', 'sakura', 'sunny_meadow'] as const;
 export const BG_KINDS: { value: BgKind; label: string }[] = [
   { value: 'flat', label: 'Flat colour' },
   { value: 'gradient', label: 'Gradient' },
@@ -48,6 +49,7 @@ export const BG_KINDS: { value: BgKind; label: string }[] = [
   { value: 'topo', label: 'Topographic' },
   { value: 'pixel', label: 'Pixel scene' },
   { value: 'tunnel', label: '3D grid' },
+  { value: 'ascii', label: 'ASCII' },
   { value: 'deep_space', label: 'Deep space' },
   { value: 'haunted_forest', label: 'Haunted forest' },
   { value: 'neon_city', label: 'Neon city' },
@@ -62,7 +64,15 @@ const ALL_BG_KINDS = new Set<BgKind>([...BG_KINDS.map((k) => k.value), ...HIDDEN
 export interface LinkAppearance {
   /** media_id: the background picture (kind 'image') or clip (kind 'video'). motion: the
    *  background follows the phone's tilt (mouse on desktop); on by default for aurora and liquid. */
-  bg?: { kind: BgKind; color: string; color2?: string; media_id?: string; motion?: boolean };
+  bg?: {
+    kind: BgKind;
+    color: string;
+    color2?: string;
+    /** ASCII only: a second ink that flows into color2 like the Liquid colours; unset = one ink. */
+    color3?: string;
+    media_id?: string;
+    motion?: boolean;
+  };
   button?: { style?: ButtonStyle; shape?: ButtonShape; color?: string; text?: string };
   font?: string;
   text?: string;
@@ -97,6 +107,8 @@ export interface LinkPage {
   layout?: PageLayout;
   /** Headline, location, cover and header layout (p189, lib/linkProfile). Missing = the plain header. */
   profile?: PageProfile;
+  /** The random code a form page is shared under, <site>/f/<code> (p242). Set by the database. */
+  form_code?: string;
 }
 
 export interface LinkBlock {
@@ -128,8 +140,11 @@ export interface LinkLatestPost {
   url: string;
 }
 
-/** Mirrors plan_limits.link_pages (p184); the database enforces it. CHANGE TOGETHER. */
-export const LINK_PAGE_LIMITS: Record<PlanKey, number | null> = { free: 1, solo: 1, team: 3, business: 10, ultimate: null };
+/** The page the editor opened last (its id), so the rail's sections stay on it. */
+export const LINK_PAGE_COOKIE = 'sosial_link_page';
+
+/** Mirrors plan_limits.link_pages (p224); the database enforces it. CHANGE TOGETHER. */
+export const LINK_PAGE_LIMITS: Record<PlanKey, number | null> = { free: 2, solo: 5, team: 15, business: 50, ultimate: null };
 /** How far back each plan's click stats go (days). */
 /** Layers (blocks) one link page can hold, the same on every plan. The
  *  database enforces it too (link_block_limit trigger, p197). */
@@ -140,6 +155,37 @@ export const LINK_STATS_DAYS: Record<PlanKey, number> = { free: 7, solo: 90, tea
 export const canHideBranding = (plan: PlanKey) => plan !== 'free';
 
 export const HANDLE_RE = /^[a-z0-9][a-z0-9_.]{1,28}[a-z0-9_]$/;
+
+/**
+ * A new form page's handle: nobody types or sees it (the form is shared at
+ * /f/<code>, p242), so it's random and says nothing about who made the form.
+ */
+export function randomFormHandle(): string {
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return `form_${Array.from(bytes, (b) => abc[b % abc.length]).join('')}`;
+}
+/** A form's link code, <site>/f/<code>: eight letters and digits (p242). */
+export const FORM_CODE_RE = /^[A-Za-z0-9]{8}$/;
+
+/**
+ * A new form's link code, made in the browser so the create dialog can show
+ * the real link before the form exists. The database keeps it when it's well
+ * formed and free, and makes its own otherwise (p245). Same alphabet as
+ * link_form_code(); bytes of 248 and up are skipped so every character is
+ * equally likely.
+ */
+export function randomFormCode(): string {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < 8) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b < 248 && out.length < 8) out += abc[b % abc.length];
+    }
+  }
+  return out;
+}
+
 /** Mirrors the reserved list in link_page_check (p184). */
 export const RESERVED_HANDLES = new Set([
   'admin', 'api', 'app', 'auth', 'billing', 'blog', 'compare', 'dashboard', 'docs', 'help', 'login',
@@ -147,13 +193,18 @@ export const RESERVED_HANDLES = new Set([
   'team', 'terms', 'www', 'mail', 'status', 'about', 'features', 'resources', 'answers', 'official', 'go',
 ]);
 
-/** Why a handle can't be used, or null when it can. */
-export function handleProblem(raw: string): string | null {
+/** Three-character names are the reserved short space (p224): Ultimate only. */
+export const SHORT_HANDLE_LENGTH = 3;
+
+/** Why a handle can't be used, or null when it can. `plan` gates short names;
+ *  callers without a plan pass nothing and the database decides. */
+export function handleProblem(raw: string, plan: PlanKey = 'ultimate'): string | null {
   const h = raw.trim().toLowerCase().replace(/^@/, '');
   if (h.length < 3) return 'Use at least 3 characters.';
   if (h.length > 30) return 'Use 30 characters or fewer.';
   if (!HANDLE_RE.test(h)) return 'Use letters, numbers, dots and underscores. Start with a letter or number.';
   if (RESERVED_HANDLES.has(h)) return 'That name is reserved. Try another.';
+  if (h.length === SHORT_HANDLE_LENGTH && plan !== 'ultimate') return 'Three-character names are reserved for Ultimate.';
   return null;
 }
 
@@ -420,8 +471,10 @@ function questScene(c1: string, c2: string): string {
  * CSS background for a kind and its two colours. Patterns are pure CSS (no
  * image files); 'image' is the colour here, the view layers the picture on top.
  */
-export function bgCss(kind: BgKind, c1: string, c2: string): string {
+export function bgCss(kind: BgKind, c1: string, c2: string, c3: string = c2): string {
   switch (kind) {
+    case 'ascii':
+      return `url("data:image/svg+xml,${encodeURIComponent(asciiStill(c1, c2, c3))}") center / cover no-repeat, ${c1}`;
     case 'gradient':
       return `linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`;
     case 'polka':
@@ -594,6 +647,8 @@ export interface ResolvedLook {
   bgColor: string;
   /** Gradient end, or the pattern's colour. */
   bgColor2: string;
+  /** The ASCII wallpaper's second ink (the first ink when it has one). */
+  bgColor3: string;
   /** Background picture (kind 'image'); the view layers its signed URL over `background`. */
   bgImageId: string | null;
   /** Background clip (kind 'video'); signed as `bg:<id>`, its still frame as `poster:<id>`. */
@@ -630,6 +685,7 @@ export function resolveLook(themeKey: string, appearance: LinkAppearance | null 
   const bgKind: BgKind = a.bg && ALL_BG_KINDS.has(a.bg.kind) ? a.bg.kind : themeKind;
   // Pattern colour: the user's, else the theme's, else the text colour faintly.
   const bgColor2 = hex(a.bg?.color2, t.bg2 ?? (bgKind === 'gradient' ? bgColor : `${fg}29`));
+  const bgColor3 = bgKind === 'ascii' ? hex(a.bg?.color3, bgColor2) : bgColor2;
   const bgMedia = a.bg?.media_id && UUID.test(a.bg.media_id) ? a.bg.media_id : null;
   const bgImageId = bgKind === 'image' ? bgMedia : null;
   const bgVideoId = bgKind === 'video' ? bgMedia : null;
@@ -652,10 +708,11 @@ export function resolveLook(themeKey: string, appearance: LinkAppearance | null 
   const b = tokens.button;
   const fx = cleanBgFx(a.bgFx);
   return {
-    background: bgCss(bgKind, bgColor, bgColor2),
+    background: bgCss(bgKind, bgColor, bgColor2, bgColor3),
     bgKind,
     bgColor,
     bgColor2,
+    bgColor3,
     bgImageId,
     bgVideoId,
     bgMotion: canMove(bgKind) && (a.bg?.motion ?? (BG_ALIVE as readonly BgKind[]).includes(bgKind)),
@@ -703,6 +760,7 @@ export function cleanAppearance(a: LinkAppearance): LinkAppearance {
       kind,
       color: a.bg.color,
       ...(kind !== 'flat' && !bgUsesMedia(kind) && a.bg.color2 && HEX.test(a.bg.color2) ? { color2: a.bg.color2 } : {}),
+      ...(kind === 'ascii' && a.bg.color3 && HEX.test(a.bg.color3) ? { color3: a.bg.color3 } : {}),
       ...(bgUsesMedia(kind) && a.bg.media_id && UUID.test(a.bg.media_id) ? { media_id: a.bg.media_id } : {}),
       ...(canMove(kind) && typeof a.bg.motion === 'boolean' ? { motion: a.bg.motion } : {}),
     };
@@ -753,6 +811,7 @@ export function linkWriteError(message: string | undefined, pageLimit?: number |
   if (m.includes('link_page_limit')) return pageLimit != null ? `Your plan includes ${pageLimit} link ${pageLimit === 1 ? 'page' : 'pages'}. Upgrade to add more.` : 'You can’t add more link pages on this plan.';
   if (m.includes('link_block_limit')) return `A page holds up to ${LINK_BLOCK_LIMIT} layers. Delete one to add another.`;
   if (m.includes('handle_reserved')) return 'That name is reserved. Try another.';
+  if (m.includes('handle_ultimate')) return 'Three-character names are reserved for Ultimate.';
   if (m.includes('handle_premium')) return 'That’s a premium handle. Buy it to use it.';
   if (m.includes('link_pages_handle_key') || m.includes('duplicate key')) return 'That name is taken. Try another.';
   if (m.includes('handle_check')) return 'Use 3–30 letters, numbers, dots or underscores.';

@@ -3,6 +3,7 @@ import type { BlockStyle } from './linkBlockStyle';
 import type { LinkBlock } from './linkPage';
 import { cleanSell, formatPrice, type ProductSell } from './linkSelling';
 import { detectLink, normalizeUrl } from './linkUrls';
+import { cleanFields, emptyForm, FORM_SUBMIT_MAX, FORM_THANKS_MAX, type FormField } from './linkForms';
 
 /**
  * The block registry (Sosial Pages phase 1, slice 3): what each kind of link
@@ -17,7 +18,7 @@ import { detectLink, normalizeUrl } from './linkUrls';
  * three have it. The database's kind list must match too (p185, p190-p192; tested).
  */
 
-export const BLOCK_KINDS = ['link', 'product', 'embed', 'header', 'social', 'faq', 'dropdown', 'flip', 'banner', 'video', 'collection', 'image'] as const;
+export const BLOCK_KINDS = ['link', 'product', 'embed', 'header', 'social', 'faq', 'dropdown', 'flip', 'banner', 'video', 'collection', 'image', 'form', 'map', 'countdown'] as const;
 export type LinkBlockKind = (typeof BLOCK_KINDS)[number];
 
 export type FlipSide = 'text' | 'image';
@@ -62,6 +63,156 @@ export const SHOP_LAYOUTS = [
 ] as const;
 export type ShopLayout = (typeof SHOP_LAYOUTS)[number]['value'];
 export const SHOP_CTA_MAX = 20;
+
+/**
+ * Countdown (p209): how the timer looks. Every style draws with the page's
+ * own cards, buttons, accent and fonts, so it follows the theme.
+ */
+export const COUNTDOWN_STYLES = [
+  { value: 'cards', label: 'Tiles', hint: 'Each number on its own card' },
+  { value: 'flip', label: 'Flip clock', hint: 'Split tiles like a flip clock' },
+  { value: 'ring', label: 'Rings', hint: 'Numbers inside rings that empty' },
+  { value: 'minimal', label: 'Big numbers', hint: 'Large numbers, no boxes' },
+  { value: 'pill', label: 'Button', hint: 'One line in a button' },
+  { value: 'bold', label: 'Spotlight', hint: 'A block in your accent colour' },
+] as const;
+export type CountdownStyle = (typeof COUNTDOWN_STYLES)[number]['value'];
+export const COUNTDOWN_DONE_MAX = 120;
+
+/**
+ * Where on the page a countdown shows (data.spot). No spot = in the links,
+ * in the list's order like any block. The others take it out of the links:
+ *
+ *   top     the very top, above everything (top banners too)
+ *   banner  with the banners pinned above the name, in the list's order
+ *   below   under the name, bio and icons, just above the links
+ *   bottom  under the links, at the end of the page
+ */
+export const COUNTDOWN_SPOTS = [
+  { value: 'top', label: 'Top of page', hint: 'Above everything, top banners too' },
+  { value: 'banner', label: 'Top banner', hint: 'With the banners pinned above your name' },
+  { value: 'below', label: 'Below the header', hint: 'Under your name and bio, above the links' },
+  { value: 'links', label: 'In your links', hint: 'Among your links, in the list’s order' },
+  { value: 'bottom', label: 'Bottom of page', hint: 'Under your links, at the end' },
+] as const;
+export type PageSpot = (typeof COUNTDOWN_SPOTS)[number]['value'];
+export type CountdownSpot = Exclude<PageSpot, 'links'>;
+
+/** Where a block shows on the page: a pinned banner in the top banners, a countdown where it was put, the rest in the links. */
+export function blockSpot(b: Pick<LinkBlock, 'kind' | 'data'>): PageSpot {
+  if (b.kind === 'banner') return b.data?.pin === 'top' ? 'banner' : 'links';
+  if (b.kind === 'countdown') return COUNTDOWN_SPOTS.find((x) => x.value !== 'links' && x.value === b.data?.spot)?.value ?? 'links';
+  return 'links';
+}
+
+/** Time left split into days, hours, minutes and seconds (all 0 once it's over). */
+export function countdownParts(ms: number): { d: number; h: number; m: number; s: number } {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  return { d: Math.floor(t / 86400), h: Math.floor((t % 86400) / 3600), m: Math.floor((t % 3600) / 60), s: t % 60 };
+}
+
+/** A countdown end, cleaned: a real time after 2020 and at most three years ahead, else undefined. */
+export function cleanEnds(v: unknown): string | undefined {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && t > Date.UTC(2020, 0, 1) && t < Date.now() + COUNTDOWN_MAX_MS ? new Date(t).toISOString() : undefined;
+}
+
+/** Map (p208): the shapes a map can take, and how close it starts. */
+export const MAP_ASPECTS = [
+  { value: '16:9', label: 'Wide', css: '16 / 9' },
+  { value: '4:3', label: 'Classic', css: '4 / 3' },
+  { value: '1:1', label: 'Square', css: '1 / 1' },
+] as const;
+export type MapAspect = (typeof MAP_ASPECTS)[number]['value'];
+export const MAP_ZOOM_DEFAULT = 15;
+export const MAP_PLACE_MAX = 300;
+
+/**
+ * Google Maps' keyless embed for a place (an address, a business name or
+ * "lat,lng"): the same map Google shows when you share "Embed a map".
+ */
+export function mapEmbedSrc(place: string, zoom = MAP_ZOOM_DEFAULT, satellite = false): string {
+  const z = Math.min(21, Math.max(1, Math.round(zoom)));
+  return `https://www.google.com/maps?q=${encodeURIComponent(place)}&z=${z}&t=${satellite ? 'k' : 'm'}&output=embed`;
+}
+
+/** The map's Directions button (p234): its words, its own colour and how see-through it is. */
+export const MAP_GO_MAX = 24;
+export const MAP_GO_ALPHA_MIN = 20;
+const GO_HEX = /^#[0-9a-f]{6}$/i;
+
+/** Keeps only valid button settings: words up to MAP_GO_MAX, a #RRGGBB colour, opacity 20-95 (100 is the default, not stored). */
+export function cleanMapGo(d: { goText?: unknown; goColor?: unknown; goAlpha?: unknown } | null | undefined): { goText?: string; goColor?: string; goAlpha?: number } {
+  const out: { goText?: string; goColor?: string; goAlpha?: number } = {};
+  const text = typeof d?.goText === 'string' ? d.goText.replace(/\s+/g, ' ').trim().slice(0, MAP_GO_MAX) : '';
+  if (text) out.goText = text;
+  if (typeof d?.goColor === 'string' && GO_HEX.test(d.goColor)) out.goColor = d.goColor.toUpperCase();
+  const a = Math.round(Number(d?.goAlpha) / 5) * 5;
+  if (Number.isFinite(a) && a >= MAP_GO_ALPHA_MIN && a < 100) out.goAlpha = a;
+  return out;
+}
+
+/** Black or white, whichever reads better on a #RRGGBB colour. */
+export function inkOn(hex: string): '#111111' | '#FFFFFF' {
+  const ch = (i: number) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
+  return 1.05 / (l + 0.05) >= (l + 0.05) / 0.0556 ? '#FFFFFF' : '#111111';
+}
+
+/**
+ * How the Directions button looks: `text` null = the default word, `color`
+ * null = the page accent (with its own ink), `alpha` 20-100 (the fill only,
+ * so the words stay crisp).
+ */
+export function mapGoLook(d: { goText?: unknown; goColor?: unknown; goAlpha?: unknown } | null | undefined): { text: string | null; color: string | null; ink: string | null; alpha: number } {
+  const c = cleanMapGo(d);
+  return { text: c.goText ?? null, color: c.goColor ?? null, ink: c.goColor ? inkOn(c.goColor) : null, alpha: c.goAlpha ?? 100 };
+}
+
+/** Directions to a place in Google Maps (the app on phones). */
+export function mapDirectionsUrl(place: string): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}`;
+}
+
+/** The place on Google Maps (the app on phones). */
+export function mapPlaceUrl(place: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+}
+
+/** A short Google Maps share link (maps.app.goo.gl/…, goo.gl/maps/…), which only the server can expand. */
+export function isShortMapsLink(raw: string | null | undefined): boolean {
+  const t = (raw ?? '').trim();
+  if (!t) return false;
+  try {
+    const u = new URL(/^https?:/i.test(t) ? t : `https://${t}`);
+    const host = u.hostname.toLowerCase();
+    return (host === 'maps.app.goo.gl' && /^\/[A-Za-z0-9_-]{4,60}\/?$/.test(u.pathname)) || (host === 'goo.gl' && /^\/maps\/[A-Za-z0-9_-]{4,60}\/?$/.test(u.pathname));
+  } catch {
+    return false;
+  }
+}
+
+/** Pull the place out of a pasted Google Maps link ("…/maps/place/Pavilion+KL/@3.14,101.71,17z"), or the text itself. */
+export function placeFromInput(input: string): string {
+  const t = input.trim();
+  if (!/^https?:\/\//i.test(t)) return t;
+  try {
+    const u = new URL(t);
+    if (!/(^|\.)google\.[a-z.]+$/i.test(u.hostname) && !/^maps\.app\.goo\.gl$/i.test(u.hostname)) return t;
+    const q = u.searchParams.get('q') || u.searchParams.get('query') || u.searchParams.get('destination');
+    if (q) return q;
+    const place = /\/maps\/(?:place|search)\/([^/@]+)/.exec(u.pathname)?.[1];
+    if (place) return decodeURIComponent(place.replace(/\+/g, ' '));
+    const at = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(u.pathname)?.slice(1, 3);
+    if (at) return at.join(',');
+  } catch {
+    /* not a link after all */
+  }
+  return t;
+}
 
 /** A price as written ("RM49.90", "1.299,00 €") as a number, or null. */
 export function priceNumber(text: string | undefined | null): number | null {
@@ -114,6 +265,26 @@ export interface LinkBlockData {
   email?: string;
   /** product: sold right on the page (Stripe checkout) instead of through a buy link (p200). */
   sell?: ProductSell;
+  /** form: its questions, the button's words and the thank-you message (lib/linkForms, p208). */
+  fields?: FormField[];
+  submit?: string;
+  thanks?: string;
+  /** countdown: its style, the message when it's over (or hide it then); `ends`, `cta` as for a banner. */
+  timer?: CountdownStyle;
+  done?: string;
+  after?: 'hide';
+  /** countdown: where on the page it shows (COUNTDOWN_SPOTS); none = in the links. */
+  spot?: CountdownSpot;
+  /** map: the place, how close it starts, satellite view, its shape, and whether to show a directions button. */
+  place?: string;
+  zoom?: number;
+  sat?: true;
+  shape?: MapAspect;
+  directions?: true;
+  /** map: the Directions button's words, colour and opacity (mapGoLook). */
+  goText?: string;
+  goColor?: string;
+  goAlpha?: number;
 }
 
 export const BLOCK_ITEMS_MAX = 20;
@@ -172,6 +343,13 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const plain = (label: string, o: Partial<BlockDef> = {}): BlockDef => ({
   label, zone: 'body', url: true, titleError: null, clicks: true, empty: none, clean: none, grid: {}, ...o,
 });
+
+/** A picture's size in pixels when both are sane (photos and form banners keep their shape). */
+function mediaSize(d: LinkBlockData): Pick<LinkBlockData, 'media_width' | 'media_height'> {
+  const w = Math.floor(Number(d.media_width));
+  const h = Math.floor(Number(d.media_height));
+  return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 && w <= 20000 && h <= 20000 ? { media_width: w, media_height: h } : {};
+}
 
 export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
   link: plain('Link', { titleError: 'Give the button a title.', grid: { w: 1, h: 1 } }),
@@ -281,8 +459,8 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
       const out: LinkBlockData = { look: d.look === 'image' ? 'image' : 'text' };
       const cta = str(d.cta, BANNER_CTA_MAX);
       if (cta) out.cta = cta;
-      const ends = typeof d.ends === 'string' ? Date.parse(d.ends) : NaN;
-      if (Number.isFinite(ends) && ends > Date.UTC(2020, 0, 1) && ends < Date.now() + COUNTDOWN_MAX_MS) out.ends = new Date(ends).toISOString();
+      const ends = cleanEnds(d.ends);
+      if (ends) out.ends = ends;
       if (BANNER_TAGS.some((t) => t.value === d.tag)) out.tag = d.tag as BannerTag;
       if (d.pin === 'top') out.pin = 'top';
       return out;
@@ -320,16 +498,7 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
     titleError: null,
     clicks: true,
     empty: none,
-    clean: (d) => {
-      const out: LinkBlockData = {};
-      const w = Math.floor(Number(d.media_width));
-      const h = Math.floor(Number(d.media_height));
-      if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 && w <= 20000 && h <= 20000) {
-        out.media_width = w;
-        out.media_height = h;
-      }
-      return out;
-    },
+    clean: (d) => ({ ...mediaSize(d) }),
     check: (d) => (d.media_id ? null : 'Pick a photo from your device.'),
     summary: () => '',
   },
@@ -363,6 +532,85 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
     },
     check: (_d, data) => (data.items?.length ? null : 'Add at least one item with its name and link.'),
     summary: (b) => `${count(b.data?.items?.length ?? 0, 'item', 'items')} · ${(SHOP_LAYOUTS.find((l) => l.value === b.data?.shop)?.label ?? 'Grid').toLowerCase()}`,
+  },
+
+  form: {
+    label: 'Form',
+    zone: 'body',
+    // Questions need the room: the whole row.
+    grid: {},
+    url: false,
+    titleError: null,
+    clicks: false,
+    empty: emptyForm,
+    clean: (d) => {
+      const out: LinkBlockData = { fields: cleanFields(d.fields) };
+      const submit = str(d.submit, FORM_SUBMIT_MAX);
+      if (submit) out.submit = submit;
+      const thanks = str(d.thanks, FORM_THANKS_MAX);
+      if (thanks) out.thanks = thanks;
+      // The banner's own shape, so it shows whole (not cropped).
+      return { ...out, ...mediaSize(d) };
+    },
+    check: (_d, data) => (data.fields?.length ? null : 'Add at least one question.'),
+    summary: (b) => count(b.data?.fields?.length ?? 0, 'question', 'questions'),
+  },
+
+  map: {
+    label: 'Map',
+    zone: 'body',
+    grid: {},
+    url: false,
+    titleError: null,
+    clicks: false,
+    empty: () => ({ place: '', zoom: MAP_ZOOM_DEFAULT, shape: '16:9', directions: true }),
+    clean: (d) => {
+      const zoom = Math.round(Number(d.zoom));
+      const out: LinkBlockData = {
+        place: placeFromInput(str(d.place, 2000)).slice(0, MAP_PLACE_MAX),
+        zoom: Number.isFinite(zoom) && zoom >= 1 && zoom <= 21 ? zoom : MAP_ZOOM_DEFAULT,
+        shape: MAP_ASPECTS.find((a) => a.value === d.shape)?.value ?? '16:9',
+      };
+      if (d.sat === true) out.sat = true;
+      if (d.directions === true) Object.assign(out, { directions: true }, cleanMapGo(d));
+      return out;
+    },
+    check: (_d, data) =>
+      !data.place ? 'Type an address or a place name.' : isShortMapsLink(data.place) ? 'That short link couldn’t be read. Type the address instead.' : null,
+    summary: (b) => b.data?.place ?? '',
+  },
+
+  countdown: {
+    label: 'Countdown',
+    zone: 'body',
+    grid: {},
+    // An optional link: a button under the timer (tracked like any click).
+    url: 'optional',
+    titleError: null,
+    clicks: true,
+    // A week from now, on the hour, so a new one is ready to tweak.
+    empty: () => ({ ends: new Date(Math.ceil((Date.now() + 7 * 864e5) / 36e5) * 36e5).toISOString(), timer: 'cards' }),
+    clean: (d) => {
+      const out: LinkBlockData = { timer: COUNTDOWN_STYLES.find((x) => x.value === d.timer)?.value ?? 'cards' };
+      const ends = cleanEnds(d.ends);
+      if (ends) out.ends = ends;
+      const done = str(d.done, COUNTDOWN_DONE_MAX);
+      if (done) out.done = done;
+      if (d.after === 'hide') out.after = 'hide';
+      const cta = str(d.cta, BANNER_CTA_MAX);
+      if (cta) out.cta = cta;
+      const spot = blockSpot({ kind: 'countdown', data: d });
+      if (spot !== 'links') out.spot = spot;
+      return out;
+    },
+    check: (_d, data) => (data.ends ? null : 'Pick when the countdown ends.'),
+    summary: (b) => {
+      const style = COUNTDOWN_STYLES.find((x) => x.value === b.data?.timer)?.label ?? 'Tiles';
+      const t = b.data?.ends ? new Date(b.data.ends) : null;
+      const spot = blockSpot(b);
+      const where = spot === 'links' ? '' : ` · ${COUNTDOWN_SPOTS.find((x) => x.value === spot)?.label.toLowerCase()}`;
+      return (t ? `${style} · ends ${t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : style) + where;
+    },
   },
 };
 

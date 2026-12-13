@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { bgCss } from '@/lib/linkPage';
-import { backgroundHeld, lowPower, scrollFrame, watchTilt } from '@/components/linkTilt';
+import { backgroundHeld, lowPower, scrollBusy, scrollFrame, watchTilt } from '@/components/linkTilt';
 
 /** Pixels shaded per frame at most (the costly pass): the light is soft, so a small buffer scaled up looks the same. */
 const SHADE_BUDGET = 120_000;
@@ -476,9 +476,10 @@ export default function LinkLiquidBackground({
     });
 
     let running = false;
+    // Resizing a canvas clears it to black: paint the new size in the same
+    // frame (waiting for the next loop tick showed a black flash).
     const sizer = new ResizeObserver(() => {
-      if (!size()) return;
-      if (still || !running) draw();
+      if (size()) draw();
     });
     sizer.observe(cv);
     undo.push(() => sizer.disconnect());
@@ -571,8 +572,9 @@ export default function LinkLiquidBackground({
       let last = 0;
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
-        // A dialog covers it: keep the last frame (time stands still too).
-        if (backgroundHeld()) {
+        // A dialog covers it, or the page is scrolling over it: keep the last
+        // frame (time stands still too, so it resumes without a jump).
+        if (backgroundHeld() || scrollBusy()) {
           last = 0;
           return;
         }

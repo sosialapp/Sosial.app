@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Download, Link2, QrCode, Share, X } from 'lucide-react';
+import { Check, Download, Link2, MapPin, QrCode, Share, X } from 'lucide-react';
 import { BrandIcon, brandColor } from '@/components/BrandIcon';
 import SosialBolt from '@/components/SosialBolt';
 import { holdBackground } from '@/components/linkTilt';
@@ -41,6 +41,7 @@ export default function LinkQrWheel({
   accentFg,
   branded = true,
   compact = false,
+  autoOpen = false,
 }: {
   items: QrItem[];
   handle: string;
@@ -52,6 +53,8 @@ export default function LinkQrWheel({
   /** The page shows Sosial branding: the page slice wears the bolt. */
   branded?: boolean;
   compact?: boolean;
+  /** Open at once: the corner button (LinkQrCorner) loads this on its first tap. */
+  autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(0);
@@ -68,18 +71,27 @@ export default function LinkQrWheel({
   const n = items.length;
   const item = items[Math.min(sel, n - 1)];
   const logoOn = !!look?.logo;
-  const layers = useMemo(() => (item ? qrSoftLayers(item.url, 7, logoOn) : null), [item, logoOn]);
+  const layers = useMemo(() => (open && item ? qrSoftLayers(item.url, 7, logoOn) : null), [open, item, logoOn]);
   const qr = useMemo(() => (layers ? { d: layers.eyes + layers.rings.join(''), n: layers.n } : null), [layers]);
   const paintOf = useCallback(
     (it: QrItem) => {
       const b = qrBrand(it);
-      return qrPaint(look, b ? brandColor(b) : null, accent, accentFg);
+      return qrPaint(look, b ? brandColor(b) : null, accent, accentFg, it.id);
     },
     [look, accent, accentFg],
   );
   const paint = item ? paintOf(item) : null;
-  const logo = useMemo(() => (item && paint && logoOn ? qrLogoMarkup(item, paint.code, branded) : null), [item, paint?.code, logoOn, branded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const logo = useMemo(() => (open && item && paint && logoOn ? qrLogoMarkup(item, paint.code, branded) : null), [open, item, paint?.code, logoOn, branded]); // eslint-disable-line react-hooks/exhaustive-deps
   const caption = look?.caption ?? 'bottom';
+
+  const show = useCallback(() => {
+    setHost(triggerRef.current?.closest('.lp-root') as HTMLElement | null);
+    setSel(0);
+    setOpen(true);
+  }, []);
+  useEffect(() => {
+    if (autoOpen) show();
+  }, [autoOpen, show]);
 
   const close = useCallback(() => {
     setClosing(true);
@@ -306,6 +318,8 @@ export default function LinkQrWheel({
                     <BrandIcon provider={brand} mono className="h-6 w-6" />
                   ) : it.id === 'page' && branded ? (
                     <SosialBolt className="lp-qr-bolt h-5 w-auto" />
+                  ) : it.map ? (
+                    <MapPin className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
                   ) : (
                     <Link2 className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
                   )}
@@ -337,11 +351,7 @@ export default function LinkQrWheel({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => {
-          setHost(triggerRef.current?.closest('.lp-root') as HTMLElement | null);
-          setSel(0);
-          setOpen(true);
-        }}
+        onClick={show}
         aria-label="Show QR code"
         aria-haspopup="dialog"
         title="QR code"

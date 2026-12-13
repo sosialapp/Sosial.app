@@ -61,6 +61,9 @@ export default async function AutomationsPage() {
       .from('connected_channels')
       .select('id,provider,handle,display_name,status,metadata')
       .eq('workspace_id', ctx.workspace.id)
+      // Revoked rows stay for history/audit, but they can no longer reply, so
+      // they must not appear in the automation channel picker.
+      .neq('status', 'revoked')
       .in('provider', REPLY_PROVIDERS)
       .order('provider'),
     sb

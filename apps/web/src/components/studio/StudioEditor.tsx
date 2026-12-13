@@ -828,11 +828,12 @@ export default function StudioEditor({
           </div>
         </div>
 
-        {/* sheet, on lg the inner column is absolute, so it adds no height of
-            its own: the row is as tall as the canvas column and the panel
-            scrolls between the tabs and the tip pinned at the canvas bottom. */}
-        <div className="relative min-w-0">
-          <div className="flex max-h-[560px] min-h-0 flex-col lg:absolute lg:inset-0 lg:max-h-none">
+        {/* sheet, on lg the panel has its own height (near the full window,
+            never under 640px) instead of following the canvas, so a short
+            canvas no longer leaves a cramped panel to scroll. A taller canvas
+            (story size) stretches the panel to match it. */}
+        <div className="relative min-w-0 lg:flex lg:flex-col">
+          <div className="flex max-h-[560px] min-h-0 flex-col lg:h-[max(640px,calc(100dvh-8rem))] lg:max-h-none lg:grow">
           <div className="flex border-b border-line px-2">
             {STEPS.map((t, i) => (
               <button

@@ -5,8 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
-  Box, ChartColumn, Check, ChevronDown, ChevronRight, ChevronUp, Copy, ExternalLink, Eye, EyeOff, Film, GripVertical, History, Image, ImagePlus, Layers, LayoutGrid, Link2, Loader2, MonitorSmartphone, PaintBucket, Palette, Pencil, Plus, Redo2, Settings2,
-  Smartphone, Smile, Sparkles, Trash2, Type, Undo2, UserRound, Users, X, ShoppingBag,
+  Box, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, Eye, EyeOff, Film, GripVertical, History, Image, ImagePlus, Layers, LayoutGrid, Link2, ListChecks, Loader2, MonitorSmartphone, PaintBucket, Palette, Pencil, Plus, Redo2, Settings2,
+  Smartphone, Smile, Sparkles, Trash2, Type, Undo2, UserRound, Users, X, ShoppingBag, QrCode,
 } from '@/components/icons';
 import { Shuffle, Zap } from 'lucide-react';
 import { AddPanel, GroupLabel, Kebab, NavRow, PanelHead, SettingRow, Switch, Toast } from '@/components/linkEditor/parts';
@@ -20,7 +20,7 @@ import { uploadMedia } from '@/lib/mediaUpload';
 import { shrinkImage } from '@/lib/contentBankMedia';
 import { recentMedia, signPaths, type LibraryMedia } from '@/lib/contentBank';
 import {
-  BG_KINDS, BG_ALIVE, BG_VIDEO_MAX_BYTES, bgCss, bgUsesMedia, BUTTON_SHAPES, canMove, BUTTON_STYLES, cleanAppearance, ctr, detectLink, embedFor, isShortSoundcloud, FONT_GROUPS, fontHref, FONTS, handleProblem, socialOf, LINK_BLOCK_LIMIT, linkWriteError, moveTo, normalizeHandle, resolveLook, THEMES,
+  BG_KINDS, BG_ALIVE, BG_VIDEO_MAX_BYTES, bgCss, LINK_PAGE_COOKIE, bgUsesMedia, BUTTON_SHAPES, canMove, BUTTON_STYLES, cleanAppearance, ctr, detectLink, embedFor, isShortSoundcloud, FONT_GROUPS, fontHref, FONTS, handleProblem, socialOf, LINK_BLOCK_LIMIT, linkWriteError, moveTo, normalizeHandle, resolveLook, THEMES,
   type ButtonShape, type ButtonStyle, type LinkAppearance, type FlipSide, type LinkBlock, type LinkBlockData, type LinkBlockKind, type LinkLatestPost, type LinkPage,
 } from '@/lib/linkPage';
 import {
@@ -28,15 +28,17 @@ import {
   type BlockDraft, type PageStats, type ReleaseInfo,
 } from '@/lib/linkPageClient';
 import { EditHistory } from '@/lib/editHistory';
+import type { PlanKey } from '@/lib/billing/plans';
 import { currentStyle, STYLES } from '@/lib/linkStyles';
 import { BLUR, cleanBgFx, DESKTOP_BG_KINDS, OVERLAY, type BgDesktop } from '@/lib/linkBackground';
 import { isParallaxBg } from '@/lib/linkParallax';
 import { cleanPageMotion, EASES, ENTRANCES, INTENSITY, type PageMotion } from '@/lib/linkMotion';
-import { BRAND_ICONS, cleanBlockStyle, isStylable, LUCIDE_ICONS, type BlockIcon, type BlockStyle, type IconSide, type IconSize } from '@/lib/linkBlockStyle';
+import { BRAND_ICONS, cleanBlockStyle, isStylable, LUCIDE_ICONS, type BlockIcon, type BlockStyle, type Corners, type IconSide, type IconSize } from '@/lib/linkBlockStyle';
 import { LUCIDE } from '@/components/linkBlocks/icons';
 import { draftKey } from '@/lib/linkPageDoc';
-import { cleanProfile, isBigHeader, PROFILE_MAX, type PageProfile } from '@/lib/linkProfile';
-import { QR_KINDS, QR_MAX, QR_PAGE, QR_TEXT_MAX, qrOrder, type QrLook } from '@/lib/linkQr';
+import { cleanProfile, isBigHeader, isFormPage, pagePath, PROFILE_MAX, SHARE_MAX, SHARE_SIZE, type PageProfile } from '@/lib/linkProfile';
+import { fieldMediaIds } from '@/lib/linkForms';
+import { QR_KINDS, QR_MAX, QR_PAGE, QR_TEXT_MAX, qrOrder, qrUrlOf, type QrLook } from '@/lib/linkQr';
 import { socialOf as socialOfUrl } from '@/lib/linkUrls';
 import { badgeText, PROVIDER_NAMES, verifiedAccounts, type Identity } from '@/lib/linkVerify';
 import { formatPrice, premiumMessage, readPremiumInfo, type PremiumInfo } from '@/lib/premiumHandles';
@@ -46,25 +48,26 @@ import { analyticsCsv, countryName, EMPTY_ANALYTICS, fillDays, readAnalytics, ty
 import LinkTemplatePreview from '@/components/LinkTemplatePreview';
 import { BLOCK_EDITORS, BLOCK_ICONS } from '@/components/linkBlocks/editors';
 import LinkGetPaid from '@/components/LinkGetPaid';
-import { BLOCK_KINDS, BLOCKS, blockSummary, blockTab as blockTabOf, clickTarget } from '@/lib/linkBlocks';
+import LinkFormResponses, { PageFormResponses } from '@/components/LinkFormResponses';
+import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab as blockTabOf, clickTarget } from '@/lib/linkBlocks';
 import { cellSize, cleanBlockLayout, cleanPageLayout, GRID_COLS, PHONE_COLS, resolveLayout, resolveShopLayout, ROW, type BlockHeight, type BlockWidth, type LayoutMode, type PageTab, type PhoneCols, type TabLayout } from '@/lib/linkLayout';
 import { cleanTune, MATERIALS, PILL, TUNE, type DesignTokens, type Material, type TextAlign, type Tune } from '@/lib/linkDesign';
 import { dropIndex, rowShift } from '@/lib/linkDrag';
 import HoverPicker from '@/components/linkEditor/HoverPicker';
 
 /** The rail's views; Design opens its pages one at a time (designSub). */
-type View = 'content' | 'add' | 'shop' | 'socials' | 'header' | 'design' | 'motion' | 'insights' | 'settings';
+type View = 'content' | 'add' | 'shop' | 'socials' | 'header' | 'qr' | 'design' | 'motion' | 'insights' | 'settings';
 /** The sections the rail opens in Profile link mode (components/Dock). */
 const RAIL_VIEWS: View[] = ['content', 'shop', 'design', 'insights', 'settings'];
 const railView = (v: string | null): View => (RAIL_VIEWS.includes(v as View) ? (v as View) : 'content');
 /** The rail section a view sits under: Header, Socials and Add are the Page; Motion is Design. */
 const railOf = (v: View): View => (RAIL_VIEWS.includes(v) ? v : v === 'motion' ? 'design' : 'content');
 type DesignSub = 'theme' | 'wallpaper' | 'buttons' | 'text' | 'layout' | 'stickers' | 'footer';
-type BlockTab = 'details' | 'style' | 'insights';
+type BlockTab = 'details' | 'style' | 'insights' | 'responses';
 /** Inside the editor's panel, cards drop their own white box (the panel is the box). */
 const FlatCards = createContext(false);
 /** What the media picker is choosing for. */
-type PickTarget = 'avatar' | 'block' | 'block2' | 'icon' | 'bg' | 'bgvideo' | 'bgdesktop' | 'cover' | 'item';
+type PickTarget = 'avatar' | 'block' | 'block2' | 'icon' | 'bg' | 'bgvideo' | 'bgdesktop' | 'cover' | 'item' | 'share' | 'question';
 const VIDEO_CAP_MB = Math.round(BG_VIDEO_MAX_BYTES / 1024 / 1024);
 const tooBig = () => new Error(`Videos must be under ${VIDEO_CAP_MB} MB. A short clip (10–30 seconds) works best; put longer ones on YouTube and add them as a player.`);
 
@@ -127,7 +130,9 @@ function ColorField({ id, label, value, onChange }: { id: string; label: string;
 export default function LinkPageEditor({
   workspaceId,
   initialPages,
+  initialPageId,
   initialBlocks,
+  plan,
   pageLimit,
   statsDays,
   canHideBranding,
@@ -137,7 +142,11 @@ export default function LinkPageEditor({
 }: {
   workspaceId: string;
   initialPages: LinkPage[];
+  /** The page to open (the route picks it); missing = the first. */
+  initialPageId?: string | null;
   initialBlocks: LinkBlock[];
+  /** Gates the reserved three-character names (Ultimate) in this editor. */
+  plan: PlanKey;
   pageLimit: number | null;
   statsDays: number;
   canHideBranding: boolean;
@@ -148,7 +157,7 @@ export default function LinkPageEditor({
   siteUrl: string;
 }) {
   const [pages, setPages] = useState<LinkPage[]>(() => initialPages.map((p) => ({ ...p, appearance: p.appearance ?? {} })));
-  const [pageId, setPageId] = useState<string | null>(initialPages[0]?.id ?? null);
+  const [pageId, setPageId] = useState<string | null>(initialPageId ?? initialPages[0]?.id ?? null);
   const [blocks, setBlocks] = useState<LinkBlock[]>(() => initialBlocks.slice().sort((a, b) => a.position - b.position));
   /** The page's two zones: the icon row (one merged block in the list) and the body. */
   const socials = blocks.filter((b) => BLOCKS[b.kind].zone === 'icons');
@@ -166,10 +175,18 @@ export default function LinkPageEditor({
   }, [urlView]);
   useEffect(() => {
     const rail = railOf(view);
-    if (rail === urlView) return;
-    window.history.replaceState(null, '', rail === 'content' ? '/link-page' : `/link-page?view=${rail}`);
+    // Other parameters (?template=, ?handle=) are read and cleared by their own effects.
+    const q = new URLSearchParams(window.location.search);
+    if (pageId) q.set('page', pageId);
+    else q.delete('page');
+    if (rail !== 'content') q.set('view', rail);
+    else q.delete('view');
+    const next = `/link-page/edit${q.size ? `?${q}` : ''}`;
+    if (window.location.pathname + window.location.search !== next) window.history.replaceState(null, '', next);
+    // The rail's links carry no page: remember this one for them.
+    if (pageId) document.cookie = `${LINK_PAGE_COOKIE}=${pageId}; path=/; max-age=31536000; samesite=lax`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+  }, [view, pageId]);
   const [designSub, setDesignSub] = useState<DesignSub | null>(null);
   const [blockTab, setBlockTab] = useState<BlockTab>('details');
   /** Phones show the panel or the preview. */
@@ -184,6 +201,38 @@ export default function LinkPageEditor({
   const closeAdd = useCallback(() => setView('content'), []);
   /** The sticker showing its resize/rotate handle, if one is picked. */
   const [selectedSticker, setSelectedSticker] = useState<number | null>(null);
+  /** GIPHY stickers: trending first, then whatever the box searches for. */
+  const [gifQuery, setGifQuery] = useState('');
+  const [gifResults, setGifResults] = useState<{ id: string; url: string; preview: string; title: string }[]>([]);
+  const [gifBusy, setGifBusy] = useState(false);
+  const [gifError, setGifError] = useState<string | null>(null);
+  useEffect(() => {
+    if (designSub !== 'stickers') return;
+    let dead = false;
+    const t = setTimeout(() => {
+      void (async () => {
+        setGifBusy(true);
+        setGifError(null);
+        try {
+          const { data, error } = await (await sb()).functions.invoke('giphy', { body: { q: gifQuery.trim() } });
+          if (dead) return;
+          if (error) throw new Error(error.message);
+          const body = data as { stickers?: typeof gifResults; error?: string };
+          if (body?.error) setGifError(body.error);
+          setGifResults(body?.stickers ?? []);
+        } catch (e) {
+          if (dead) return;
+          setGifResults([]);
+          setGifError(e instanceof Error ? e.message : 'Could not load GIPHY.');
+        } finally {
+          if (!dead) setGifBusy(false);
+        }
+      })();
+    }, gifQuery ? 350 : 0);
+    return () => { dead = true; clearTimeout(t); };
+    // sb is a stable loader; the query and the open panel decide the request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gifQuery, designSub]);
   /** "Added ..." across the top after a block joins the page. */
   const [toast, setToast] = useState<string | null>(null);
   /** The "selling is on paid plans" note, shown instead of adding a shop block on Free. */
@@ -213,6 +262,8 @@ export default function LinkPageEditor({
   const [pickFor, setPickFor] = useState<PickTarget | null>(null);
   /** Which product in a collection the picker is choosing a photo for. */
   const pickItem = useRef(0);
+  /** Which form question the picker is choosing a picture or clip for. */
+  const pickQuestion = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   /** The Add panel's "Upload from device" input (a new photo block). */
   const addPhotoRef = useRef<HTMLInputElement>(null);
@@ -231,9 +282,12 @@ export default function LinkPageEditor({
     if (Object.keys(next).length) setImages((x) => ({ ...x, ...next }));
   };
   useEffect(() => {
-    const fullIds = new Set(blocks.filter((b) => b.kind === 'image' && b.media_id).map((b) => b.media_id!));
+    // Form questions' pictures show the width of the form, like photo blocks.
+    const questionPics = blocks.flatMap((b) => (b.kind === 'form' ? fieldMediaIds(b.data?.fields).images : []));
+    const fullIds = new Set([...blocks.filter((b) => b.kind === 'image' && b.media_id).map((b) => b.media_id!), ...questionPics]);
     const ids = [
       page?.avatar_media_id,
+      ...questionPics,
       ...blocks.flatMap((b) => [b.media_id, b.media2_id, b.style?.icon?.kind === 'image' ? b.style.icon.media_id : null, ...(b.data?.items ?? []).map((it) => it.media_id)]),
     ].filter((x): x is string => !!x && !images[x]);
     if (!ids.length) return;
@@ -299,6 +353,20 @@ export default function LinkPageEditor({
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coverId]);
+  // The share preview's picture (p229), signed full size as og:<id>, like the public page's metadata.
+  const shareMediaId = page ? cleanProfile(page.profile).share?.media_id ?? null : null;
+  useEffect(() => {
+    if (!shareMediaId || images[`og:${shareMediaId}`]) return;
+    void (async () => {
+      const c = await sb();
+      const { data } = await c.from('media_assets').select('storage_path').eq('workspace_id', workspaceId).eq('id', shareMediaId).maybeSingle();
+      const path = (data as { storage_path: string } | null)?.storage_path;
+      if (!path) return;
+      const url = (await signPaths(c, [path]).catch(() => new Map<string, string>())).get(path);
+      if (url) setImages((x) => ({ ...x, [`og:${shareMediaId}`]: url }));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shareMediaId]);
   // A hero, poster or blob header shows the profile picture large: signed full size as avatar:<id>, like the public page.
   const bigAvatarId = page && isBigHeader(cleanProfile(page.profile).header) ? page.avatar_media_id ?? null : null;
   useEffect(() => {
@@ -319,8 +387,9 @@ export default function LinkPageEditor({
       setLibrary(null);
       // A cover can be a picture or a clip.
       const clip = target === 'bgvideo' || (target === 'block' && draftRef.current?.kind === 'video');
-      const want = (kind: string) => (target === 'cover' ? kind === 'image' || kind === 'video' : kind === (clip ? 'video' : 'image'));
-      const list = (await recentMedia(await sb(), workspaceId, clip || target === 'cover' ? 40 : 18)).filter((m) => want(m.kind));
+      const either = target === 'cover' || target === 'question';
+      const want = (kind: string) => (either ? kind === 'image' || kind === 'video' : kind === (clip ? 'video' : 'image'));
+      const list = (await recentMedia(await sb(), workspaceId, clip || either ? 40 : 18)).filter((m) => want(m.kind));
       setLibrary(list);
       await signIds(list);
     });
@@ -329,17 +398,18 @@ export default function LinkPageEditor({
     setLibrary(null);
   };
   const usePicked = (mediaId: string, bytes?: number | null, kind?: string) => {
-    if ((pickFor === 'bgvideo' || pickingClip || (pickFor === 'cover' && kind === 'video')) && bytes && bytes > BG_VIDEO_MAX_BYTES) return setErr(tooBig().message);
+    if ((pickFor === 'bgvideo' || pickingClip || ((pickFor === 'cover' || pickFor === 'question') && kind === 'video')) && bytes && bytes > BG_VIDEO_MAX_BYTES) return setErr(tooBig().message);
     if (pickFor === 'cover' && page) {
       // A cover is the Banner layout: it takes the place of a hero, poster or blob header.
       const header = cleanProfile(page.profile).header === 'side' ? 'side' : undefined;
       void savePage({ profile: cleanProfile({ ...page.profile, header, cover: { kind: kind === 'video' ? 'video' : 'image', media_id: mediaId } }) });
     }
     if (pickFor === 'avatar') void savePage({ avatar_media_id: mediaId });
+    if (pickFor === 'share' && page) void savePage({ profile: cleanProfile({ ...page.profile, share: { ...cleanProfile(page.profile).share, media_id: mediaId } }) });
     if (pickFor === 'block') {
       // A photo block keeps the picture's shape so it can reserve its space.
       const cur = draftRef.current;
-      if (cur?.kind === 'image') {
+      if (cur?.kind === 'image' || cur?.kind === 'form') {
         const picked = library?.find((m) => m.id === mediaId);
         const dims = picked?.width && picked.height ? { media_width: picked.width, media_height: picked.height } : {};
         editDraft({ media_id: mediaId, data: { ...cur.data, ...dims } });
@@ -348,6 +418,12 @@ export default function LinkPageEditor({
       }
     }
     if (pickFor === 'block2') editDraft({ media2_id: mediaId });
+    // A form question's picture or clip.
+    if (pickFor === 'question' && draftRef.current?.kind === 'form') {
+      const d = draftRef.current.data ?? {};
+      const media = { id: mediaId, kind: kind === 'video' ? ('video' as const) : ('image' as const) };
+      editDraft({ data: { ...d, fields: (d.fields ?? []).map((f, j) => (j === pickQuestion.current ? { ...f, media } : f)) } });
+    }
     // A product's photo inside a collection.
     if (pickFor === 'item' && draftRef.current) {
       const d = draftRef.current.data ?? {};
@@ -378,7 +454,7 @@ export default function LinkPageEditor({
     if (fileRef.current) fileRef.current.value = '';
     if (!file) return;
     void act(async () => {
-      if (pickFor === 'bgvideo' || pickingClip || (pickFor === 'cover' && file.type.startsWith('video/'))) {
+      if (pickFor === 'bgvideo' || pickingClip || ((pickFor === 'cover' || pickFor === 'question') && file.type.startsWith('video/'))) {
         if (!file.type.startsWith('video/')) throw new Error('Pick a video file.');
         if (file.size > BG_VIDEO_MAX_BYTES) throw tooBig();
         const up = await uploadMedia(await sb(), workspaceId, file, 'video', undefined, undefined, { videoPoster: true });
@@ -420,11 +496,11 @@ export default function LinkPageEditor({
 
   /* -------------------------------------------------------------- page */
   const [claim, setClaim] = useState('');
-  const claimProblem = claim ? handleProblem(claim) : null;
+  const claimProblem = claim ? handleProblem(claim, plan) : null;
   const createFirst = () =>
     act(async () => {
       const h = normalizeHandle(claim);
-      const problem = handleProblem(h);
+      const problem = handleProblem(h, plan);
       if (problem) throw new Error(problem);
       const p = await createPage(await sb(), workspaceId, h, '', pageLimit);
       setPages((l) => [...l, { ...p, appearance: p.appearance ?? {} }]);
@@ -592,13 +668,17 @@ export default function LinkPageEditor({
   const [handle, setHandle] = useState(page?.handle ?? '');
   const [headline, setHeadline] = useState(page?.profile?.headline ?? '');
   const [place, setPlace] = useState(page?.profile?.location ?? '');
+  const [shareTitle, setShareTitle] = useState(page?.profile?.share?.title ?? '');
+  const [shareDesc, setShareDesc] = useState(page?.profile?.share?.desc ?? '');
   useEffect(() => {
     setTitle(page?.title ?? '');
     setBio(page?.bio ?? '');
     setHandle(page?.handle ?? '');
     setHeadline(page?.profile?.headline ?? '');
     setPlace(page?.profile?.location ?? '');
-  }, [page?.id, page?.title, page?.bio, page?.handle, page?.profile?.headline, page?.profile?.location]);
+    setShareTitle(page?.profile?.share?.title ?? '');
+    setShareDesc(page?.profile?.share?.desc ?? '');
+  }, [page?.id, page?.title, page?.bio, page?.handle, page?.profile?.headline, page?.profile?.location, page?.profile?.share?.title, page?.profile?.share?.desc]);
   /* The verified-owner badge (lib/linkVerify, p193): the plan and the checked accounts. */
   const [badgeStatus, setBadgeStatus] = useState<{ paid: boolean; accounts: Identity[] } | null>(null);
   const [badgeChecking, setBadgeChecking] = useState(false);
@@ -754,7 +834,7 @@ export default function LinkPageEditor({
     if (!page) return;
     const h = normalizeHandle(handle);
     if (h === page.handle) return;
-    const problem = handleProblem(h);
+    const problem = handleProblem(h, plan);
     if (problem) return setErr(problem);
     // A premium handle that isn't this workspace's: the box below offers it instead.
     if (premium && premium.handle === h && premium.state !== 'yours') return;
@@ -788,7 +868,7 @@ export default function LinkPageEditor({
   /** The picker is choosing a video block's clip. */
   const pickingClip = pickFor === 'block' && draft?.kind === 'video';
   // Video blocks: the clip full size (clip:<id>) and its still frame, like the public page.
-  const clipIds = [...new Set([...blocks, ...(draft ? [draft] : [])].filter((b) => b.kind === 'video' && b.media_id).map((b) => b.media_id!))];
+  const clipIds = [...new Set([...blocks, ...(draft ? [draft] : [])].flatMap((b) => (b.kind === 'video' && b.media_id ? [b.media_id] : b.kind === 'form' ? fieldMediaIds(b.data?.fields).videos : [])))];
   const clipKey = clipIds.filter((x) => !images[`clip:${x}`]).join();
   useEffect(() => {
     if (!clipKey) return;
@@ -1012,8 +1092,8 @@ export default function LinkPageEditor({
     });
   // Keyboard: Ctrl/⌘+Z, Ctrl/⌘+Shift+Z or Ctrl+Y, Esc to close a block. Typing
   // in a field keeps the browser's own undo for that field.
-  const keysRef = useRef({ runHistory, select, view, designSub, hasDraft: !!draft, addFromUrl });
-  keysRef.current = { runHistory, select, view, designSub, hasDraft: !!draft, addFromUrl };
+  const keysRef = useRef({ runHistory, select, view, designSub, hasDraft: !!draft, addFromUrl, form: false });
+  keysRef.current = { runHistory, select, view, designSub, hasDraft: !!draft, addFromUrl, form: isFormPage(cleanProfile(page?.profile)) };
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       const k = keysRef.current;
@@ -1034,7 +1114,8 @@ export default function LinkPageEditor({
     const onPaste = (e: ClipboardEvent) => {
       const k = keysRef.current;
       const t = e.target as HTMLElement | null;
-      if (k.view === 'add' || k.view === 'insights' || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
+      // A form page has no links: a pasted address would add one nobody sees.
+      if (k.form || k.view === 'add' || k.view === 'insights' || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
       const text = e.clipboardData?.getData('text') ?? '';
       if (!looksLikeUrl(text)) return;
       e.preventDefault();
@@ -1331,7 +1412,7 @@ export default function LinkPageEditor({
   const [copied, setCopied] = useState(false);
   const copy = () => {
     if (!page) return;
-    void navigator.clipboard.writeText(`https://${host}/@${page.handle}`).then(() => {
+    void navigator.clipboard.writeText(`https://${host}${pagePath(page)}`).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     }).catch(() => {});
@@ -1367,18 +1448,21 @@ export default function LinkPageEditor({
   }
 
   const pickerCard = pickFor ? (
-    <Card title={pickFor === 'avatar' ? 'Profile image' : pickFor === 'cover' ? 'Cover' : pickFor === 'bg' ? 'Background image' : pickFor === 'bgdesktop' ? 'Desktop background' : pickFor === 'bgvideo' ? 'Background video' : pickFor === 'icon' ? 'Icon picture' : draft?.kind === 'flip' ? (pickFor === 'block2' ? 'Back of the card' : 'Front of the card') : draft?.kind === 'banner' ? 'Banner picture' : draft?.kind === 'video' ? 'Video' : 'Product photo'} aside={
+    <Card title={pickFor === 'avatar' ? 'Profile image' : pickFor === 'share' ? 'Share picture' : pickFor === 'question' ? 'Picture or video for the question' : pickFor === 'cover' ? 'Cover' : pickFor === 'bg' ? 'Background image' : pickFor === 'bgdesktop' ? 'Desktop background' : pickFor === 'bgvideo' ? 'Background video' : pickFor === 'icon' ? 'Icon picture' : draft?.kind === 'flip' ? (pickFor === 'block2' ? 'Back of the card' : 'Front of the card') : draft?.kind === 'banner' ? 'Banner picture' : draft?.kind === 'video' ? 'Video' : draft?.kind === 'form' ? 'Form cover' : 'Product photo'} aside={
       <span className="flex gap-2">
         <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="btn btn-bolt btn-sm">Upload</button>
         <button type="button" onClick={closePicker} className="btn btn-ghost btn-sm">Cancel</button>
       </span>
     }>
-      <input ref={fileRef} type="file" accept={pickFor === 'bgvideo' || pickingClip ? 'video/*' : pickFor === 'cover' ? 'image/*,video/*' : 'image/*'} className="sr-only" onChange={(e) => onUpload(e.target.files)} />
+      <input ref={fileRef} type="file" accept={pickFor === 'bgvideo' || pickingClip ? 'video/*' : pickFor === 'cover' || pickFor === 'question' ? 'image/*,video/*' : 'image/*'} className="sr-only" onChange={(e) => onUpload(e.target.files)} />
       {pickingClip ? (
         <p className="mb-3 text-xs text-muted">A short clip under {VIDEO_CAP_MB} MB. For longer videos, add a YouTube or TikTok link as a player instead.</p>
       ) : null}
       {pickFor === 'cover' ? (
         <p className="mb-3 text-xs text-muted">A wide picture works best (about 3 by 1). A short, muted clip under {VIDEO_CAP_MB} MB loops; visitors with data saver or reduced motion see its first frame.</p>
+      ) : null}
+      {pickFor === 'question' ? (
+        <p className="mb-3 text-xs text-muted">A picture, or a clip under {VIDEO_CAP_MB} MB that plays with controls. It shows above the question’s answer.</p>
       ) : null}
       {pickFor === 'bgvideo' ? (
         <p className="mb-3 text-xs text-muted">A short, muted loop under {VIDEO_CAP_MB} MB works best. It plays behind your page; visitors with data saver or reduced motion see its first frame.</p>
@@ -1408,7 +1492,7 @@ export default function LinkPageEditor({
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-faint">No {pickFor === 'bgvideo' || pickingClip ? 'videos' : pickFor === 'cover' ? 'images or videos' : 'images'} in your media yet. Upload one.</p>
+        <p className="text-sm text-faint">No {pickFor === 'bgvideo' || pickingClip ? 'videos' : pickFor === 'cover' || pickFor === 'question' ? 'images or videos' : 'images'} in your media yet. Upload one.</p>
       )}
     </Card>
   ) : null;
@@ -1418,6 +1502,15 @@ export default function LinkPageEditor({
   // page with a back arrow), and the live phone beside it.
   const theme = THEMES[page.theme as keyof typeof THEMES] ?? THEMES.light;
   const prof = cleanProfile(page.profile);
+  // A form page (profile.kind 'form'): one form is the page; no links, shop or icons.
+  const formPage = isFormPage(prof);
+  const formBlock = blocks.find((b) => b.kind === 'form');
+  /** Switch what the page is; a form page without a form starts one. */
+  const switchKind = (k: 'links' | 'form') => {
+    if (k === (formPage ? 'form' : 'links')) return;
+    setProfile({ kind: k === 'form' ? 'form' : undefined });
+    if (k === 'form' && !formBlock) addNew('form', { title: 'Untitled form' });
+  };
   const headerLayout: 'classic' | 'side' | 'banner' | 'hero' | 'poster' | 'blob' = isBigHeader(prof.header) ? prof.header : prof.cover ? 'banner' : prof.header === 'side' ? 'side' : 'classic';
   const goView = (v: View) => {
     if (v !== 'content') select(null);
@@ -1478,9 +1571,10 @@ export default function LinkPageEditor({
   const clicksOf = (b: LinkBlock) => (analytics ? analytics.blocks[b.id] ?? 0 : null);
 
   const RAIL: { id: View; label: string; icon: typeof Link2 }[] = [
-    { id: 'content', label: 'Content', icon: Layers },
-    { id: 'shop', label: 'Shop', icon: ShoppingBag },
+    formPage ? { id: 'content', label: 'Form', icon: ListChecks } : { id: 'content', label: 'Content', icon: Layers },
+    ...(formPage ? [] : [{ id: 'shop' as const, label: 'Shop', icon: ShoppingBag }]),
     { id: 'header', label: 'Header', icon: UserRound },
+    { id: 'qr', label: 'QR', icon: QrCode },
     { id: 'design', label: 'Design', icon: Palette },
     { id: 'motion', label: 'Motion', icon: Sparkles },
     { id: 'insights', label: 'Insights', icon: ChartColumn },
@@ -1684,6 +1778,52 @@ export default function LinkPageEditor({
     </>
   );
 
+  /* A form page's main panel: its one form, and what shows around it. */
+  const formPanel = (
+    <>
+      <PanelHead title="Form" sub="One form is the whole page, like Google Forms" />
+      {formBlock ? (
+        <>
+          <button type="button" onClick={() => select(formBlock)} className="flex w-full items-center gap-3 rounded-3xl bg-surface p-4 text-left transition hover:ring-1 hover:ring-line">
+            {blockIcon(formBlock, 'h-14 w-14')}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-display text-base font-extrabold tracking-tight text-ink">{formBlock.title.trim() || 'Untitled form'}</span>
+              <span className="mt-0.5 block text-xs text-muted">{blockSummary(formBlock)} · banner, title, questions and thank-you message</span>
+            </span>
+            <span className="btn btn-bolt btn-sm shrink-0"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</span>
+          </button>
+          {formBlock.visible ? null : (
+            <div className="mt-3 flex items-center gap-3 rounded-2xl bg-accent-soft px-4 py-3 text-sm text-[#1C1A14]">
+              <span className="min-w-0 flex-1 font-semibold">The form is hidden, so the page shows “not ready yet”.</span>
+              <button type="button" onClick={() => void toggle(formBlock)} disabled={busy} className="btn btn-sm bg-ink text-card">Show it</button>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="rounded-3xl border-2 border-dashed border-line px-6 py-10 text-center">
+          <p className="font-display text-lg font-extrabold tracking-tight text-ink">No form yet</p>
+          <p className="mx-auto mt-1 max-w-xs text-sm text-muted">Add it: a banner, your questions and the button. It shows on the phone as you go.</p>
+          <button type="button" onClick={() => addNew('form', { title: 'Untitled form' })} className="btn btn-bolt mt-4 h-11 !px-5">
+            <Plus className="h-4 w-4" aria-hidden="true" />Add the form
+          </button>
+        </div>
+      )}
+      <div className="mt-6 space-y-3 border-t border-line/70 pt-5">
+        <SettingRow title="Profile above the form" hint="Your picture, name and bio (edit them in Header)">
+          <Switch on={!!prof.formHeader} onChange={(on) => setProfile({ formHeader: on ? true : undefined })} label="Show my profile above the form" />
+        </SettingRow>
+        <SettingRow title="Sosial footer" hint={canHideBranding ? '“Made with Sosial” at the bottom' : 'Paid plans can hide it'}>
+          {canHideBranding ? (
+            <Switch on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show the Made with Sosial footer" />
+          ) : (
+            <Link href="/billing" className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-paper">Upgrade</Link>
+          )}
+        </SettingRow>
+      </div>
+      <p className="mt-4 text-xs text-faint">Answers arrive in Insights, where you can export them to Excel or CSV. To make this a link in bio again, use Settings › Page type.</p>
+    </>
+  );
+
   const blockPanel = draft ? (() => {
     const b = blocks.find((x) => x.id === draft.id);
     const pendingNow = isPending(draft.id);
@@ -1693,12 +1833,15 @@ export default function LinkPageEditor({
       { id: 'details', label: 'Details' },
       { id: 'style', label: 'Style' },
       ...(!pendingNow && BLOCKS[draft.kind].clicks ? [{ id: 'insights' as const, label: 'Insights' }] : []),
+      ...(!pendingNow && draft.kind === 'form' ? [{ id: 'responses' as const, label: 'Responses' }] : []),
     ];
     const shownTab = tabs.some((t) => t.id === blockTab) ? blockTab : 'details';
     // A block's size follows the layout of the tab it lives in.
     const blockGrid = pageLayout.tabs && blockTabOf(draft) === 'shop' ? shopPageLayout : pageLayout;
     return (
       <section aria-label={`${KIND_LABEL(draft.kind)} settings`} onKeyDown={(e) => { if (e.key === 'Escape') select(null); }}>
+        {/* Back, name and tabs stay put while the settings scroll. */}
+        <div className="sticky top-0 z-20 -mx-4 -mt-4 mb-5 rounded-t-[2rem] border-b border-line/60 bg-card/95 px-4 pb-3 pt-4 backdrop-blur sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6 [&>div]:mb-3">
         <PanelHead
           onBack={() => select(null)}
           title={pendingNow ? `New ${kindInText(draft.kind)}` : blockName(draft)}
@@ -1725,10 +1868,11 @@ export default function LinkPageEditor({
             </button>
           ))}
         </div>
+        </div>
         {shownTab === 'details' ? (
           <>
-            <Fields edit={draft} set={editDraft} images={images} onPhoto={() => void openPicker('block')} onPhoto2={() => void openPicker('block2')} onItemPhoto={(i) => { pickItem.current = i; void openPicker('item'); }} onSave={() => void saveDraft()} />
-            {blockGrid.mode === 'grid' ? (
+            <Fields edit={draft} set={editDraft} images={images} onPhoto={() => void openPicker('block')} onPhoto2={() => void openPicker('block2')} onItemPhoto={(i) => { pickItem.current = i; void openPicker('item'); }} onQuestionMedia={(i) => { pickQuestion.current = i; void openPicker('question'); }} onSave={() => void saveDraft()} />
+            {blockGrid.mode === 'grid' && blockSpot(draft) === 'links' ? (
               <BlockSize
                 layout={draft.layout ?? {}}
                 kindDefault={BLOCKS[draft.kind].grid}
@@ -1737,7 +1881,7 @@ export default function LinkPageEditor({
                 onChange={(patch) => editDraft({ layout: patch ? cleanBlockLayout({ ...(draftRef.current?.layout ?? {}), ...patch }) : {} })}
               />
             ) : null}
-            {pageLayout.tabs && BLOCKS[draft.kind].zone === 'body' && !(draft.kind === 'banner' && draft.data?.pin === 'top') ? (
+            {pageLayout.tabs && BLOCKS[draft.kind].zone === 'body' && blockSpot(draft) === 'links' ? (
               <BlockTabPicker
                 layout={draft.layout ?? {}}
                 onChange={(tab) => editDraft({ layout: cleanBlockLayout({ ...(draftRef.current?.layout ?? {}), tab }) })}
@@ -1748,13 +1892,16 @@ export default function LinkPageEditor({
         {shownTab === 'style' ? (
           <>
             {isStylable(draft.kind) ? (
-              <ButtonStyleFields key={draft.id} alwaysOpen style={draft.style ?? {}} kind={draft.kind} images={images} pageButton={resolved.tokens.button} onChange={editStyle} onPicture={() => void openPicker('icon')} />
+              <ButtonStyleFields key={draft.id} alwaysOpen style={draft.style ?? {}} kind={draft.kind} images={images} pageButton={resolved.tokens.button} onChange={editStyle} onPicture={() => void openPicker('icon')} iconPicker={pickFor === 'icon' ? pickerCard : undefined} />
+            ) : draft.kind === 'faq' ? (
+              <CardStyleFields style={draft.style ?? {}} pageCard={{ material: resolved.tokens.card.material, color: resolved.tokens.card.color, text: resolved.tokens.card.text }} onChange={editStyle} />
             ) : (
               <p className="text-sm text-muted">This block follows the page’s cards. Change them in Design → Buttons.</p>
             )}
             <BlockMotionFields key={`m-${draft.id}`} alwaysOpen style={draft.style ?? {}} onChange={editStyle} />
           </>
         ) : null}
+        {shownTab === 'responses' && b ? <LinkFormResponses key={b.id} blockId={b.id} /> : null}
         {shownTab === 'insights' && b ? (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
@@ -1787,7 +1934,7 @@ export default function LinkPageEditor({
         ) : b && !b.visible ? (
           <p className="mt-1 text-xs text-faint">Hidden: visitors don’t see it.</p>
         ) : null}
-        {pickFor === 'block' || pickFor === 'block2' || pickFor === 'icon' || pickFor === 'item' ? <div className="mt-5">{pickerCard}</div> : null}
+        {pickFor === 'block' || pickFor === 'block2' || pickFor === 'item' || pickFor === 'question' ? <div className="mt-5">{pickerCard}</div> : null}
       </section>
     );
   })() : null;
@@ -1980,16 +2127,20 @@ export default function LinkPageEditor({
         />
       </div>
 
-      <div className="mt-6">
-        <QrCard
-          picked={prof.qr ?? []}
-          look={prof.qrLook ?? {}}
-          accent={resolved?.accent ?? '#FFC62E'}
-          blocks={blocks}
-          name={blockName}
-          onChange={(qr, qrLook) => setProfile({ qr: qr.length ? qr : undefined, qrLook: Object.keys(qrLook).length ? qrLook : undefined })}
-        />
-      </div>
+    </>
+  );
+
+  const qrPanel = (
+    <>
+      <PanelHead title="QR code" sub="The corner button, and the wheel behind it" />
+      <QrCard
+        picked={prof.qr ?? []}
+        look={prof.qrLook ?? {}}
+        accent={resolved?.accent ?? '#FFC62E'}
+        blocks={blocks}
+        name={blockName}
+        onChange={(qr, qrLook) => setProfile({ qr: qr.length ? qr : undefined, qrLook: Object.keys(qrLook).length ? qrLook : undefined })}
+      />
     </>
   );
 
@@ -2032,12 +2183,12 @@ export default function LinkPageEditor({
         <NavRow icon={<Box className="h-[18px] w-[18px]" aria-hidden="true" />} label="Buttons" value={`${MATERIALS.find((m) => m.value === resolved.tokens.button.material)?.label ?? ''} · ${resolved.tokens.button.radius >= PILL ? 'pill' : resolved.tokens.button.radius === 0 ? 'square' : 'rounded'}`} onClick={() => setDesignSub('buttons')} />
         <NavRow icon={<Type className="h-[18px] w-[18px]" aria-hidden="true" />} preview={<span className="text-sm font-bold text-ink" style={{ fontFamily: `'${resolved.font}', sans-serif` }}>Aa</span>} label="Text" value={resolved.font} onClick={() => setDesignSub('text')} />
         <NavRow icon={<LayoutGrid className="h-[18px] w-[18px]" aria-hidden="true" />} label="Layout" value={pageLayout.mode === 'grid' ? `Bento, ${pageLayout.cols} columns` : 'Stack'} onClick={() => setDesignSub('layout')} />
-        <NavRow icon={<Smile className="h-[18px] w-[18px]" aria-hidden="true" />} preview={stickers.length ? <span className="text-lg leading-none">{stickers[0].e}</span> : undefined} label="Stickers" value={stickers.length ? `${stickers.length} on the page` : 'Decorate your page'} onClick={() => setDesignSub('stickers')} />
+        <NavRow icon={<Smile className="h-[18px] w-[18px]" aria-hidden="true" />} preview={stickers.length ? (stickers[0].g ? <img src={stickers[0].g} alt="" className="h-6 w-6 object-contain" /> : <span className="text-lg leading-none">{stickers[0].e}</span>) : undefined} label="Stickers" value={stickers.length ? `${stickers.length} on the page` : 'Decorate your page'} onClick={() => setDesignSub('stickers')} />
         <NavRow icon={<Zap className="h-[18px] w-[18px]" aria-hidden="true" />} label="Footer" value={page.show_branding ? 'Made with Sosial' : 'Hidden'} onClick={() => setDesignSub('footer')} />
       </div>
       <div className="mt-6 rounded-3xl bg-accent-soft p-4">
-        <p className="text-sm font-bold text-[#1C1A14]">Feeling stuck?</p>
-        <p className="mt-0.5 text-xs text-[#1C1A14]/70">Shuffle mixes a theme, a button material and a font. Ctrl+Z goes back.</p>
+        <p className="text-sm font-bold text-ink">Feeling stuck?</p>
+        <p className="mt-0.5 text-xs text-soft">Shuffle mixes a theme, a button material and a font. Ctrl+Z goes back.</p>
         <button type="button" onClick={shuffle} className="btn btn-bolt btn-sm mt-3 gap-1.5"><Shuffle className="h-3.5 w-3.5" aria-hidden="true" />Shuffle</button>
       </div>
     </>
@@ -2101,7 +2252,9 @@ export default function LinkPageEditor({
             ) : null}
           </>
         );
-      case 'wallpaper':
+      case 'wallpaper': {
+        // The ASCII wallpaper's second ink rides along when another colour changes.
+        const asciiInk = resolved.bgKind === 'ascii' ? { color3: resolved.bgColor3.slice(0, 7) } : {};
         return (
           <>
             <PanelHead onBack={back} title="Wallpaper" sub="What’s behind everything" />
@@ -2119,10 +2272,10 @@ export default function LinkPageEditor({
                 const pic = kind === 'image' && resolved.bgImageId ? images[`bg:${resolved.bgImageId}`] ?? images[resolved.bgImageId] : kind === 'video' && resolved.bgVideoId ? images[`poster:${resolved.bgVideoId}`] : undefined;
                 const hasClip = kind === 'video' && !!resolved.bgVideoId;
                 return (
-                  <button key={kind} type="button" onClick={() => (kind === 'image' ? void openPicker('bg') : kind === 'video' ? void openPicker('bgvideo') : setLook({ bg: { kind, color: resolved.bgColor, color2: c2 } }))} aria-pressed={on} className="group text-center">
+                  <button key={kind} type="button" onClick={() => (kind === 'image' ? void openPicker('bg') : kind === 'video' ? void openPicker('bgvideo') : setLook({ bg: { kind, color: resolved.bgColor, color2: c2, ...(kind === 'ascii' ? { color3: resolved.bgKind === 'ascii' ? resolved.bgColor3 : secondInk(c2, resolved.accent) } : {}) } }))} aria-pressed={on} className="group text-center">
                     <span
                       className={`relative grid aspect-square w-full place-items-center overflow-hidden rounded-2xl shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06)] transition ${on ? 'ring-2 ring-accent ring-offset-2 ring-offset-[var(--color-card)]' : 'group-hover:scale-[1.03]'} ${bgUsesMedia(kind) && !pic && !hasClip ? 'border-2 border-dashed border-line' : ''}`}
-                      style={bgUsesMedia(kind) ? (pic ? { background: `url("${pic}") center / cover no-repeat` } : hasClip ? { background: resolved.bgColor } : undefined) : { background: bgCss(kind, resolved.bgColor, c2) }}
+                      style={bgUsesMedia(kind) ? (pic ? { background: `url("${pic}") center / cover no-repeat` } : hasClip ? { background: resolved.bgColor } : undefined) : { background: bgCss(kind, resolved.bgColor, c2, kind === 'ascii' ? (resolved.bgKind === 'ascii' ? resolved.bgColor3 : secondInk(c2, resolved.accent)) : c2) }}
                     >
                       {alive ? (
                         <span title="Moves" className="absolute right-1.5 top-1.5 grid h-[18px] w-[18px] place-items-center rounded-full bg-black/30 text-white backdrop-blur-sm">
@@ -2153,10 +2306,13 @@ export default function LinkPageEditor({
                   id="lp-bg1"
                   label={BG_COLOUR_LABELS[resolved.bgKind]?.[0] ?? 'Background colour'}
                   value={resolved.bgColor}
-                  onChange={(v) => setLook({ bg: { kind: resolved.bgKind, color: v, color2: resolved.bgColor2.slice(0, 7), ...(resolved.bgImageId ?? resolved.bgVideoId ? { media_id: (resolved.bgImageId ?? resolved.bgVideoId)! } : {}) } })}
+                  onChange={(v) => setLook({ bg: { kind: resolved.bgKind, color: v, color2: resolved.bgColor2.slice(0, 7), ...asciiInk, ...(resolved.bgImageId ?? resolved.bgVideoId ? { media_id: (resolved.bgImageId ?? resolved.bgVideoId)! } : {}) } })}
                 />
                 {resolved.bgKind !== 'flat' && !bgUsesMedia(resolved.bgKind) ? (
-                  <ColorField id="lp-bg2" label={BG_COLOUR_LABELS[resolved.bgKind]?.[1] || 'Pattern colour'} value={resolved.bgColor2.slice(0, 7)} onChange={(v) => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: v } })} />
+                  <ColorField id="lp-bg2" label={BG_COLOUR_LABELS[resolved.bgKind]?.[1] || 'Pattern colour'} value={resolved.bgColor2.slice(0, 7)} onChange={(v) => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: v, ...asciiInk } })} />
+                ) : null}
+                {resolved.bgKind === 'ascii' ? (
+                  <ColorField id="lp-bg3" label="Second colour" value={resolved.bgColor3.slice(0, 7)} onChange={(v) => setLook({ bg: { kind: 'ascii', color: resolved.bgColor, color2: resolved.bgColor2.slice(0, 7), color3: v } })} />
                 ) : null}
                 {bgUsesMedia(resolved.bgKind) ? (
                   <div className="flex items-end"><button type="button" onClick={() => void openPicker(resolved.bgKind === 'video' ? 'bgvideo' : 'bg')} className="btn btn-ghost btn-sm">Change {resolved.bgKind === 'video' ? 'video' : 'image'}</button></div>
@@ -2170,7 +2326,7 @@ export default function LinkPageEditor({
                   title="Move with the phone"
                   hint={BG_MOTION_HINT[resolved.bgKind] ?? 'The background shifts as visitors tilt their phone (or move the mouse).'}
                 >
-                  <Switch on={resolved.bgMotion} label="Move with the phone" onChange={() => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: resolved.bgColor2.slice(0, 7), ...(resolved.bgImageId ? { media_id: resolved.bgImageId } : {}), motion: !resolved.bgMotion } })} />
+                  <Switch on={resolved.bgMotion} label="Move with the phone" onChange={() => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: resolved.bgColor2.slice(0, 7), ...asciiInk, ...(resolved.bgImageId ? { media_id: resolved.bgImageId } : {}), motion: !resolved.bgMotion } })} />
                 </SettingRow>
               </div>
             ) : null}
@@ -2197,6 +2353,7 @@ export default function LinkPageEditor({
             {pickFor === 'bgdesktop' ? <div className="mt-4">{pickerCard}</div> : null}
           </>
         );
+      }
       case 'buttons':
         return (
           <>
@@ -2341,11 +2498,11 @@ export default function LinkPageEditor({
               <div className="mb-2 rounded-3xl bg-surface p-3">
                 <div className="flex flex-wrap gap-1.5">
                   {stickers.map((s, i) => (
-                    <span key={`${i}-${s.e}`} className={`group relative grid h-11 w-11 place-items-center rounded-2xl text-2xl transition ${selectedSticker === i ? 'bg-card ring-2 ring-accent' : 'bg-card hover:bg-line-soft'}`}>
-                      <button type="button" onClick={() => setSelectedSticker(i)} aria-label={`Select sticker ${s.e}`} aria-pressed={selectedSticker === i} className="grid h-full w-full place-items-center rounded-2xl">
-                        {s.e}
+                    <span key={`${i}-${s.e ?? s.g}`} className={`group relative grid h-11 w-11 place-items-center rounded-2xl text-2xl transition ${selectedSticker === i ? 'bg-card ring-2 ring-accent' : 'bg-card hover:bg-line-soft'}`}>
+                      <button type="button" onClick={() => setSelectedSticker(i)} aria-label={`Select sticker ${i + 1}`} aria-pressed={selectedSticker === i} className="grid h-full w-full place-items-center rounded-2xl">
+                        {s.g ? <img src={s.g} alt="" className="h-8 w-8 object-contain" /> : s.e}
                       </button>
-                      <button type="button" onClick={() => { setStickers(stickers.filter((_, j) => j !== i)); if (selectedSticker === i) setSelectedSticker(null); }} aria-label={`Remove ${s.e}`} className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-ink text-[10px] text-card opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100">
+                      <button type="button" onClick={() => { setStickers(stickers.filter((_, j) => j !== i)); if (selectedSticker === i) setSelectedSticker(null); }} aria-label={`Remove sticker ${i + 1}`} className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-ink text-[10px] text-card opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100">
                         <X className="h-3 w-3" aria-hidden="true" />
                       </button>
                     </span>
@@ -2377,13 +2534,43 @@ export default function LinkPageEditor({
                 ) : (
                   <p className="mt-3 text-xs text-muted">Pick a sticker (or tap one on the phone) to resize and rotate it.</p>
                 )}
-                <button type="button" onClick={() => setStickers(stickers.reduce<Sticker[]>((acc, s) => [...acc, placeSticker(s.e, acc)], []).map((s, i) => ({ ...s, s: stickers[i].s, r: stickers[i].r })))} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:ring-1 hover:ring-line">
+                <button type="button" onClick={() => setStickers(stickers.reduce<Sticker[]>((acc, s) => [...acc, placeSticker(s, acc)], []).map((s, i) => ({ ...s, s: stickers[i].s, r: stickers[i].r })))} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:ring-1 hover:ring-line">
                   <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />Scatter again
                 </button>
               </div>
             ) : (
               <p className="mb-2 text-sm text-muted">Pick a few to decorate your page. They land around your header; drag them on the phone, then resize and rotate them.</p>
             )}
+            <GroupLabel>GIPHY <span className="font-semibold normal-case tracking-normal text-faint/80">· moving stickers</span></GroupLabel>
+            <div className="mb-3 space-y-2">
+              <input
+                value={gifQuery}
+                onChange={(e) => setGifQuery(e.target.value.slice(0, 80))}
+                placeholder="Search GIPHY stickers"
+                aria-label="Search GIPHY stickers"
+                className="h-10 w-full rounded-xl bg-surface px-3 text-sm text-ink placeholder:text-faint focus:outline-none focus:ring-1 focus:ring-line"
+              />
+              {gifBusy && !gifResults.length ? <p className="text-xs text-muted">Loading GIPHY…</p> : null}
+              {gifError ? <p className="text-xs text-muted">{gifError}</p> : null}
+              {gifResults.length ? (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {gifResults.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      disabled={stickers.length >= STICKER_MAX}
+                      onClick={() => { setStickers([...stickers, placeSticker({ g: g.url }, stickers)]); setSelectedSticker(stickers.length); }}
+                      aria-label={`Add ${g.title || 'GIPHY sticker'}`}
+                      className="grid aspect-square place-items-center overflow-hidden rounded-2xl bg-card transition hover:scale-105 hover:bg-surface disabled:opacity-30"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={g.preview} alt="" loading="lazy" className="h-full w-full object-contain" />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <p className="text-[10px] text-faint">Powered by GIPHY</p>
+            </div>
             {STICKER_PACKS.map((pack) => (
               <div key={pack.id}>
                 <GroupLabel>{pack.label} <span className="font-semibold normal-case tracking-normal text-faint/80">· {pack.blurb}</span></GroupLabel>
@@ -2431,6 +2618,16 @@ export default function LinkPageEditor({
     <>
       <PanelHead title="Settings" />
       <GroupLabel>Your link</GroupLabel>
+      {formPage && pagePath(page).startsWith('/f/') ? (
+        <>
+          <div className="flex items-center gap-2 rounded-2xl bg-surface py-1.5 pl-4 pr-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{host}{pagePath(page)}</span>
+            <button type="button" onClick={copy} className="btn btn-ghost btn-sm">{copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <p className="mt-2 text-xs text-faint">Your form’s private link. It stays the same for good, and it can’t be guessed.</p>
+        </>
+      ) : (
+      <>
       <label className="flex items-center overflow-hidden rounded-2xl bg-surface focus-within:ring-2 focus-within:ring-accent" htmlFor="lp-handle">
         <span className="pl-4 text-sm text-faint">{host}/@</span>
         <input id="lp-handle" value={handle} onChange={(e) => setHandle(normalizeHandle(e.target.value).slice(0, 30))} onBlur={saveHandle} className="min-w-0 flex-1 bg-transparent px-1 py-3 text-sm font-semibold text-ink focus:outline-none" />
@@ -2447,11 +2644,43 @@ export default function LinkPageEditor({
         </div>
       ) : null}
       <p className="mt-2 text-xs text-faint">Changing it breaks the old link everywhere you’ve shared it.</p>
+      </>
+      )}
+      <GroupLabel>Share preview</GroupLabel>
+      <SharePreviewSettings
+        handle={page.handle}
+        host={host}
+        name={page.title.trim() || `@${page.handle}`}
+        about={page.bio.trim() || cleanProfile(page.profile).headline || ''}
+        picture={shareMediaId ? images[`og:${shareMediaId}`] : undefined}
+        fallbackPicture={page.avatar_media_id ? images[page.avatar_media_id] : undefined}
+        title={shareTitle}
+        desc={shareDesc}
+        onTitle={setShareTitle}
+        onDesc={setShareDesc}
+        onSave={(patch) => setProfile({ share: { ...cleanProfile(page.profile).share, ...patch } })}
+        onPick={() => void openPicker('share')}
+        onRemovePicture={() => setProfile({ share: { ...cleanProfile(page.profile).share, media_id: undefined } })}
+      />
+      <GroupLabel>Page type</GroupLabel>
+      <div role="radiogroup" aria-label="Page type" className="grid grid-cols-2 gap-2">
+        {([['links', 'Link in bio', Link2], ['form', 'Form page', ListChecks]] as const).map(([k, label, Icon]) => {
+          const on = (formPage ? 'form' : 'links') === k;
+          return (
+            <button key={k} type="button" role="radio" aria-checked={on} onClick={() => switchKind(k)} className={`flex items-center gap-2.5 rounded-2xl p-3 text-left text-sm font-bold transition ${on ? 'bg-accent-soft text-ink ring-2 ring-bolt' : 'bg-surface text-soft hover:text-ink'}`}>
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />{label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-xs text-faint">{formPage ? 'Only the form shows. Your links stay saved for when you switch back.' : 'A form page shows one form and nothing else, like Google Forms.'}</p>
       <GroupLabel>Page</GroupLabel>
       <div className="space-y-3">
+        {formPage ? null : (
         <SettingRow title="Show my latest posts" hint="Updates by itself as you publish">
           <Switch on={page.show_latest_posts} onChange={(on) => void savePage({ show_latest_posts: on })} label="Show my latest posts" />
         </SettingRow>
+        )}
         <SettingRow title="Page is public" hint="Off: visitors see “not found”">
           <Switch on={page.published} onChange={(on) => void savePage({ published: on })} label="Page is public" />
         </SettingRow>
@@ -2722,11 +2951,12 @@ export default function LinkPageEditor({
   );
 
   const panelBody = view === 'content'
-    ? (draft ? blockPanel : contentPanel)
+    ? (draft ? blockPanel : formPage ? formPanel : contentPanel)
     : view === 'add' ? addPanel
     : view === 'shop' ? shopPanel
     : view === 'socials' ? socialsPanel
     : view === 'header' ? headerPanel
+    : view === 'qr' ? qrPanel
     : view === 'design' ? (designSub ? designSubPanel : designRoot)
     : view === 'motion' ? motionPanel
     : view === 'settings' ? settingsPanel
@@ -2783,10 +3013,10 @@ export default function LinkPageEditor({
       </span>
       {pages.length > 1 ? (
         <select aria-label="Link page" value={page.id} onChange={(e) => void switchPage(e.target.value)} className="min-w-0 bg-transparent text-sm font-bold text-ink focus:outline-none">
-          {pages.map((p) => <option key={p.id} value={p.id}>@{p.handle}</option>)}
+          {pages.map((p) => <option key={p.id} value={p.id}>{isFormPage(cleanProfile(p.profile)) ? `Form: ${p.title || host + pagePath(p)}` : `@${p.handle}`}</option>)}
         </select>
       ) : (
-        <span className="max-w-[60%] shrink-0 truncate text-sm font-bold text-ink">@{page.handle}</span>
+        <span className="max-w-[60%] shrink-0 truncate text-sm font-bold text-ink">{formPage ? page.title || 'Form' : `@${page.handle}`}</span>
       )}
       <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
       <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${!liveLoaded ? 'bg-line' : dirty ? 'bg-bolt' : 'bg-[#2E9E5B]'}`} />
@@ -2807,6 +3037,9 @@ export default function LinkPageEditor({
       {/* Top bar: the sections (wide screens), history and publishing. Phones
           keep whose page it is up here; wide screens show it over the phone. */}
       <div className="mb-3 flex flex-wrap items-center gap-2 lg:shrink-0">
+        <Link href="/link-page" className="inline-flex h-10 items-center gap-1 rounded-full bg-card pl-2.5 pr-3.5 text-sm font-semibold text-ink hover:ring-1 hover:ring-line" title="All your link pages">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />All pages
+        </Link>
         <nav aria-label="Editor" className="flex min-w-0 items-center gap-0.5 rounded-full bg-card p-1 ring-1 ring-ink/[0.05] max-lg:hidden">
           {RAIL.map((r) => {
             const on = view === r.id;
@@ -2840,7 +3073,7 @@ export default function LinkPageEditor({
             <button type="button" onClick={discard} disabled={busy} className="inline-flex h-8 items-center rounded-full px-2.5 text-xs font-semibold text-soft hover:bg-surface hover:text-ink">Discard</button>
           ) : null}
         </div>
-        <button type="button" onClick={copy} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-card px-4 text-sm font-semibold text-ink hover:ring-1 hover:ring-line max-lg:w-10 max-lg:px-0" title={`${host}/@${page.handle}`}>
+        <button type="button" onClick={copy} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-card px-4 text-sm font-semibold text-ink hover:ring-1 hover:ring-line max-lg:w-10 max-lg:px-0" title={`${host}${pagePath(page)}`}>
           {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}<span className="max-lg:sr-only">{copied ? 'Copied' : 'Copy link'}</span>
         </button>
         <button type="button" onClick={() => void publish()} disabled={busy || !dirty} className="btn btn-bolt h-10 !px-5 max-lg:ml-auto max-sm:!px-4">
@@ -2910,6 +3143,9 @@ export default function LinkPageEditor({
             <>
               <PanelHead title="Insights" sub={fullAnalytics ? 'Views, visitors and clicks, without cookies' : 'Views and clicks on your page'} aside={statusPill('max-lg:hidden')} />
               <AnalyticsPanel analytics={analytics} range={range} ranges={ranges} onRange={setRange} blocks={blocks} maxDays={statsDays} canUpgrade={!canHideBranding} full={fullAnalytics} />
+              <div className="mt-5">
+                <PageFormResponses forms={blocks.filter((b) => b.kind === 'form' && !b.id.startsWith('new:')).map((b) => ({ id: b.id, title: b.title }))} />
+              </div>
             </>
           ) : (
             <FlatCards.Provider value={true}>
@@ -2930,7 +3166,7 @@ export default function LinkPageEditor({
                   </button>
                 ))}
               </span>
-              <a href={`/@${page.handle}`} target="_blank" rel="noopener noreferrer" title="Open your page" aria-label="Open your page" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-card text-soft shadow-sm hover:text-ink">
+              <a href={pagePath(page)} target="_blank" rel="noopener noreferrer" title="Open your page" aria-label="Open your page" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-card text-soft shadow-sm hover:text-ink">
                 <ExternalLink className="h-4 w-4" aria-hidden="true" />
               </a>
             </div>
@@ -2942,7 +3178,7 @@ export default function LinkPageEditor({
               {device === 'phone' ? (
                 <FitFrame key="phone" width={410} height={860}>
                   <div className="h-full w-full overflow-hidden rounded-[3rem] bg-[#121212] p-2.5 shadow-[0_30px_70px_-24px_rgba(28,26,20,0.55),inset_0_0_0_2px_#2a2a2a]">
-                    <div className="lp-frame relative h-full overflow-y-auto rounded-[2.5rem]">
+                    <div className="lp-frame lp-frame-phone relative h-full overflow-y-auto rounded-[2.5rem]">
                       <span aria-hidden="true" className="pointer-events-none sticky top-2 z-30 mx-auto -mb-7 block h-7 w-28 rounded-full bg-[#121212]" />
                       {preview}
                     </div>
@@ -2953,7 +3189,7 @@ export default function LinkPageEditor({
                   <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl bg-[#1d1d1f] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]">
                     <div className="flex h-8 shrink-0 items-center gap-1.5 px-3" aria-hidden="true">
                       <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" /><span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" /><span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-                      <span className="ml-3 truncate text-[11px] text-white/60">{host}/@{page.handle}</span>
+                      <span className="ml-3 truncate text-[11px] text-white/60">{host}{pagePath(page)}</span>
                     </div>
                     <div className="lp-frame min-h-0 flex-1 overflow-y-auto">{preview}</div>
                   </div>
@@ -2992,6 +3228,12 @@ const TUNE_GROUPS: { title: string; keys: (keyof typeof TUNE)[] }[] = [
   { title: 'Motion', keys: ['speed'] },
 ];
 
+/** A second ink for a new ASCII wallpaper: the page's accent, or pink when that matches the first. */
+function secondInk(first: string, accent: string): string {
+  const a = accent.slice(0, 7).toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(a) && a !== first.slice(0, 7).toUpperCase() ? a : '#FF5FA2';
+}
+
 /** What each wallpaper kind's two colours are called (first, second). */
 const BG_COLOUR_LABELS: Partial<Record<string, [string, string]>> = {
   gradient: ['Top colour', 'Bottom colour'],
@@ -3004,6 +3246,7 @@ const BG_COLOUR_LABELS: Partial<Record<string, [string, string]>> = {
   topo: ['Background', 'Contour ink'],
   pixel: ['Sky', 'Ground'],
   tunnel: ['Background', 'Grid lines'],
+  ascii: ['Background', 'Characters'],
   meadow: ['Sky', 'Grass'],
   cyber: ['Night sky', 'Neon'],
   quest: ['Sky', 'Grass'],
@@ -3018,6 +3261,7 @@ const BG_MOTION_HINT: Partial<Record<string, string>> = {
   topo: 'Liquid drops drift and merge into one shape, ringed like a map. They lean with the phone (the mouse on desktop).',
   pixel: 'A cat runs across an endless pixel field while the scene loops from morning to night. It does not follow the phone.',
   tunnel: 'The grid scrolls toward you. It does not follow the phone.',
+  ascii: 'Characters ripple like liquid, and the two colours flow into each other. They lean with the phone (the mouse on desktop).',
   meadow: 'A pixel meadow: the sky and grass lean with the phone (the mouse on desktop).',
   cyber: 'The neon city leans with the phone (the mouse on desktop).',
   quest: 'The pixel sky islands lean with the phone (the mouse on desktop).',
@@ -3323,12 +3567,76 @@ function BlockTabPicker({ layout, onChange }: { layout: NonNullable<LinkBlock['l
 }
 
 /**
+ * An FAQ's own card look: the same materials, colour and text controls as a
+ * button, applied to each question card (lib/linkBlockStyle).
+ */
+function CardStyleFields({ style, pageCard, onChange }: {
+  style: BlockStyle;
+  pageCard: { material: Material; color: string; text: string };
+  onChange: (patch: Partial<BlockStyle> | null) => void;
+}) {
+  const st = cleanBlockStyle(style);
+  const own = !!(st.material || st.color || st.text);
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Card style</p>
+        <Segments<string>
+          label="Card look"
+          value={own ? 'own' : 'page'}
+          options={[{ value: 'page', label: 'Page cards' }, { value: 'own', label: 'Its own' }]}
+          onChange={(v) => onChange(v === 'own' ? { material: pageCard.material, color: pageCard.color, text: pageCard.text } : { material: undefined, color: undefined, text: undefined })}
+        />
+        {own ? (
+          <>
+            <select
+              aria-label="Card material"
+              value={st.material ?? pageCard.material}
+              onChange={(e) => onChange({ material: e.target.value as Material })}
+              className="h-10 w-full rounded-xl bg-surface px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
+            >
+              {MATERIALS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+            <div className="flex flex-wrap gap-4">
+              <ColorField id="lp-faq-colour" label="Card colour" value={st.color ?? pageCard.color} onChange={(v) => onChange({ color: v })} />
+              <ColorField id="lp-faq-text" label="Text colour" value={st.text ?? pageCard.text} onChange={(v) => onChange({ text: v })} />
+            </div>
+            <Slider
+              id="lp-faq-opacity"
+              label="Opacity"
+              min={0}
+              max={100}
+              step={1}
+              value={st.opacity ?? 100}
+              onChange={(v) => onChange({ opacity: v })}
+              text={`${st.opacity ?? 100}%`}
+            />
+            <p className="text-[11px] text-muted">Glass and outline make the cards see-through.</p>
+          </>
+        ) : (
+          <p className="text-xs text-muted">These cards use the same look as the rest of your page.</p>
+        )}
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-ink">Corners</p>
+        <Segments<string>
+          label="Card corners"
+          value={st.corners ?? 'page'}
+          options={[{ value: 'page', label: 'Page' }, { value: 'square', label: 'Square' }, { value: 'semi', label: 'Semi-rounded' }, { value: 'round', label: 'Rounded' }]}
+          onChange={(v) => onChange({ corners: v === 'page' ? undefined : (v as Corners) })}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
  * A button's own style (lib/linkBlockStyle): an icon beside its words, where
  * the words sit, and a look of its own. `onChange` gets only what changed
  * (null = back to the page's look, no icon).
  */
 function ButtonStyleFields({
-  style, kind, images, pageButton, onChange, onPicture, alwaysOpen = false,
+  style, kind, images, pageButton, onChange, onPicture, iconPicker, alwaysOpen = false,
 }: {
   /** Shown open with no toggle (the block's Style tab). */
   alwaysOpen?: boolean;
@@ -3338,6 +3646,8 @@ function ButtonStyleFields({
   pageButton: { material: Material; color: string; text: string };
   onChange: (patch: Partial<BlockStyle> | null) => void;
   onPicture: () => void;
+  /** The picture picker, shown right under the icon type pills. */
+  iconPicker?: ReactNode;
 }) {
   const st = cleanBlockStyle(style);
   const [openState, setOpen] = useState(Object.keys(st).length > 0);
@@ -3384,6 +3694,7 @@ function ButtonStyleFields({
                 else onPicture();
               }}
             />
+            {iconKind === 'image' && iconPicker ? <div className="mt-2">{iconPicker}</div> : null}
             {iconKind === 'auto' ? <p className="text-xs text-muted">The brand of the site the button goes to (Instagram, TikTok, YouTube…), when it’s one we know.</p> : null}
             {icon?.kind === 'lucide' ? (
               <div className="grid max-h-40 grid-cols-8 gap-1 overflow-y-auto rounded-xl bg-surface p-1.5" role="radiogroup" aria-label="Pick an icon">
@@ -3422,7 +3733,22 @@ function ButtonStyleFields({
             {icon ? (
               <div className="flex flex-wrap gap-2">
                 <Segments<IconSide> label="Icon side" value={icon.side ?? 'left'} options={[{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }]} onChange={(side) => setIcon({ ...icon, side })} />
-                <Segments<IconSize> label="Icon size" value={icon.size ?? 'md'} options={[{ value: 'sm', label: 'S' }, { value: 'md', label: 'M' }, { value: 'lg', label: 'L' }]} onChange={(size) => setIcon({ ...icon, size })} />
+                <Segments<IconSize> label="Icon size" value={icon.size ?? 'md'} options={[{ value: 'sm', label: 'S' }, { value: 'md', label: 'M' }, { value: 'lg', label: 'L' }, { value: 'xl', label: 'XL' }, { value: 'fill', label: 'Fill' }]} onChange={(size) => setIcon({ ...icon, size })} />
+              </div>
+            ) : null}
+            {icon?.kind === 'image' ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-ink">Picture corners</p>
+                <Slider
+                  id="lp-icon-radius"
+                  label="Square to round"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={st.iconRadius ?? 12}
+                  onChange={(v) => onChange({ iconRadius: v })}
+                  text={st.iconRadius === 0 ? 'Square' : `${st.iconRadius ?? 12}%`}
+                />
               </div>
             ) : null}
             {icon?.kind === 'brand' || icon?.kind === 'auto' ? (
@@ -3838,7 +4164,7 @@ function QrCard({
 }) {
   const choices = [
     { id: QR_PAGE, label: 'My page', brand: null as string | null },
-    ...blocks.filter((b) => QR_KINDS.has(b.kind) && b.url).map((b) => ({ id: b.id, label: name(b), brand: socialOfUrl(b.url) })),
+    ...blocks.filter((b) => QR_KINDS.has(b.kind) && qrUrlOf(b)).map((b) => ({ id: b.id, label: b.kind === 'map' ? b.title?.trim() || `Map: ${b.data?.place ?? ''}` : name(b), brand: b.kind === 'map' ? null : socialOfUrl(b.url) })),
   ];
   const kept = picked.filter((id) => choices.some((c) => c.id === id));
   // What the wheel shows, in order: the page first unless it is off.
@@ -3913,6 +4239,54 @@ function QrCard({
             </div>
           ) : null}
         </div>
+        {live.length ? (
+          <div>
+            <p className="text-xs font-bold text-soft">Each link&apos;s colour</p>
+            <p className="mb-2 mt-0.5 text-xs text-muted">Give a link a colour of its own. Links left on Auto follow the setting above.</p>
+            <ul className="space-y-1.5">
+              {live.map((id) => {
+                const c = choices.find((x) => x.id === id);
+                if (!c) return null;
+                const own = look.colors?.[id];
+                const fallback = /^#[0-9a-f]{6}$/i.test(look.color ?? '') ? look.color! : /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#FFC62E';
+                const setOwn = (v: string | undefined) => {
+                  const next = { ...(look.colors ?? {}) };
+                  if (v) next[id] = v.toUpperCase();
+                  else delete next[id];
+                  setLook({ colors: Object.keys(next).length ? next : undefined });
+                };
+                return (
+                  <li key={id} className="flex items-center gap-2.5 rounded-xl bg-surface py-1.5 pl-3 pr-1.5">
+                    {c.brand && BRANDS.has(c.brand) ? <BrandIcon provider={c.brand as BrandProvider} mono className="h-3.5 w-3.5 shrink-0" /> : null}
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{c.label}</span>
+                    {own ? (
+                      <button type="button" onClick={() => setOwn(undefined)} className="shrink-0 rounded-full px-2 py-1 text-[11px] font-semibold text-muted hover:text-ink">
+                        Reset
+                      </button>
+                    ) : (
+                      <span className="shrink-0 text-[11px] text-faint">Auto</span>
+                    )}
+                    <label
+                      className={`relative h-8 w-8 shrink-0 cursor-pointer overflow-hidden rounded-lg ${own ? 'ring-1 ring-ink/15' : 'border-2 border-dashed border-line'}`}
+                      style={own ? { background: own } : undefined}
+                      htmlFor={`lp-qr-c-${id}`}
+                      title={own ? `${c.label}: ${own}` : `Pick a colour for ${c.label}`}
+                    >
+                      <input
+                        id={`lp-qr-c-${id}`}
+                        type="color"
+                        value={own ?? fallback}
+                        onChange={(e) => setOwn(e.target.value)}
+                        className="absolute inset-0 cursor-pointer opacity-0"
+                        aria-label={`Colour for ${c.label}`}
+                      />
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
         <SettingRow title="Colour the code too" hint="The dots take that colour, darkened where needed so phones still scan it.">
           <Switch on={!!look.dots} onChange={(on) => setLook({ dots: on ? true : undefined })} label="Colour the code too" />
         </SettingRow>
@@ -4322,6 +4696,90 @@ function AnalyticsPanel({
           Counted without cookies and without keeping anyone’s IP address. Visitors are counted per day, so the total adds up each day’s different people. Days run on UTC.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The share preview (p229): what a pasted link to the page shows in WhatsApp,
+ * Facebook, X, LinkedIn and Telegram. A picture (1200 x 630 suggested), a
+ * title and a description; each falls back to the page's own when empty.
+ */
+function SharePreviewSettings({
+  handle,
+  host,
+  name,
+  about,
+  picture,
+  fallbackPicture,
+  title,
+  desc,
+  onTitle,
+  onDesc,
+  onSave,
+  onPick,
+  onRemovePicture,
+}: {
+  handle: string;
+  host: string;
+  name: string;
+  about: string;
+  picture?: string;
+  fallbackPicture?: string;
+  title: string;
+  desc: string;
+  onTitle: (v: string) => void;
+  onDesc: (v: string) => void;
+  onSave: (patch: { title?: string; desc?: string }) => void;
+  onPick: () => void;
+  onRemovePicture: () => void;
+}) {
+  const shownTitle = title.trim() || name;
+  const shownDesc = desc.trim() || about;
+  return (
+    <div className="space-y-3">
+      {/* How it looks when shared: the big picture card most apps draw. */}
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <button type="button" onClick={onPick} className="relative block w-full bg-card" style={{ aspectRatio: `${SHARE_SIZE.width} / ${SHARE_SIZE.height}` }} aria-label={picture ? 'Change the share picture' : 'Add a share picture'}>
+          {picture ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={picture} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          ) : (
+            <span className="absolute inset-0 grid place-items-center p-4 text-center">
+              {fallbackPicture ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={fallbackPicture} alt="" className="mb-2 h-14 w-14 rounded-full object-cover" />
+              ) : null}
+              <span className="text-xs font-semibold text-soft">Add a picture · {SHARE_SIZE.width} × {SHARE_SIZE.height} px</span>
+            </span>
+          )}
+        </button>
+        <div className="space-y-0.5 px-3.5 py-3">
+          <p className="truncate text-[11px] uppercase tracking-wide text-faint">{host}/@{handle}</p>
+          <p className="line-clamp-2 text-sm font-bold text-ink">{shownTitle}</p>
+          {shownDesc ? <p className="line-clamp-2 text-xs text-soft">{shownDesc}</p> : null}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onPick} className="btn btn-ghost btn-sm">{picture ? 'Change picture' : 'Add picture'}</button>
+        {picture ? <button type="button" onClick={onRemovePicture} className="btn btn-ghost btn-sm">Remove</button> : null}
+      </div>
+      <p className="text-xs text-faint">
+        Suggested size: {SHARE_SIZE.width} × {SHARE_SIZE.height} px (1.91:1), JPG or PNG under 5 MB. Keep words and faces in the middle: some apps crop the edges or show a square.
+      </p>
+      <label className="block rounded-2xl bg-surface px-4 py-2.5 focus-within:ring-2 focus-within:ring-accent" htmlFor="lp-share-title">
+        <span className="flex items-center justify-between text-xs font-semibold text-soft">
+          Title<span className="font-normal text-faint">{title.length}/{SHARE_MAX.title}</span>
+        </span>
+        <input id="lp-share-title" value={title} onChange={(e) => onTitle(e.target.value.slice(0, SHARE_MAX.title))} onBlur={() => onSave({ title: title.trim() || undefined })} placeholder={name} className="w-full bg-transparent text-sm text-ink focus:outline-none" />
+      </label>
+      <label className="block rounded-2xl bg-surface px-4 py-2.5 focus-within:ring-2 focus-within:ring-accent" htmlFor="lp-share-desc">
+        <span className="flex items-center justify-between text-xs font-semibold text-soft">
+          Description<span className="font-normal text-faint">{desc.length}/{SHARE_MAX.desc}</span>
+        </span>
+        <textarea id="lp-share-desc" value={desc} rows={2} onChange={(e) => onDesc(e.target.value.replace(/\n/g, ' ').slice(0, SHARE_MAX.desc))} onBlur={() => onSave({ desc: desc.trim() || undefined })} placeholder={about || 'A line about what people will find here'} className="w-full resize-none bg-transparent text-sm text-ink focus:outline-none" />
+      </label>
+      <p className="text-xs text-faint">Apps keep a copy of the preview for a while, so a change can take a day to show where the link was already shared.</p>
     </div>
   );
 }

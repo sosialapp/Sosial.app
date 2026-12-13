@@ -608,7 +608,7 @@ const px = (n: number) => `${n}px`;
 export function overrideVars(
   role: 'btn' | 'card',
   base: Surface,
-  over: { material?: Material; color?: string; text?: string },
+  over: { material?: Material; color?: string; text?: string; opacity?: number },
   tune: Tune,
 ): Record<string, string> {
   const surface: Surface = {
@@ -616,7 +616,7 @@ export function overrideVars(
     color: over.color ?? base.color,
     text: over.text ?? base.text,
     radius: base.radius,
-    fillOpacity: base.fillOpacity,
+    fillOpacity: over.opacity !== undefined ? Math.min(1, Math.max(0, over.opacity / 100)) : base.fillOpacity,
   };
   const st = materialStyle(surface, tune);
   const press = pressOf(surface.material, tune, st.shadow);
@@ -640,7 +640,12 @@ export function overrideVars(
  */
 export function cssVars(t: DesignTokens): Record<string, string> {
   const set = (name: string, v: string | null) => (v === null ? {} : { [name]: v });
+  // Buy buttons sit on cards: the accent when it stands out from the card,
+  // else the card's own text colour with the card colour on it.
+  const accentShows = (contrast(t.accent, t.card.color) ?? 3) >= 2;
   return {
+    '--lp-buy-bg': accentShows ? t.accent : t.card.fg,
+    '--lp-buy-fg': accentShows ? t.accentText : readableOn(t.card.fg, t.card.color),
     '--lp-font': `'${t.font}', ui-sans-serif, system-ui, sans-serif`,
     '--lp-text': t.text,
     '--lp-muted': t.muted,

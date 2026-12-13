@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanProfile, hasProfile, isBigHeader, PROFILE_MAX } from './linkProfile';
+import { cleanProfile, hasProfile, isFormPage, isBigHeader, PROFILE_MAX, SHARE_MAX } from './linkProfile';
 
 const ID = '77777777-7777-4777-8777-777777777777';
 
@@ -29,3 +29,28 @@ describe('profile header', () => {
     expect(hasProfile({ location: 'KL' })).toBe(true);
   });
 });
+
+describe('share preview (p229)', () => {
+  it('keeps a trimmed title, description and picture, capped', () => {
+    const p = cleanProfile({ share: { title: `  ${'T'.repeat(90)}  `, desc: 'Line one\nline two', media_id: ID, junk: 1 } });
+    expect(p.share).toEqual({ title: 'T'.repeat(SHARE_MAX.title), desc: 'Line one line two', media_id: ID });
+  });
+  it('drops an empty or broken share, and it never changes the header', () => {
+    expect(cleanProfile({ share: { title: '  ', media_id: 'nope' } }).share).toBeUndefined();
+    expect(cleanProfile({ share: 'x' }).share).toBeUndefined();
+    expect(hasProfile(cleanProfile({ share: { title: 'Hi' } }))).toBe(false);
+  });
+});
+
+describe('form pages', () => {
+  it('keeps the page kind and the header switch, nothing else', () => {
+    expect(cleanProfile({ kind: 'form', formHeader: true })).toEqual({ kind: 'form', formHeader: true });
+    expect(cleanProfile({ kind: 'shop', formHeader: 'yes' })).toEqual({});
+    expect(isFormPage(cleanProfile({ kind: 'form' }))).toBe(true);
+    expect(isFormPage({})).toBe(false);
+  });
+  it('does not switch the link page to the profile header', () => {
+    expect(hasProfile({ kind: 'form', formHeader: true })).toBe(false);
+  });
+});
+

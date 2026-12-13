@@ -122,8 +122,17 @@ function ErrorCard({ title, body }: { title: string; body: string }) {
   );
 }
 
-const CAN = ['See your posts and connected channels', 'Write, edit and schedule posts', 'Use images and videos from your media library'];
-const CANNOT = ['Delete posts', 'Read comments or messages', 'See your password or billing details'];
+const CAN = [
+  'See your posts and connected channels',
+  'Write, edit, schedule and delete posts',
+  'Read comments and reply as your channels',
+  'Use your media library and content bank',
+];
+const CANNOT = [
+  'Post, reply, delete or unschedule without your approval in Sosial',
+  'Read your direct messages',
+  'See your password or billing details',
+];
 
 /** OAuth consent for the MCP connector (Claude, ChatGPT and other AI apps).
  *  Never redirects to a URI the client did not register: bad requests render

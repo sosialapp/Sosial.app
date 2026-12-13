@@ -13,13 +13,14 @@ import { readDoc, type DocContent } from '@/lib/linkPageDoc';
 import { cleanProfile, isBigHeader } from '@/lib/linkProfile';
 import { verifiedAccounts, type Identity } from '@/lib/linkVerify';
 import { publicSell } from '@/lib/linkSelling';
+import { fieldMediaIds } from '@/lib/linkForms';
 
 /**
  * Server side of link pages (p184). Reads with the service role, so every
  * query filters to published pages or to one page id it was given.
  */
 
-const PAGE_COLUMNS = 'id,workspace_id,created_by,handle,title,bio,avatar_media_id,theme,appearance,published,show_branding,show_latest_posts,layout,profile';
+const PAGE_COLUMNS = 'id,workspace_id,created_by,handle,title,bio,avatar_media_id,theme,appearance,published,show_branding,show_latest_posts,layout,profile,form_code';
 const BLOCK_COLUMNS = 'id,page_id,position,kind,title,subtitle,url,price,media_id,media2_id,data,visible,layout,style';
 
 export interface PublicPage {
@@ -137,12 +138,23 @@ export async function liveContent(admin: SupabaseClient, pageId: string): Promis
 }
 
 /** Everything the public page needs, or null when there's no published page. */
+/** The handle of the published form page shared as /f/<code> (p242), or null. */
+export async function formHandleByCode(code: string): Promise<string | null> {
+  const { data } = await supabaseAdmin().from('link_pages').select('handle,profile').eq('form_code', code).eq('published', true).maybeSingle();
+  const row = data as { handle: string; profile: unknown } | null;
+  return row && cleanProfile(row.profile).kind === 'form' ? row.handle : null;
+}
+
 /** The cache tag for one public page's data (app/u/[handle]); publishing revalidates it. */
 export const linkPageTag = (handle: string) => `link-page:${handle.toLowerCase()}`;
 
 export async function loadPublicPage(handle: string): Promise<PublicPage | null> {
   const admin = supabaseAdmin();
-  const { data } = await admin.from('link_pages').select(PAGE_COLUMNS).eq('handle', handle.toLowerCase()).eq('published', true).maybeSingle();
+  let { data, error } = await admin.from('link_pages').select(PAGE_COLUMNS).eq('handle', handle.toLowerCase()).eq('published', true).maybeSingle();
+  // Before p242 is applied there's no form_code column: read the page without it.
+  if (error && /form_code/.test(error.message)) {
+    ({ data, error } = await admin.from('link_pages').select(PAGE_COLUMNS.replace(',form_code', '')).eq('handle', handle.toLowerCase()).eq('published', true).maybeSingle());
+  }
   if (!data) return null;
   const row = data as PublicPage['page'];
   // Content and look come from the release; handle, workspace and the
@@ -184,21 +196,27 @@ export async function loadPublicPage(handle: string): Promise<PublicPage | null>
   const cover = big ? null : prof.cover ?? null;
   const coverId = cover?.media_id ?? null;
   const bigAvatarId = big ? page.avatar_media_id ?? null : null;
+  // The share preview's picture (p229), full size, as og:<id> for the page's metadata.
+  const shareId = prof.share?.media_id ?? null;
   // Video blocks: the clip full size (clip:<id>) and its still frame.
-  const videoIds = blocks.filter((x) => x.kind === 'video' && x.media_id).map((x) => x.media_id!);
+  // Form questions can show a picture or a clip of their own (signed like photo and video blocks).
+  const qMedia = blocks.filter((x) => x.kind === 'form').map((x) => fieldMediaIds(x.data?.fields));
+  const qImageIds = qMedia.flatMap((m) => m.images);
+  const videoIds = [...blocks.filter((x) => x.kind === 'video' && x.media_id).map((x) => x.media_id!), ...qMedia.flatMap((m) => m.videos)];
   const clipIds = [look.bgVideoId ?? '', cover?.kind === 'video' ? cover.media_id : '', ...videoIds].filter(Boolean);
-  // Flip cards, banners and photos fill the page's width, so their pictures are signed full size too.
-  const flips = blocks.filter((x) => x.kind === 'flip' || x.kind === 'banner' || x.kind === 'image');
-  const fullIds = flips.flatMap((x) => [x.media_id ?? '', x.media2_id ?? '']);
+  // Flip cards, banners, photos and form covers fill the page's width, so their pictures are signed full size too.
+  const flips = blocks.filter((x) => x.kind === 'flip' || x.kind === 'banner' || x.kind === 'image' || x.kind === 'form');
+  const fullIds = [...flips.flatMap((x) => [x.media_id ?? '', x.media2_id ?? '']), ...qImageIds];
   const iconIds = blocks.map((x) => (x.style?.icon?.kind === 'image' ? x.style.icon.media_id : ''));
   // A collection's product photos (thumbnails: they're small tiles).
   const shopIds = blocks.flatMap((x) => (x.kind === 'collection' ? (x.data?.items ?? []).map((it) => it.media_id ?? '') : []));
-  const thumbIds = [page.avatar_media_id ?? '', ...blocks.filter((x) => x.kind !== 'flip' && x.kind !== 'banner' && x.kind !== 'video' && x.kind !== 'image').map((x) => x.media_id ?? ''), ...iconIds, ...shopIds];
-  const photoIds = blocks.filter((x) => x.kind === 'image' && x.media_id).map((x) => x.media_id!);
+  const thumbIds = [page.avatar_media_id ?? '', ...blocks.filter((x) => x.kind !== 'flip' && x.kind !== 'banner' && x.kind !== 'video' && x.kind !== 'image' && x.kind !== 'form').map((x) => x.media_id ?? ''), ...iconIds, ...shopIds];
+  // Photos and form banners keep their own shape, so their sizes come along.
+  const photoIds = [...blocks.filter((x) => (x.kind === 'image' || x.kind === 'form') && x.media_id).map((x) => x.media_id!), ...qImageIds];
   const [images, fullImages, posters, latest, verified, photoRows] = await Promise.all([
     signMediaForPage(admin, page.workspace_id, page.created_by, thumbIds),
-    bgId || deskId || coverId || bigAvatarId || fullIds.some(Boolean) || videoIds.length
-      ? signMediaForPage(admin, page.workspace_id, page.created_by, [bgId ?? '', deskId ?? '', coverId ?? '', bigAvatarId ?? '', ...fullIds, ...videoIds], 'full')
+    bgId || deskId || coverId || bigAvatarId || shareId || fullIds.some(Boolean) || videoIds.length
+      ? signMediaForPage(admin, page.workspace_id, page.created_by, [bgId ?? '', deskId ?? '', coverId ?? '', bigAvatarId ?? '', shareId ?? '', ...fullIds, ...videoIds], 'full')
       : Promise.resolve({} as Record<string, string>),
     clipIds.length ? signMediaForPage(admin, page.workspace_id, page.created_by, clipIds, 'poster') : Promise.resolve({} as Record<string, string>),
     page.show_latest_posts ? latestPosts(admin, page.workspace_id) : Promise.resolve([]),
@@ -217,6 +235,7 @@ export async function loadPublicPage(handle: string): Promise<PublicPage | null>
     if (id === deskId) images[`bgd:${id}`] = url;
     if (id === coverId) images[`cover:${id}`] = url;
     if (id === bigAvatarId) images[`avatar:${id}`] = url;
+    if (id === shareId) images[`og:${id}`] = url;
     if (fullIds.includes(id)) images[id] = url;
     if (videoIds.includes(id)) images[`clip:${id}`] = url;
   }

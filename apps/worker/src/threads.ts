@@ -11,6 +11,7 @@ import { readSecret, updateSecret, markTargetProgress, rest } from './db';
 import { storageSign, storageDownload } from './rest';
 import { r2PutObject, r2Remove } from './storage';
 import { info, debug } from './logger';
+import { tokenState } from './tokenLease';
 import sharp from 'sharp';
 import { randomUUID } from 'node:crypto';
 
@@ -241,6 +242,40 @@ async function patchExpiry(channelId: string, expiresAt: Date): Promise<void> {
   );
 }
 
+/** When a refresh is refused but the token still reads /me, we know it is
+ *  alive but not how long it has left (Meta answers too-young tokens this way
+ *  too). Stamp an expiry just past the worker's 16-day grace so the next
+ *  attempt comes in about a day, when the 24-hour floor has certainly passed. */
+const THREADS_RETRY_SOON_MS = 17 * 24 * 60 * 60 * 1000;
+
+const THREADS_DEAD_MSG = 'Threads session expired, toggle cloud publishing off and on in Connect to refresh.';
+
+/** The token answers /me. A refused refresh alone never proves a dead login. */
+async function tokenAlive(token: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${THREADS_API}/v1.0/me?fields=id`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal(),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    return r.ok && typeof j?.id === 'string' && j.id.length > 0;
+  } catch {
+    // Network trouble is not a verdict on the login: treat as alive, the
+    // caller then keeps the token and the next pass tries again.
+    return true;
+  }
+}
+
+/** The token row as it is now. A re-import (the phone re-sends its copy every
+ *  time Connect opens, the web on every reconnect) replaces the Vault secret,
+ *  so the id a job loaded a moment ago can already be gone. */
+async function currentSecret(channelId: string, loadedId: string): Promise<{ id: string; token: string } | null> {
+  const row = await tokenState(channelId);
+  const id = row?.access_token_secret_id ?? loadedId;
+  const token = id ? await readSecret(id).catch(() => null) : null;
+  return id && token ? { id, token } : null;
+}
+
 /**
  * Valid long-lived Threads token, rotated in place when it is near death.
  *
@@ -251,19 +286,31 @@ async function patchExpiry(channelId: string, expiresAt: Date): Promise<void> {
  *
  * Meta refuses to rotate a token younger than 24 hours. That is not a failure:
  * it proves the token is live, and it bounds the remaining life at ~59 days,
- * which is stamped so the watchdog stops probing every 15 minutes. Only a
- * missing secret or 401 / code 190 is auth-dead.
+ * which is stamped so the watchdog stops probing every 15 minutes.
+ *
+ * Auth-dead needs proof: a missing secret only counts after the token row was
+ * re-read (a re-import may have swapped it), and a 401 / code 190 from the
+ * refresh endpoint only counts when the token also fails /me. Marking a live
+ * channel expired made users reconnect Threads over and over.
  */
 export async function ensureToken(b: Bundle, force = false): Promise<string> {
   if (!b.secrets.access_secret_id) {
     throw new Error('Threads token missing, re-enable cloud publishing.');
   }
-  const nearExpiry =
-    !b.secrets.expires_at || Date.parse(b.secrets.expires_at) <= Date.now() + THREADS_REFRESH_GRACE_MS;
-  const current = await readSecret(b.secrets.access_secret_id);
+  let secretId = b.secrets.access_secret_id;
+  let expiresAt = b.secrets.expires_at;
+  let current = await readSecret(secretId).catch(() => null);
   if (!current) {
-    throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
+    const fresh = await currentSecret(b.channel.id, secretId);
+    if (!fresh) throw new Error(THREADS_DEAD_MSG);
+    if (fresh.id !== secretId) {
+      const row = await tokenState(b.channel.id);
+      expiresAt = row?.expires_at ?? null;
+    }
+    secretId = fresh.id;
+    current = fresh.token;
   }
+  const nearExpiry = !expiresAt || Date.parse(expiresAt) <= Date.now() + THREADS_REFRESH_GRACE_MS;
   if (!force && !nearExpiry) return current;
 
   const url =
@@ -271,12 +318,9 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     `&access_token=${encodeURIComponent(current)}`;
   const r = await fetch(url, { signal: signal() });
   const j: any = await r.json().catch(() => ({}));
-  if (r.status === 401 || j?.error?.code === 190) {
-    throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
-  }
   if (j?.access_token) {
     const token = String(j.access_token);
-    if (token !== current) await updateSecret(b.secrets.access_secret_id, token);
+    if (token !== current) await updateSecret(secretId, token);
     const expiresIn = Number(j.expires_in) > 0 ? Number(j.expires_in) : THREADS_TOKEN_LIFE_S;
     await patchExpiry(b.channel.id, new Date(Date.now() + expiresIn * 1000));
     info(
@@ -289,6 +333,22 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     await patchExpiry(b.channel.id, new Date(Date.now() + THREADS_TOKEN_FLOOR_MS));
     info(`threads: token for ${b.channel.external_id} is not due for an extension yet, keeping it`);
     return current;
+  }
+  if (r.status === 401 || j?.error?.code === 190) {
+    // A re-import may have replaced the token while this call was in flight.
+    const fresh = await currentSecret(b.channel.id, secretId);
+    if (fresh && fresh.token !== current && (await tokenAlive(fresh.token))) {
+      info(`threads: token for ${b.channel.external_id} was replaced mid-refresh, using the new one`);
+      return fresh.token;
+    }
+    if (await tokenAlive(current)) {
+      await patchExpiry(b.channel.id, new Date(Date.now() + THREADS_RETRY_SOON_MS));
+      info(
+        `threads: refresh refused for ${b.channel.external_id} (${msg.slice(0, 80) || r.status}) but the token reads /me, keeping it`,
+      );
+      return current;
+    }
+    throw new Error(THREADS_DEAD_MSG);
   }
   throw new Error(gerr(j, 'Threads token refresh failed', 'refresh'));
 }
@@ -321,6 +381,58 @@ async function exactThreadsId(b: Bundle, saved: string, token: string): Promise<
   }
 }
 
+/** Threads carousel (2–20 images/videos): child containers, CAROUSEL parent,
+ *  then publish. Text/topic ride on the parent. */
+async function publishCarousel(args: {
+  threadsId: string;
+  token: string;
+  text: string;
+  items: { kind: 'IMAGE' | 'VIDEO'; url: string }[];
+  topicTag?: string;
+  replyToId?: string;
+}): Promise<string> {
+  const tok = encodeURIComponent(args.token);
+  const children: string[] = [];
+  for (const m of args.items.slice(0, 20)) {
+    const params =
+      `media_type=${m.kind}&is_carousel_item=true` +
+      (m.kind === 'IMAGE' ? `&image_url=${encodeURIComponent(m.url)}` : `&video_url=${encodeURIComponent(m.url)}`) +
+      `&access_token=${tok}`;
+    const c = await fetch(`${THREADS_API}/v1.0/${args.threadsId}/threads?${params}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${args.token}` },
+      signal: signal(),
+    });
+    const cj: any = await c.json().catch(() => ({}));
+    if (c.status === 401) throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (cj?.error || !cj?.id) throw new Error(gerr(cj, 'Threads carousel item failed', 'carousel-item') + codeHint(cj));
+    children.push(String(cj.id));
+  }
+  await Promise.all(children.map((id) => waitFinished(id, tok, 90_000)));
+  const params =
+    `media_type=CAROUSEL&children=${children.map(encodeURIComponent).join(',')}` +
+    `&text=${encodeURIComponent(args.text)}` +
+    (args.topicTag ? `&topic_tag=${encodeURIComponent(args.topicTag)}` : '') +
+    (args.replyToId ? `&reply_to_id=${encodeURIComponent(args.replyToId)}` : '') +
+    `&access_token=${tok}`;
+  const c = await fetch(`${THREADS_API}/v1.0/${args.threadsId}/threads?${params}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${args.token}` },
+    signal: signal(),
+  });
+  const cj: any = await c.json().catch(() => ({}));
+  if (cj?.error || !cj?.id) throw new Error(gerr(cj, 'Threads carousel failed', 'carousel') + codeHint(cj));
+  const parentId = String(cj.id);
+  await waitFinished(parentId, tok, 90_000);
+  const pub = await publishContainer(
+    { threadsId: args.threadsId, token: args.token, text: args.text, kind: 'TEXT' },
+    parentId,
+    tok,
+  );
+  if (pub.id) return pub.id;
+  throw new Error((pub.err ?? 'Threads publish failed') + codeHint({ error: { code: pub.code } }));
+}
+
 export async function publishThreadsTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
   const b = bundle as Bundle;
   const savedId = b.channel.external_id;
@@ -332,17 +444,31 @@ export async function publishThreadsTarget(bundle: Bundle): Promise<{ remoteId: 
   const threadsId = await exactThreadsId(b, savedId, token);
 
   const text = (b.target.caption ?? b.post.body ?? '').trim();
-  const first = (b.media ?? [])
+  const media = (b.media ?? [])
     .filter((m) => m.kind === 'image' || m.kind === 'video')
-    .sort((a, z) => a.position - z.position)[0];
+    .sort((a, z) => a.position - z.position);
+  const first = media[0];
   const kind = !first ? 'TEXT' : first.kind === 'video' ? 'VIDEO' : 'IMAGE';
   let mediaUrl = '';
-  let scratchKey: string | undefined;
-  if (first && kind === 'IMAGE') {
+  const scratchKeys: string[] = [];
+  /** Two or more attachments is a Threads carousel. */
+  let carousel: { kind: 'IMAGE' | 'VIDEO'; url: string }[] | null = null;
+  if (media.length >= 2) {
+    carousel = [];
+    for (const m of media.slice(0, 20)) {
+      if (m.kind === 'video') {
+        carousel.push({ kind: 'VIDEO', url: await storageSign('post-media', m.storage_path, 3600) });
+      } else {
+        const img = await threadsImageUrl(m);
+        carousel.push({ kind: 'IMAGE', url: img.url });
+        if (img.scratchKey) scratchKeys.push(img.scratchKey);
+      }
+    }
+  } else if (first && kind === 'IMAGE') {
     // Threads only pulls JPEG/PNG; transcode anything else up front.
     const img = await threadsImageUrl(first);
     mediaUrl = img.url;
-    scratchKey = img.scratchKey;
+    if (img.scratchKey) scratchKeys.push(img.scratchKey);
   } else if (first) {
     // Threads pulls the video file itself, signed URL works (bearer URL, 1h).
     mediaUrl = await storageSign('post-media', first.storage_path, 3600);
@@ -385,19 +511,28 @@ export async function publishThreadsTarget(bundle: Bundle): Promise<{ remoteId: 
 
   let remoteId = '';
   if (segments.length > 1) {
-    info(`threads target ${b.target.id}: THREAD ${segments.length}`);
+    info(`threads target ${b.target.id}: THREAD ${segments.length}${carousel ? ` (carousel ${carousel.length})` : ''}`);
     let parent: string | undefined;
     for (let i = 0; i < segments.length; i++) {
-      const id = await publishOne({
-        threadsId,
-        token,
-        text: cap(segments[i], 500),
-        mediaUrl: i === 0 ? mediaUrl : undefined,
-        kind: i === 0 ? kind : 'TEXT',
-        topicTag: i === 0 ? tag || undefined : undefined,
-        replyToId: parent,
-      });
-      if (i === 0) {
+      const head = i === 0;
+      const id = head && carousel
+        ? await publishCarousel({
+            threadsId,
+            token,
+            text: cap(segments[0], 500),
+            items: carousel,
+            topicTag: tag || undefined,
+          })
+        : await publishOne({
+            threadsId,
+            token,
+            text: cap(segments[i], 500),
+            mediaUrl: head ? mediaUrl : undefined,
+            kind: head ? kind : 'TEXT',
+            topicTag: head ? tag || undefined : undefined,
+            replyToId: parent,
+          });
+      if (head) {
         remoteId = id;
         // Record the head immediately so a mid-thread failure resumes here.
         await markTargetProgress(b.target.id, id, progressUrl(id)).catch((e) =>
@@ -407,21 +542,29 @@ export async function publishThreadsTarget(bundle: Bundle): Promise<{ remoteId: 
       parent = id;
     }
   } else {
-    info(`threads target ${b.target.id}: ${kind}${tag ? ` #${tag}` : ''}`);
-    remoteId = await publishOne({
-      threadsId,
-      token,
-      text: cap(text, 500),
-      mediaUrl,
-      kind,
-      topicTag: tag || undefined,
-    });
+    info(`threads target ${b.target.id}: ${carousel ? `CAROUSEL ${carousel.length}` : kind}${tag ? ` #${tag}` : ''}`);
+    remoteId = carousel
+      ? await publishCarousel({
+          threadsId,
+          token,
+          text: cap(text, 500),
+          items: carousel,
+          topicTag: tag || undefined,
+        })
+      : await publishOne({
+          threadsId,
+          token,
+          text: cap(text, 500),
+          mediaUrl,
+          kind,
+          topicTag: tag || undefined,
+        });
     await markTargetProgress(b.target.id, remoteId, progressUrl(remoteId)).catch((e) =>
       debug(`threads target ${b.target.id}: progress write failed: ${String(e)}`),
     );
   }
-  // The container reached FINISHED inside publishOne, meaning Meta has
-  // pulled the image bytes; the transcoded scratch copy can go.
-  if (scratchKey) await r2Remove(scratchKey).catch((e) => debug(`threads scratch cleanup: ${String(e)}`));
+  // The container reached FINISHED inside publish, meaning Meta has pulled the
+  // image bytes; the transcoded scratch copies can go.
+  for (const k of scratchKeys) await r2Remove(k).catch((e) => debug(`threads scratch cleanup: ${String(e)}`));
   return { remoteId, remoteUrl: progressUrl(remoteId) };
 }

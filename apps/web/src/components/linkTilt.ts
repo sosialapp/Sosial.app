@@ -38,6 +38,28 @@ export function holdBackground(): () => void {
   };
 }
 export const backgroundHeld = () => typeof document !== 'undefined' && !!document.documentElement.dataset.lpHold;
+
+/** How long after the last scroll the live backgrounds stay still, ms. */
+export const SCROLL_REST_MS = 160;
+let lastScroll = -Infinity;
+let watchingScroll = false;
+/**
+ * Whether the page (or the editor's phone frame) is scrolling right now. The
+ * live backgrounds are fixed behind the page, so while it scrolls they hold
+ * their frame: the GPU then only moves the page, which kept fast scrolls from
+ * smearing buttons or flashing grey on weaker laptops and phones. They pick up
+ * again a moment after the scroll stops; the currents are slow enough that the
+ * pause doesn't show.
+ */
+export function scrollBusy(): boolean {
+  if (typeof document === 'undefined') return false;
+  if (!watchingScroll) {
+    watchingScroll = true;
+    // Capture: also hears scrolls inside elements (the editor's frame), which don't bubble.
+    document.addEventListener('scroll', () => { lastScroll = performance.now(); }, { capture: true, passive: true });
+  }
+  return performance.now() - lastScroll < SCROLL_REST_MS;
+}
 /** The latest of those (the prompt may load after it was sent). */
 export const tiltAskNow = (): (() => void) | null => (globalThis as { __lpTiltAsk?: (() => void) | null }).__lpTiltAsk ?? null;
 

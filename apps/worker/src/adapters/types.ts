@@ -58,6 +58,8 @@ export interface NormalizedComment {
   createdAt: string;
   /** true when the connected account wrote it (our own reply in the thread) */
   isOwn?: boolean;
+  /** Star rating 1-5 when the comment is a review (Google Business); absent otherwise. */
+  rating?: number | null;
 }
 
 /**

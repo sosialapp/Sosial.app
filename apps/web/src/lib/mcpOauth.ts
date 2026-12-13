@@ -6,8 +6,16 @@ import { createHash, randomBytes } from 'node:crypto';
  * /api/mcp needs no new verification path.
  */
 
-/** What a connected client may do. Deliberately no delete or comment scopes. */
-export const OAUTH_SCOPES = ['posts:read', 'posts:write', 'posts:schedule', 'channels:read', 'media:read', 'bank:read'];
+/** What a connected client may do: everything an agent needs to manage the
+ *  workspace. Public or permanent actions (publishing, scheduling, replies,
+ *  deletes, unscheduling) still stop for the user's approval in Sosial
+ *  (mcp/confirm + app/mcp/approvals). */
+export const OAUTH_SCOPES = [
+  'posts:read', 'posts:write', 'posts:schedule', 'posts:delete',
+  'channels:read', 'media:read',
+  'comments:read', 'comments:write',
+  'bank:read', 'bank:write',
+];
 
 export const ACCESS_TTL_SEC = 24 * 60 * 60;
 export const CODE_TTL_SEC = 10 * 60;

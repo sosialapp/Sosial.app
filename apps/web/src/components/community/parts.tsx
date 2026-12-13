@@ -7,7 +7,7 @@
  * the left and the open item on the right at lg+, one or the other below.
  */
 
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { User, MessageCircle } from '@/components/icons';
 import SafeImg from '@/components/SafeImg';
 import SegmentedPills from '@/components/ui/segmented-pills';
@@ -15,6 +15,7 @@ import ChannelAvatar from '@/components/ChannelAvatar';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import { channelAvatar } from '@/lib/channelAvatar';
 import { providerMeta } from '@/lib/providers';
+import { splitMatches } from '@/lib/communitySearch';
 import type { ConnectedChannel } from '@/lib/types';
 
 export function when(iso: string | null | undefined): string {
@@ -57,8 +58,9 @@ export function clock(iso: string): string {
  * a glance.
  */
 /** Meta only shares most commenters' identity with apps it has approved for
- *  it, so the worker stores these placeholders when no name came back. */
-const PLACEHOLDERS = new Set(['page visitor', 'instagram user', 'facebook user']);
+ *  it, and LinkedIn may send no names at all, so the worker stores these
+ *  placeholders when no name came back. */
+const PLACEHOLDERS = new Set(['page visitor', 'instagram user', 'facebook user', 'linkedin member']);
 export function isAnonymous(name: string | null | undefined): boolean {
   const n = (name ?? '').trim().toLowerCase();
   return !n || PLACEHOLDERS.has(n);
@@ -67,7 +69,7 @@ export function isAnonymous(name: string | null | undefined): boolean {
 /** A readable label for a commenter: their name, else "<Network> user". */
 export function commenterName(name: string | null | undefined, platform?: string): string {
   if (!isAnonymous(name)) return String(name).trim();
-  const label = platform === 'instagram' ? 'Instagram user' : platform === 'facebook' ? 'Facebook user' : 'Someone';
+  const label = platform === 'instagram' ? 'Instagram user' : platform === 'facebook' ? 'Facebook user' : platform === 'linkedin' ? 'LinkedIn member' : 'Someone';
   return label;
 }
 
@@ -337,3 +339,21 @@ export function isWide(): boolean {
 
 export const errorBox =
   'rounded-xl bg-[#FDEBEC] px-3.5 py-2.5 text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]';
+
+/** A line with the search words marked (lib/communitySearch). */
+export function Highlight({ text, term }: { text: string; term: string }) {
+  if (!term) return <>{text}</>;
+  return (
+    <>
+      {splitMatches(text, term).map((p, i) =>
+        p.hit ? (
+          <mark key={i} className="rounded-[3px] bg-accent/45 px-px text-inherit">
+            {p.text}
+          </mark>
+        ) : (
+          <Fragment key={i}>{p.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}

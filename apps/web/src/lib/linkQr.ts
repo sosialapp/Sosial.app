@@ -9,7 +9,7 @@ import { socialOf } from '@/lib/linkUrls';
  * link's code in the middle. Nothing picked = one slice, the page itself.
  *
  *   page.profile.qr       ['page' | block id, …]  at most QR_MAX
- *   page.profile.qrLook   colours, caption, centre logo, page slice (QrLook)
+ *   page.profile.qrLook   colours (one for all, or per link), caption, centre logo, page slice (QrLook)
  *
  * Pure: the editor, the public page, the phone (src/utils/linkQr) and the tests.
  */
@@ -18,8 +18,17 @@ export const QR_MAX = 6;
 /** The page itself, as a slice. */
 export const QR_PAGE = 'page';
 
-/** Blocks that can be a slice: ones that go to a single web address. */
-export const QR_KINDS = new Set<LinkBlock['kind']>(['link', 'product', 'social', 'embed']);
+/** Blocks that can be a slice: ones that go to a single web address, and maps (their place on Google Maps). */
+export const QR_KINDS = new Set<LinkBlock['kind']>(['link', 'product', 'social', 'embed', 'map']);
+
+/** The address a block's slice opens: its link, or for a map its place on Google Maps (the app on phones). */
+export function qrUrlOf(b: Pick<LinkBlock, 'kind' | 'url' | 'data'>): string | null {
+  if (b.kind === 'map') {
+    const place = typeof b.data?.place === 'string' ? b.data.place.trim() : '';
+    return place ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}` : null;
+  }
+  return b.url || null;
+}
 
 export interface QrItem {
   id: string;
@@ -27,6 +36,8 @@ export interface QrItem {
   url: string;
   /** A social brand for the slice's icon ("instagram"), else null. */
   brand: string | null;
+  /** A map block's place: the slice wears a pin. */
+  map?: true;
 }
 
 /** Keeps known slices only: 'page' or a block id, once each, at most QR_MAX. */
@@ -55,6 +66,8 @@ export function sliceLabel(text: string, max = 12): string {
 export interface QrLook {
   /** The chosen slice's colour: the page accent (absent), each link's brand colour, or a fixed #rrggbb. */
   color?: 'brand' | string;
+  /** A colour of the owner's own for single slices, by slice id ('page' or a block id): #rrggbb, over `color`. */
+  colors?: Record<string, string>;
   /** Paint the code's dots in that colour too (darkened until it scans on white). */
   dots?: true;
   /** Where the link's name and address sit: under the wheel (absent), above it, or hidden. */
@@ -76,6 +89,8 @@ export function cleanQrLook(raw: unknown): QrLook | undefined {
   const r = raw as Record<string, unknown>;
   const out: QrLook = {};
   if (r.color === 'brand' || (typeof r.color === 'string' && HEX.test(r.color))) out.color = (r.color as string).toLowerCase() === 'brand' ? 'brand' : (r.color as string).toUpperCase();
+  const colors = cleanQrColors(r.colors);
+  if (colors) out.colors = colors;
   if (r.dots === true) out.dots = true;
   if (r.caption === 'top' || r.caption === 'off') out.caption = r.caption;
   if (typeof r.text === 'string') {
@@ -86,6 +101,20 @@ export function cleanQrLook(raw: unknown): QrLook | undefined {
   if (r.logo === true) out.logo = true;
   if (r.page === false) out.page = false;
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Per-slice colours: known slice ids ('page' or a block id) with a #rrggbb each, a few more than QR_MAX kept so swaps don't lose them. */
+function cleanQrColors(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [id, c] of Object.entries(raw as Record<string, unknown>)) {
+    if (id !== QR_PAGE && !/^[0-9a-f-]{36}$/i.test(id)) continue;
+    if (typeof c !== 'string' || !HEX.test(c)) continue;
+    out[id] = c.toUpperCase();
+    if (++n >= QR_MAX * 2) break;
+  }
+  return n ? out : undefined;
 }
 
 /**
@@ -107,10 +136,15 @@ export function qrItems(picked: string[] | undefined, blocks: LinkBlock[], pageU
       continue;
     }
     const b = blocks.find((x) => x.id === id);
-    if (!b || !QR_KINDS.has(b.kind) || !b.url || b.visible === false) continue;
-    const brand = socialOf(b.url);
-    const label = b.title?.trim() || (brand ? BRAND_LABEL[brand] ?? brand.charAt(0).toUpperCase() + brand.slice(1) : hostOf(b.url));
-    out.push({ id, label, url: b.url, brand: brand ?? null });
+    const url = b ? qrUrlOf(b) : null;
+    if (!b || !QR_KINDS.has(b.kind) || !url || b.visible === false) continue;
+    if (b.kind === 'map') {
+      out.push({ id, label: b.title?.trim() || 'Location', url, brand: null, map: true });
+      continue;
+    }
+    const brand = socialOf(url);
+    const label = b.title?.trim() || (brand ? BRAND_LABEL[brand] ?? brand.charAt(0).toUpperCase() + brand.slice(1) : hostOf(url));
+    out.push({ id, label, url, brand: brand ?? null });
   }
   return out;
 }
@@ -149,9 +183,11 @@ export const QR_INK = '#22201B';
  * The colours for one slice: `fill` the chosen slice's highlight, `ink` its
  * icon on that highlight, `code` the QR dots. `brandHex` is the slice's brand
  * colour (null for plain links and the page), `accent`/`accentFg` the page's.
+ * `id` is the slice's id: a colour set for that slice alone wins.
  */
-export function qrPaint(look: QrLook | undefined, brandHex: string | null, accent: string, accentFg: string): { fill: string; ink: string; code: string } {
-  const own = look?.color === 'brand' ? brandHex : look?.color && HEX.test(look.color) ? look.color : null;
+export function qrPaint(look: QrLook | undefined, brandHex: string | null, accent: string, accentFg: string, id?: string): { fill: string; ink: string; code: string } {
+  const mine = id ? look?.colors?.[id] : undefined;
+  const own = mine && HEX.test(mine) ? mine : look?.color === 'brand' ? brandHex : look?.color && HEX.test(look.color) ? look.color : null;
   const fill = own ?? accent;
   const ink = own ? (contrastOf(fill, '#FFFFFF') >= contrastOf(fill, '#17150F') ? '#FFFFFF' : '#17150F') : accentFg;
   const code = look?.dots ? inkOnWhite(fill) : QR_INK;

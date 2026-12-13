@@ -11,13 +11,14 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from '@/components/icons';
+import { RefreshCw, Search, X } from '@/components/icons';
 import CommentsFeed from '@/components/CommentsFeed';
 import MessagesInbox from '@/components/MessagesInbox';
 import CommunitySections from '@/components/CommunitySections';
 import { createClient } from '@/lib/supabase/client';
 import { usePostgresChanges } from '@/lib/realtime';
 import { requestScan } from '@/lib/scan';
+import { SEARCH_MAX, searchTerm } from '@/lib/communitySearch';
 import type { ConnectedChannel } from '@/lib/types';
 
 type InboxTab = 'comments' | 'messages';
@@ -39,6 +40,18 @@ export default function CommunityInbox({
   const [reloadKey, setReloadKey] = useState(0);
   const [scanning, setScanning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** The search box as typed, and the cleaned term the lists search for (a beat after typing stops). */
+  const [typed, setTyped] = useState('');
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const next = searchTerm(typed);
+    if (!next) {
+      setQuery('');
+      return;
+    }
+    const t = window.setTimeout(() => setQuery(next), 300);
+    return () => window.clearTimeout(t);
+  }, [typed]);
 
   const fetchUnseen = useCallback(async () => {
     const sb = createClient();
@@ -60,7 +73,10 @@ export default function CommunityInbox({
 
   useEffect(() => {
     void fetchUnseen();
-    const t = setInterval(() => void fetchUnseen(), 45_000);
+    // Realtime moves the badges; this is the safety net, and a hidden tab skips it.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchUnseen();
+    }, 45_000);
     const onFocus = () => void fetchUnseen();
     window.addEventListener('focus', onFocus);
     return () => {
@@ -113,6 +129,12 @@ export default function CommunityInbox({
       await new Promise((r) => setTimeout(r, 8000));
       setReloadKey((k) => k + 1);
       await fetchUnseen();
+      // Slower platforms (several posts to read) land after that beat; Realtime
+      // usually brings them, and one quiet re-read covers a socket that missed it.
+      window.setTimeout(() => {
+        setReloadKey((k) => k + 1);
+        void fetchUnseen();
+      }, 17_000);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not start the refresh.');
     } finally {
@@ -137,6 +159,28 @@ export default function CommunityInbox({
         </button>
       </div>
 
+      <label className="flex h-10 items-center gap-2 rounded-full border border-line bg-card px-3.5 focus-within:ring-2 focus-within:ring-accent/40" htmlFor="community-search">
+        <Search className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
+        <input
+          id="community-search"
+          type="search"
+          value={typed}
+          maxLength={SEARCH_MAX}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setTyped('');
+          }}
+          placeholder={tab === 'comments' ? 'Search comments and names' : 'Search messages and names'}
+          aria-label={tab === 'comments' ? 'Search comments' : 'Search messages'}
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-faint focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        />
+        {typed ? (
+          <button type="button" onClick={() => setTyped('')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink" aria-label="Clear search">
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
+      </label>
+
       {err ? (
         <p className="rounded-xl bg-[#FDEBEC] px-3.5 py-2.5 text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]">
           {err}
@@ -144,13 +188,14 @@ export default function CommunityInbox({
       ) : null}
 
       {tab === 'comments' ? (
-        <CommentsFeed channels={channels} workspaceId={workspaceId} reloadKey={reloadKey} />
+        <CommentsFeed channels={channels} workspaceId={workspaceId} reloadKey={reloadKey} query={query} />
       ) : (
         <MessagesInbox
           workspaceId={workspaceId}
           channels={channels}
           paid={plan !== 'free'}
           reloadKey={reloadKey}
+          query={query}
         />
       )}
     </div>

@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  ChevronDown, Download, FileText, Film, Folder, FolderPlus, ImagePlus, Loader2, Pencil, Plus, Search, Star, Trash2, X,
+  ChevronDown, Download, FileText, Film, Folder, FolderPlus, ImagePlus, Loader2, Pencil, Plus, RefreshCw, Search, Sparkles, Star, Trash2, X,
 } from '@/components/icons';
 import { uploadMedia } from '@/lib/mediaUpload';
 import { bankFileKind, formatBytes, readTextFile, shrinkImage } from '@/lib/contentBankMedia';
 import {
   BANK_BODY_MAX, BANK_NAME_MAX, BANK_TITLE_MAX, FOLDER_DEPTH_MAX,
   addMediaItem, createBank, createFolder, deleteBank, deleteBankItem, deleteFolder, folderAndBelow, folderPath,
-  importCandidates, importPosts, listFolders, listItems, moveItem, recentMedia, renameBank, renameFolder, saveItem, setPinned, signPaths,
+  importCandidates, importPosts, learnNow, listFolders, listItems, moveItem, recentMedia, renameBank, renameFolder, saveItem,
+  setAutolearn, setPinned, signPaths,
   type Bank, type BankFolder, type BankItem, type ImportCandidate, type LibraryMedia,
 } from '@/lib/contentBank';
 import { useMessages } from '@/lib/i18n/client';
@@ -49,6 +50,7 @@ export default function ContentBank({
   initialItemCount,
   itemLimit,
   bankLimit,
+  learnWeekly,
 }: {
   workspaceId: string;
   initialBanks: Bank[];
@@ -58,6 +60,7 @@ export default function ContentBank({
   initialItemCount: number;
   itemLimit: number | null;
   bankLimit: number | null;
+  learnWeekly: number;
   templates?: BankTemplateSource[];
 }) {
   const t = useMessages();
@@ -145,6 +148,44 @@ export default function ContentBank({
       setItems(i);
     });
   };
+
+  /* -------------------------------------------------------- auto-learn */
+  // Weekly the job learns from the workspace's best posts; the newest five
+  // stay pinned so they are always in the prompt. The Style card is the
+  // distilled version of the same five.
+  const [learning, setLearning] = useState(false);
+  const learnCap = Math.min(learnWeekly, bank?.autolearn_cap ?? learnWeekly);
+  const toggleLearn = () =>
+    act(async () => {
+      if (!bank) return;
+      const next = !bank.autolearn;
+      await setAutolearn(await sb(), workspaceId, bank.id, { autolearn: next });
+      setBanks((l) => l.map((b) => (b.id === bank.id ? { ...b, autolearn: next } : b)));
+    });
+  const saveLearnCap = (n: number) =>
+    act(async () => {
+      if (!bank) return;
+      await setAutolearn(await sb(), workspaceId, bank.id, { autolearn_cap: n });
+      setBanks((l) => l.map((b) => (b.id === bank.id ? { ...b, autolearn_cap: n } : b)));
+    });
+  const runLearn = () =>
+    act(async () => {
+      if (!bank) return;
+      setLearning(true);
+      try {
+        const c = await sb();
+        const r = await learnNow(c, workspaceId, bank.id);
+        const [f, i] = await Promise.all([listFolders(c, workspaceId, bank.id), listItems(c, workspaceId, bank.id)]);
+        setFolders(f);
+        setItems(i);
+        setBanks((l) => l.map((b) => (b.id === bank.id
+          ? { ...b, autolearn_last_run_at: new Date().toISOString(), autolearn_folder_id: r.folder_id, autolearn_card_id: r.card?.id ?? b.autolearn_card_id }
+          : b)));
+        setNotice(r.added ? fill(t('bankLearnAdded'), { n: r.added }) : (r.note ?? t('bankLearnNothing')));
+      } finally {
+        setLearning(false);
+      }
+    });
 
   /* ---------------------------------------------------------- folders */
   const children = (parent: string | null) => folders.filter((f) => f.parent_id === parent);
@@ -473,6 +514,66 @@ export default function ContentBank({
         </p>
       ) : null}
 
+      {/* Weekly auto-learn (p213): best posts become style examples. */}
+      <div className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
+        <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink sm:grid">
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
+            {t('bankLearnTitle')}
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${bank.autolearn ? 'bg-accent-soft text-accent-ink' : 'bg-surface text-faint'}`}>
+              {bank.autolearn ? t('bankLearnOn') : t('bankLearnOff')}
+            </span>
+          </p>
+          <p className="mt-0.5 text-xs text-muted">{fill(t('bankLearnHint'), { n: learnCap })}</p>
+          <p className="mt-0.5 text-xs text-faint">
+            {bank.autolearn_last_run_at
+              ? fill(t('bankLearnLast'), { when: new Date(bank.autolearn_last_run_at).toLocaleDateString() })
+              : t('bankLearnNever')}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-soft">
+            <span className="sr-only">{t('bankLearnCap')}</span>
+            <select
+              value={learnCap}
+              onChange={(e) => void saveLearnCap(Number(e.target.value))}
+              disabled={busy}
+              className="field h-8 w-14 px-2 text-xs"
+            >
+              {Array.from({ length: learnWeekly }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+            {t('bankLearnPerWeek')}
+          </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!bank.autolearn}
+            onClick={() => void toggleLearn()}
+            disabled={busy}
+            className={`inline-flex h-8 items-center rounded-full border px-3 text-xs font-semibold transition ${
+              bank.autolearn
+                ? 'border-accent/40 bg-accent-soft text-accent-ink'
+                : 'border-line bg-surface text-soft hover:text-ink'
+            }`}
+          >
+            {bank.autolearn ? t('bankLearnStop') : t('bankLearnStart')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runLearn()}
+            disabled={busy || learning}
+            className="btn btn-ghost btn-sm inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${learning ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {learning ? t('bankLearnRunning') : t('bankLearnRun')}
+          </button>
+        </div>
+      </div>
+
       {/* Three ways to save */}
       {full ? (
         <p className="rounded-2xl bg-card px-4 py-3 text-sm text-muted">
@@ -646,6 +747,11 @@ export default function ContentBank({
             className="inline-flex h-9 items-center gap-1.5 rounded-full bg-card px-4 text-sm font-semibold text-soft transition hover:bg-surface hover:text-ink"
           >
             <Folder className="h-3.5 w-3.5" aria-hidden="true" />{f.name}
+            {f.id === bank.autolearn_folder_id ? (
+              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-accent-ink">
+                {t('bankLearnBadge')}
+              </span>
+            ) : null}
           </button>
         ))}
         {path.length < FOLDER_DEPTH_MAX ? (

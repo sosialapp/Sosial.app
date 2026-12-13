@@ -60,7 +60,7 @@ function friendly(code: string, fallback: string): string {
     case 'url_ownership_unverified':
       return 'TikTok only pulls photos from a domain you own and have verified, set the photo host in Connect → TikTok (video posts don’t need it).' + tag;
     case 'picture_size_check_failed':
-      return 'TikTok rejected the photo size, photos must fit 1080p (longest side ≤ 1920px). The photo host now resizes automatically, so retry.' + tag;
+      return 'TikTok rejected the photo size. Photos must fit its 1080p box: long side ≤ 1920px, short side ≤ 1080px, and at least 360px on both sides. The photo host now fits that box automatically, so retry.' + tag;
     default:
       return fallback + tag;
   }
@@ -301,6 +301,12 @@ async function pollStatus(publishId: string, token: string, kind: string): Promi
         );
       }
       if (!code || code === 'ok') {
+        // TikTok names the cause in fail_reason with an empty code; map the
+        // known ones (picture_size_check_failed) to their human explanation.
+        if (reason) {
+          const human = friendly(reason, '');
+          if (human && !human.startsWith(' [')) throw new Error(human);
+        }
         throw new Error(`TikTok failed to process the ${kind}${detail}`);
       }
       throw new Error(friendly(code, `TikTok failed to process the ${kind}.`) + detail);

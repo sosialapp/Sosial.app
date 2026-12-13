@@ -73,6 +73,9 @@ export async function GET() {
       .from('connected_channels')
       .select('id,provider,handle,display_name,status')
       .eq('workspace_id', ctx.workspace.id)
+      // Revoked channels cannot reply; keep them out of the editor just like
+      // the mobile Auto-replies screen does.
+      .neq('status', 'revoked')
       .in('provider', REPLY_PROVIDERS)
       .order('provider'),
     getEntitlement(ctx.workspace.id),

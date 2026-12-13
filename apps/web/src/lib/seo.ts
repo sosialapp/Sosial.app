@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { LOCALES, type Locale } from '@/lib/i18n/locales';
+import { PUBLIC_LOCALES, type Locale } from '@/lib/i18n/locales';
 import { OG_LOCALE, hreflangAlternates, isLocalizedPath, localizedPath } from '@/lib/i18n/routing';
 
 /**
@@ -38,12 +38,40 @@ export function seoDescription(text: string): string {
   return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:.\s]+$/, '')}…`;
 }
 
+/** Share card design version: bump when app/og or lib/ogScene changes look,
+ *  so Facebook, X and LinkedIn fetch the new card instead of their cached one. */
+const OG_VERSION = '3';
+
+/** The picture each page's share card shows under its headline (lib/ogScene);
+ *  pages not listed get the headline alone. Only the homepage shows the app. */
+const PAGE_PICTURES: [RegExp, string][] = [
+  [/^\/transparency$/, 'numbers'],
+  [/^\/pricing$/, 'pricing'],
+  [/^\/(integrations|publish)$/, 'channels'],
+  [/^\/link-in-bio/, 'link'],
+  [/^\/ai-assistant$/, 'chat'],
+  [/^\/features\/inbox$/, 'inbox'],
+  [/^\/features\/analytics$/, 'stats'],
+];
+
+function pagePicture(path: string, channel?: string): string {
+  if (channel) return 'channel';
+  return PAGE_PICTURES.find(([re]) => re.test(path))?.[1] ?? 'plain';
+}
+
 /** The generic share card (app/og): a headline, an optional kicker and channel logo. */
-export function ogImagePath({ title, kicker, channel }: { title: string; kicker?: string; channel?: string }): string {
+export function ogImagePath({ title, kicker, channel, path = '' }: { title: string; kicker?: string; channel?: string; path?: string }): string {
   const q = new URLSearchParams({ t: title });
   if (kicker) q.set('k', kicker);
   if (channel) q.set('c', channel);
+  q.set('s', pagePicture(path, channel));
+  q.set('v', OG_VERSION);
   return `/og?${q.toString()}`;
+}
+
+/** A blog post's share card (app/og reads its title, topic and cover). */
+export function blogCardPath(slug: string): string {
+  return `/og?${new URLSearchParams({ b: slug, v: OG_VERSION }).toString()}`;
 }
 
 export interface SeoInput {
@@ -79,7 +107,7 @@ export function seo(i: SeoInput): Metadata {
   const description = seoDescription(i.description);
   const shareTitle = i.shareTitle?.trim() || title;
   const image =
-    i.image === false ? null : i.image ?? ogImagePath({ title: i.cardTitle ?? i.title, kicker: i.kicker, channel: i.channel });
+    i.image === false ? null : i.image ?? ogImagePath({ title: i.cardTitle ?? i.title, kicker: i.kicker, channel: i.channel, path: i.path });
   const images = image ? [{ url: image, width: 1200, height: 630, alt: i.cardTitle ?? i.title }] : undefined;
   const localized = !!i.locale && isLocalizedPath(i.path);
   const locale: Locale = localized && i.locale ? i.locale : 'en';
@@ -94,7 +122,7 @@ export function seo(i: SeoInput): Metadata {
       url,
       siteName: i.siteName ?? 'Sosial',
       locale: OG_LOCALE[locale],
-      ...(localized ? { alternateLocale: LOCALES.filter((l) => l !== locale).map((l) => OG_LOCALE[l]) } : {}),
+      ...(localized ? { alternateLocale: PUBLIC_LOCALES.filter((l) => l !== locale).map((l) => OG_LOCALE[l]) } : {}),
       title: shareTitle,
       description,
       ...(images ? { images } : {}),

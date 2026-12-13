@@ -35,17 +35,13 @@ export const CARD_COLORS: Record<Exclude<PlanKey, 'ultimate'>, { bg: string; ink
 const CHANNELS: BrandProvider[] = [
   'instagram', 'tiktok', 'x', 'facebook', 'threads', 'youtube',
   'linkedin', 'bluesky', 'mastodon', 'pinterest', 'telegram', 'discord',
-  'wordpress', 'devto', 'hashnode', 'ghost', 'vk', 'gmb',
+  'wordpress', 'devto', 'hashnode', 'ghost', 'vk',
 ];
 
 const INTEGRATIONS = ['canva', 'unsplash', 'drive', 'gphotos', 'dropbox', 'onedrive', 'notion', 'zapier', 'grok'] as const;
 
 /** AI apps that run Sosial over MCP, shown after the integrations (same list as the landing LogoDock). */
 const AI_APPS = ['openbot', 'claude', 'chatgpt', 'gemini', 'copilot', 'cursor', 'codex', 'muse', 'hermes', 'openclaw'] as const;
-
-
-/** Listed but not connectable yet, mirrors ConnectPanel's COMING_SOON. */
-const COMING_SOON: BrandProvider[] = ['gmb'];
 
 /** The biggest annual saving across the paid plans (the "−20% yearly" tag). */
 const BEST_SAVING = Math.max(...PLAN_ORDER.map(annualSavingsPct));
@@ -201,7 +197,6 @@ export default function PricingPlans({
   const annual = interval === 'annual';
   const idx = PLAN_ORDER.indexOf(plan);
   const prevLabel = idx > 0 ? PLANS[PLAN_ORDER[idx - 1]].label : null;
-  const ordered = [...CHANNELS.filter((c) => !COMING_SOON.includes(c)), ...CHANNELS.filter((c) => COMING_SOON.includes(c))];
   const ctaHref = free ? '/login' : '/billing';
   const ctaLabel = free ? t('prStartFree') : t('prStartZero');
   const billed = priceFor(plan, interval);
@@ -310,14 +305,13 @@ export default function PricingPlans({
               <div className="mt-4 grid gap-3 border-t border-[#EFEEEB] pt-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Heading>{t('prChannels')}</Heading>
-                  {ordered.map((c) => {
+                  {CHANNELS.map((c) => {
                     const locked = free && c === 'x';
-                    const soon = COMING_SOON.includes(c);
                     return (
                       <span
                         key={c}
-                        title={locked ? t('prXPaid') : soon ? t('prSoon') : undefined}
-                        className={`flex h-[18px] w-[18px] items-center justify-center ${locked || soon ? 'opacity-30' : ''}`}
+                        title={locked ? t('prXPaid') : undefined}
+                        className={`flex h-[18px] w-[18px] items-center justify-center ${locked ? 'opacity-30' : ''}`}
                       >
                         <BrandIcon provider={c} className="h-full w-full" />
                       </span>

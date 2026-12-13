@@ -2,6 +2,7 @@
 import { readSecret } from './db';
 import { storageDownload, storageSign, storageHeadSize } from './rest';
 import { assertMediaAllowed } from './mediaLimits';
+import { instagramFeedImage, removeScratch } from './publishImages';
 
 const FB_GRAPH = 'https://graph.facebook.com/v21.0';
 const IG_GRAPH = 'https://graph.instagram.com';
@@ -254,45 +255,56 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
   const storyId = wantStory ? await igStory(b, igId, accessToken) : '';
   if (!feed) return { remoteId: storyId, remoteUrl: '' };
 
-  let creationId: string;
-  if (videos.length) {
-    const url = await storageSign('post-media', videos[0].storage_path, 3600);
-    // Cover: a stored object is signed at publish time (a pre-signed URL could
-    // expire before a scheduled post); otherwise use the public web URL.
-    let coverUrl = '';
-    const coverPath = String(b.target.options?.cover_path ?? '');
-    if (coverPath) {
-      try {
-        coverUrl = await storageSign('post-media', coverPath, 3600);
-      } catch {
-        coverUrl = '';
+  // Feed images are normalized to Instagram's allowed ratio (4:5 … 1.91:1)
+  // before the container is created: a template canvas authored for stories
+  // otherwise fails with "this aspect ratio is not supported". Converted
+  // copies are scratch objects, removed once Instagram has the media.
+  const scratch: (string | undefined)[] = [];
+  try {
+    let creationId: string;
+    if (videos.length) {
+      const url = await storageSign('post-media', videos[0].storage_path, 3600);
+      // Cover: a stored object is signed at publish time (a pre-signed URL could
+      // expire before a scheduled post); otherwise use the public web URL.
+      let coverUrl = '';
+      const coverPath = String(b.target.options?.cover_path ?? '');
+      if (coverPath) {
+        try {
+          coverUrl = await storageSign('post-media', coverPath, 3600);
+        } catch {
+          coverUrl = '';
+        }
       }
+      if (!coverUrl) coverUrl = String(b.target.options?.cover_url ?? '');
+      creationId = await igCreate(igId, accessToken, {
+        media_type: 'REELS',
+        video_url: url,
+        caption,
+        share_to_feed: 'true',
+        ...(coverUrl ? { cover_url: coverUrl } : {}),
+      });
+    } else if (images.length === 1) {
+      const hosted = await instagramFeedImage(images[0]);
+      scratch.push(hosted.scratchKey);
+      creationId = await igCreate(igId, accessToken, { image_url: hosted.url, caption });
+    } else if (images.length > 1) {
+      const children: string[] = [];
+      for (const image of images.slice(0, 10)) {
+        const hosted = await instagramFeedImage(image);
+        scratch.push(hosted.scratchKey);
+        children.push(await igCreate(igId, accessToken, { image_url: hosted.url, is_carousel_item: 'true' }));
+      }
+      creationId = await igCreate(igId, accessToken, { media_type: 'CAROUSEL', children: children.join(','), caption });
+    } else {
+      throw new Error('Instagram needs a photo or video.');
     }
-    if (!coverUrl) coverUrl = String(b.target.options?.cover_url ?? '');
-    creationId = await igCreate(igId, accessToken, {
-      media_type: 'REELS',
-      video_url: url,
-      caption,
-      share_to_feed: 'true',
-      ...(coverUrl ? { cover_url: coverUrl } : {}),
-    });
-  } else if (images.length === 1) {
-    const url = await storageSign('post-media', images[0].storage_path, 3600);
-    creationId = await igCreate(igId, accessToken, { image_url: url, caption });
-  } else if (images.length > 1) {
-    const children: string[] = [];
-    for (const image of images.slice(0, 10)) {
-      const url = await storageSign('post-media', image.storage_path, 3600);
-      children.push(await igCreate(igId, accessToken, { image_url: url, is_carousel_item: 'true' }));
-    }
-    creationId = await igCreate(igId, accessToken, { media_type: 'CAROUSEL', children: children.join(','), caption });
-  } else {
-    throw new Error('Instagram needs a photo or video.');
+    await waitInstagram(creationId, accessToken);
+    const r = await fetch(`${IG_GRAPH}/${igId}/media_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
+    const j = await json(r);
+    if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram publish failed.'));
+    const remoteId = String(j.id);
+    return { remoteId, remoteUrl: `https://www.instagram.com/p/${remoteId}/` };
+  } finally {
+    await removeScratch(scratch);
   }
-  await waitInstagram(creationId, accessToken);
-  const r = await fetch(`${IG_GRAPH}/${igId}/media_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
-  const j = await json(r);
-  if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram publish failed.'));
-  const remoteId = String(j.id);
-  return { remoteId, remoteUrl: `https://www.instagram.com/p/${remoteId}/` };
 }

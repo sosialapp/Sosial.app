@@ -54,6 +54,20 @@ describe('threadNeedsRead', () => {
     countCoversReplies: true,
   };
 
+  it('reads on Refresh what the count cannot vouch for, not more than every 2 minutes', () => {
+    // Threads, Bluesky, Mastodon, LinkedIn: no count, read 10 minutes ago on a post an hour old.
+    const blind: ThreadState = { ...base, count: null, countCoversReplies: false };
+    expect(threadNeedsRead(blind, NOW)).toBe(false); // the cadence would wait 30 minutes
+    expect(threadNeedsRead({ ...blind, onDemand: true }, NOW)).toBe(true);
+    expect(threadNeedsRead({ ...blind, onDemand: true, syncedAt: ago(1 * MINUTE) }, NOW)).toBe(false);
+    // Even an old post, which the cadence would leave for a day or for good.
+    expect(threadNeedsRead({ ...blind, onDemand: true, postedAt: ago(60 * DAY) }, NOW)).toBe(true);
+    // A count that covers replies still decides: unchanged means unchanged.
+    expect(threadNeedsRead({ ...base, onDemand: true }, NOW)).toBe(false);
+    // A known zero count stays skipped.
+    expect(threadNeedsRead({ ...blind, count: 0, storedCount: 0, onDemand: true }, NOW)).toBe(false);
+  });
+
   it('skips an unchanged thread when the count covers replies', () => {
     expect(threadNeedsRead(base, NOW)).toBe(false);
     expect(threadNeedsRead({ ...base, syncedAt: ago(20 * DAY) }, NOW)).toBe(false);

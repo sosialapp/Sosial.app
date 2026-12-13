@@ -64,6 +64,7 @@ export async function verifyApiKey(req: Request): Promise<ApiKeyContext | null> 
     if (!teams.some((t) => t.id === wanted)) return null;
     workspaceId = wanted;
   }
+  // No API call counter here: that feeds the hosted service's public stats.
   return {
     keyId: row.id,
     workspaceId,

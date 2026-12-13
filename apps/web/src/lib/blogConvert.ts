@@ -331,7 +331,18 @@ export function legacyToTipTap(blocks: Block[]): TipTapDoc {
       out.push({ type: 'image', attrs: { src: b.c, alt: '', title: b.caption ?? '' } });
     } else if (b.t === 'video') {
       if (!b.c.trim()) continue;
-      out.push({ type: 'socialEmbed', attrs: { url: b.c, caption: '' } });
+      out.push({ type: 'socialEmbed', attrs: { url: b.c, caption: b.caption ?? '' } });
+    } else if (b.t === 'chart') {
+      const points = b.c.filter((p) => p.label.trim()).map((p) => ({ label: p.label, value: Number(p.value) || 0 }));
+      if (points.length < 2) continue;
+      out.push({
+        type: 'chart',
+        attrs: {
+          kind: 'bar',
+          title: b.title ?? '',
+          data: encodeChartData(points),
+        },
+      });
     } else if (b.t === 'table') {
       const rows = b.c
         .map((r) => r.map((x) => x.trim()))

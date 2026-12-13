@@ -103,7 +103,9 @@ describe('renderTemplate', () => {
 describe('provider support', () => {
   it('knows comment and DM surfaces', () => {
     expect(providerCanReply('comment', 'youtube')).toBe(true);
-    expect(providerCanReply('comment', 'linkedin')).toBe(false);
+    expect(providerCanReply('comment', 'linkedin')).toBe(true);
+    expect(providerCanReply('message', 'linkedin')).toBe(false);
+    expect(providerCanReply('comment', 'tiktok')).toBe(false);
     expect(providerCanReply('message', 'instagram')).toBe(true);
     expect(providerCanReply('message', 'youtube')).toBe(false);
   });

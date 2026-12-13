@@ -33,7 +33,8 @@ export function FirstRunChecklist({
   if (connected && scheduled) return null;
   const steps = [
     { key: 'connect', done: connected, title: t('obConnect'), sub: t('obConnectSub'), href: '/channels' },
-    { key: 'schedule', done: scheduled, title: t('obSchedule'), sub: t('obScheduleSub'), href: '/post' },
+    // The guided first post (AI draft, photo, post now) once a channel is in.
+    { key: 'schedule', done: scheduled, title: t('obSchedule'), sub: t('obScheduleSub'), href: connected ? '/start/post' : '/post' },
     ...(trialEligible && canManage ? [{ key: 'trial', done: false, title: t('obTrial'), sub: t('obTrialSub'), href: '/billing' }] : []),
   ];
   const nextKey = steps.find((s) => !s.done)?.key;

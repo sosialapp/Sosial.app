@@ -7,6 +7,7 @@ import { channelManageError } from '@/lib/channelAccess';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { PLANS, canConnectProvider } from '@/lib/billing/plans';
 import { publicOrigin } from '@/lib/site';
+import { logConnect } from '@/lib/connectEvents';
 
 /** X's verifier alphabet (43–128 chars), plain base64url can contain `_`,
  *  which X rejects, so draw from the allowed set like the mobile app. */
@@ -40,31 +41,44 @@ export async function GET(req: Request) {
     data: { user },
   } = await sb.auth.getUser();
   if (!user) return back('Sign in first.');
+  // From here the user is known: every refusal is logged as 'blocked' so the
+  // funnel report shows what stopped them before they reached the network.
+  const refuse = async (msg: string) => {
+    await logConnect(sb, provider, 'blocked', { detail: msg, workspaceId });
+    return back(msg);
+  };
   const denied = await channelManageError(sb, workspaceId);
-  if (denied) return back(denied);
+  if (denied) return refuse(denied);
 
   // Channel cap, enforced server-side for every plan (never trust the UI).
   // Reconnecting an already-connected provider is always allowed.
   const entitlement = await getEntitlement(workspaceId);
   const cap = PLANS[entitlement.plan].limits.channels;
-  const already = await sb
+  // Which account comes back isn't known until the provider answers, so a
+  // connected account of this provider lets the sign-in start even at the
+  // cap (it may be that account signing in again). import-channel-token
+  // makes the exact per-account check afterwards.
+  const existing = await sb
     .from('connected_channels')
-    .select('id')
+    .select('id, status')
     .eq('workspace_id', workspaceId)
     .eq('provider', provider)
-    .eq('status', 'connected')
-    .limit(1);
+    .neq('status', 'revoked');
+  const rows = (existing.data ?? []) as { id: string; status: string }[];
+  // X's paywall: any account of it already here (expired too) may sign in again.
+  const canReconnect = rows.length > 0;
+  const liveHere = rows.some((r) => r.status === 'connected');
   // Paywalled providers (X): free plans can't start NEW connects, but
   // reconnecting an existing account always works.
-  if (!canConnectProvider(entitlement.plan, provider) && !(already.data ?? []).length) {
-    return back(
+  if (!canConnectProvider(entitlement.plan, provider) && !canReconnect) {
+    return refuse(
       'X needs a paid plan, its posting API is paywalled. Upgrade in Billing to connect it.',
     );
   }
   if (cap !== null) {
-    // Count every channel row across every team the user OWNS: the cap is a
-    // shared pool (mirrors the p84 enforce_channel_limit trigger). The DB
-    // trigger counts all rows regardless of status, so this must match it.
+    // Count every connected account across every team the user OWNS: the cap
+    // is a shared pool (mirrors the p84 trigger). Revoked rows are history
+    // (p102) and expired ones can't post (p226), so neither holds a slot.
     const owner = (await sb.auth.getUser()).data.user;
     let poolCount = 0;
     if (owner) {
@@ -77,12 +91,13 @@ export async function GET(req: Request) {
         const { count } = await sb
           .from('connected_channels')
           .select('id', { count: 'exact', head: true })
-          .in('workspace_id', ownedIds);
+          .in('workspace_id', ownedIds)
+          .eq('status', 'connected');
         poolCount = count ?? 0;
       }
     }
-    if (poolCount >= cap && !(already.data ?? []).length) {
-      return back(
+    if (poolCount >= cap && !liveHere) {
+      return refuse(
         `Your plan connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade in Billing.`,
       );
     }
@@ -116,8 +131,10 @@ export async function GET(req: Request) {
       challenge,
     });
   } catch (e) {
-    return back(e instanceof Error ? e.message : 'That provider is not configured yet.');
+    return refuse(e instanceof Error ? e.message : 'That provider is not configured yet.');
   }
+
+  await logConnect(sb, provider, 'start', { workspaceId });
 
   const res = NextResponse.redirect(dest);
   res.cookies.set(FLOW_COOKIE, b64e(flow), cookieOpts(origin));

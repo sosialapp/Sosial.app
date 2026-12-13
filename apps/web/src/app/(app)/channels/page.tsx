@@ -71,7 +71,10 @@ export default async function ChannelsPage({
   // Disconnected accounts are revoked, not deleted: the row stays so old posts
   // keep their destination, but it is no longer a connected account to show.
   // (Delete data is the separate opt-in path that removes the row for good.)
+  // They still drive a "needs reconnect" warning on the provider tile: a dead
+  // YouTube/Facebook login must be visible even though the account row is gone.
   const visibleChannels = channels.filter((c) => c.status !== 'revoked');
+  const revokedChannels = channels.filter((c) => c.status === 'revoked');
 
   const missingAvatars = visibleChannels.filter(
     (c) => c.status === 'connected' && !channelAvatar(c.metadata),
@@ -91,6 +94,7 @@ export default async function ChannelsPage({
         <ConnectPanel
           workspaceId={ctx.workspace.id}
           channels={visibleChannels}
+          revoked={revokedChannels}
           fbPick={fbPick}
           fbOmitted={fbOmitted}
           gmbPick={gmbPick}

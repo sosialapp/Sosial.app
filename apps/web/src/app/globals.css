@@ -2067,6 +2067,17 @@ html:has(> body .app-shell.theme-dark) body {
   .art-spin, .art-float, .art-twinkle, .art-sway, .art-bob, .art-wiggle, .art-glow { animation: none; }
 }
 
+/* A change of look on /link-in-bio: the new page settles in rather than
+   snapping. Transform lives on the scaled child, so only this wrapper moves. */
+@keyframes look-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.look-in { animation: look-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .look-in { animation: none; }
+}
+
 /* ------------------------------ type weights ------------------------------ */
 /* Navigation and buttons are 500 unless a utility says otherwise. */
 @layer base {

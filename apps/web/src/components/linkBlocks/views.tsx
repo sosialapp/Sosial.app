@@ -1,12 +1,14 @@
-import type { CSSProperties, ReactNode } from 'react';
+﻿import type { CSSProperties, ReactNode } from 'react';
 import Image from 'next/image';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import LinkFlipCard from '@/components/LinkFlipCard';
 import LinkCountdown from '@/components/LinkCountdown';
+import LinkForm, { type QuestionMediaSrc } from '@/components/LinkForm';
+import LinkCountdownBlock from '@/components/LinkCountdownBlock';
 import { LazyCoverVideo as LinkCoverVideo } from '@/components/LinkLazy';
 import { BlockIconMark } from '@/components/linkBlocks/icons';
 import { ICON_EM, resolveIcon, type BrandTone, type ResolvedIcon } from '@/lib/linkBlockStyle';
-import { BANNER_TAGS, salePct, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
+import { BANNER_TAGS, MAP_ASPECTS, mapEmbedSrc, mapPlaceUrl, salePct, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
 import { embedFor, socialOf, type LinkBlock } from '@/lib/linkPage';
 
 /**
@@ -14,12 +16,12 @@ import { embedFor, socialOf, type LinkBlock } from '@/lib/linkPage';
  * definitions in lib/linkBlocks, settings forms in ./editors). No hooks and
  * no data fetching, so the public page renders them on the server; a kind
  * that needs the browser (the flip card) uses a client component inside.
- * The look comes from the page's CSS variables (lp-btn, lp-card…).
+ * The look comes from the page's CSS variables (lp-btn, lp-cardâ€¦).
  */
 
 export const BRANDS = new Set<string>(['instagram', 'tiktok', 'x', 'facebook', 'threads', 'youtube', 'linkedin', 'bluesky', 'mastodon', 'pinterest', 'telegram', 'whatsapp', 'email', 'discord', 'reddit',
   'vk', 'vimeo', 'twitch', 'snapchat', 'spotify', 'soundcloud', 'applemusic', 'kick', 'medium', 'substack',
-  'weibo', 'naver', 'kakaotalk', 'line', 'wechat', 'kuaishou', 'rednote', 'bilibili', 'qq']);
+  'weibo', 'naver', 'kakaotalk', 'line', 'wechat', 'kuaishou', 'rednote', 'bilibili', 'qq', 'appstore', 'googleplay']);
 
 /** What every block view gets from the page. */
 export interface BlockContext {
@@ -39,6 +41,10 @@ export interface BlockContext {
    * block's markup is exactly what it always was.
    */
   attrs: (b: LinkBlock) => { style?: CSSProperties; 'data-align'?: string };
+  /** The live page's handle, where form answers are sent; null in the editor's preview (the form doesn't send). */
+  formHandle?: string | null;
+  /** The editor's canvas: a tap selects the block, so nothing opens elsewhere. */
+  editing?: boolean;
 }
 
 export interface BlockViewProps {
@@ -59,11 +65,11 @@ export function Chevron() {
  * A button's words with its icon: icon, words and an empty column the
  * icon's width on the other side, so the words keep their alignment.
  */
-function WithIcon({ icon, images, tone, children }: { icon: ResolvedIcon; images: Record<string, string>; tone?: BrandTone; children: ReactNode }) {
-  const mark = <BlockIconMark icon={icon} images={images} tone={tone} />;
+function WithIcon({ icon, images, tone, radius, children }: { icon: ResolvedIcon; images: Record<string, string>; tone?: BrandTone; radius?: number; children: ReactNode }) {
+  const mark = <BlockIconMark icon={icon} images={images} tone={tone} radius={radius} />;
   const gap = <span className="lp-icon-gap" aria-hidden="true" />;
   return (
-    <span className="lp-btn-row" style={{ '--lp-icon-w': `${ICON_EM[icon.size]}em` } as CSSProperties}>
+    <span className="lp-btn-row" data-icon={icon.size} style={{ '--lp-icon-w': `${ICON_EM[icon.size]}em` } as CSSProperties}>
       {icon.side === 'left' ? mark : gap}
       <span className="lp-btn-words">{children}</span>
       {icon.side === 'right' ? mark : gap}
@@ -82,7 +88,7 @@ function LinkView({ block: b, ctx }: BlockViewProps) {
   );
   return (
     <a href={ctx.hrefFor(b)} target="_blank" rel="noopener noreferrer" className="lp-btn lp-lift block w-full px-5 py-4 font-semibold" {...ctx.tall} {...ctx.attrs(b)}>
-      {icon ? <WithIcon icon={icon} images={ctx.images} tone={b.style?.brand}>{words}</WithIcon> : words}
+      {icon ? <WithIcon icon={icon} images={ctx.images} tone={b.style?.brand} radius={b.style?.iconRadius}>{words}</WithIcon> : words}
     </a>
   );
 }
@@ -111,33 +117,32 @@ function ProductView({ block: b, ctx }: BlockViewProps) {
   // Sold on the page (p200): checkout opens in this tab and comes back here.
   const checkout = !!b.data?.sell;
   return (
+    // A shop card: the photo across the top, then the name, a line about it,
+    // and the price beside a Buy button that always stands out (--lp-buy-*).
     <a
       href={b.url || checkout ? ctx.hrefFor(b) : undefined}
       {...(checkout ? { rel: 'nofollow' } : { target: '_blank', rel: 'noopener noreferrer' })}
-      className="lp-card lp-lift flex w-full items-center gap-3 p-3 text-left"
+      className="lp-card lp-lift lp-product w-full text-left"
       {...productAttr({ title: b.title, desc: b.subtitle, price: b.price, img, checkout })}
     >
       {img ? (
-        <Image
-          src={img}
-          alt=""
-          width={160}
-          height={160}
-          sizes="80px"
-          className="lp-inner-r h-20 w-20 shrink-0 object-cover"
-        />
+        <span className="lp-product-pic">
+          <Image src={img} alt="" fill sizes="(max-width: 640px) 100vw, 560px" />
+        </span>
       ) : null}
-      <span className="min-w-0 flex-1">
-        <span className="block font-bold">{b.title}</span>
-        {b.subtitle ? <span className="mt-0.5 line-clamp-2 text-[0.875em]/[calc(1.25/0.875)] opacity-75">{b.subtitle}</span> : null}
-        {b.price ? <span className="mt-1 block text-[0.875em]/[calc(1.25/0.875)] font-bold">{b.price}</span> : null}
+      <span className="lp-product-body">
+        <span className="lp-product-title">{b.title}</span>
+        {b.subtitle ? <span className="lp-product-desc">{b.subtitle}</span> : null}
+        <span className="lp-product-foot">
+          {b.price ? <span className="lp-product-price">{b.price}</span> : <span aria-hidden="true" />}
+          <span className="lp-buy">{checkout ? 'Buy now' : 'Buy'}</span>
+        </span>
       </span>
-      <span className="shrink-0 rounded-full px-3 py-1.5 text-[0.75em]/[calc(1/0.75)] font-bold" style={{ background: 'var(--lp-accent)', color: 'var(--lp-accent-fg)' }}>Buy</span>
     </a>
   );
 }
 
-/** A Spotify / YouTube / … player, or a plain button when the link can't play inline. */
+/** A Spotify / YouTube / â€¦ player, or a plain button when the link can't play inline. */
 function EmbedView(p: BlockViewProps) {
   const e = embedFor(p.block.url);
   if (!e) return <LinkView {...p} />;
@@ -178,7 +183,7 @@ function SocialView({ block: s, ctx }: BlockViewProps) {
           <BrandIcon provider={kind as BrandProvider} mono className="h-5 w-5" />
         )
       ) : (
-        <span className="text-[0.875em]/[calc(1.25/0.875)] font-bold">{(s.title || kind || '•').charAt(0).toUpperCase()}</span>
+        <span className="text-[0.875em]/[calc(1.25/0.875)] font-bold">{(s.title || kind || 'â€¢').charAt(0).toUpperCase()}</span>
       )}
     </a>
   );
@@ -188,20 +193,28 @@ function HeaderView({ block: b }: BlockViewProps) {
   return <h2 className="lp-align lp-muted pt-3 text-[0.875em]/[calc(1.25/0.875)] font-bold uppercase tracking-wide">{b.title}</h2>;
 }
 
-function FaqView({ block: b }: BlockViewProps) {
+/**
+ * An FAQ: questions that open to their answers. style.align lines up the
+ * words (left when unset); centred questions get a spacer opposite the
+ * chevron so they sit in the middle of the card.
+ */
+function FaqView({ block: b, ctx }: BlockViewProps) {
   const items = b.data?.faq ?? [];
   if (!items.length) return null;
+  const own = b.style?.align;
+  const align = own ?? 'left';
   return (
     <section className="w-full">
-      {b.title ? <h2 className="lp-align lp-muted pb-3 pt-3 text-[0.875em]/[calc(1.25/0.875)] font-bold uppercase tracking-wide">{b.title}</h2> : null}
+      {b.title ? <h2 className={`${own ? '' : 'lp-align'} lp-muted pb-3 pt-3 text-[0.875em]/[calc(1.25/0.875)] font-bold uppercase tracking-wide`} style={own ? { textAlign: own } : undefined}>{b.title}</h2> : null}
       <div className="flex flex-col gap-2">
         {items.map((it, i) => (
-          <details key={i} className="lp-card group w-full overflow-hidden">
+          <details key={i} className="lp-card group w-full overflow-hidden" {...ctx.attrs(b)}>
             <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
-              <span className="min-w-0 flex-1">{it.q}</span>
+              {align === 'center' ? <span className="w-5 shrink-0" aria-hidden="true" /> : null}
+              <span className="min-w-0 flex-1" style={{ textAlign: align }}>{it.q}</span>
               <Chevron />
             </summary>
-            <p className="whitespace-pre-line px-5 pb-4 text-[0.875em]/[calc(1.25/0.875)] opacity-80">{it.a}</p>
+            <p className="whitespace-pre-line px-5 pb-4 text-[0.875em]/[calc(1.25/0.875)] opacity-80" style={{ textAlign: align }}>{it.a}</p>
           </details>
         ))}
       </div>
@@ -215,13 +228,13 @@ function DropdownView({ block: b, ctx }: BlockViewProps) {
   const icon = resolveIcon(b.style, null);
   return (
     <details className="lp-card group w-full overflow-hidden" {...ctx.attrs(b)}>
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
-        {icon?.side === 'left' ? <BlockIconMark icon={icon} images={ctx.images} tone={b.style?.brand} /> : <span className="w-5 shrink-0" aria-hidden="true" />}
+      <summary data-icon={icon?.size} className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
+        {icon?.side === 'left' ? <BlockIconMark icon={icon} images={ctx.images} tone={b.style?.brand} radius={b.style?.iconRadius} /> : <span className="w-5 shrink-0" aria-hidden="true" />}
         <span className="min-w-0 flex-1 text-center">
           {b.title}
           {b.subtitle ? <span className="mt-0.5 block text-[0.75em]/[calc(1/0.75)] font-normal opacity-70">{b.subtitle}</span> : null}
         </span>
-        {icon?.side === 'right' ? <BlockIconMark icon={icon} images={ctx.images} tone={b.style?.brand} /> : null}
+        {icon?.side === 'right' ? <BlockIconMark icon={icon} images={ctx.images} tone={b.style?.brand} radius={b.style?.iconRadius} /> : null}
         <Chevron />
       </summary>
       <ul className="flex flex-col gap-1 px-2 pb-2">
@@ -374,7 +387,7 @@ function CollectionView({ block: b, ctx }: BlockViewProps) {
                 {it.sold ? (
                   <span className="lp-shop-sold">Sold out</span>
                 ) : salePct(it.price, it.was) ? (
-                  <span className="lp-shop-sale">−{salePct(it.price, it.was)}%</span>
+                  <span className="lp-shop-sale">âˆ’{salePct(it.price, it.was)}%</span>
                 ) : null}
               </span>
               )}
@@ -421,6 +434,100 @@ function CollectionView({ block: b, ctx }: BlockViewProps) {
   );
 }
 
+/**
+ * A form visitors fill in right on the page (lib/linkForms). The questions
+ * render on the server; typing, uploads and sending happen in LinkForm.
+ */
+function FormView({ block: b, ctx }: BlockViewProps) {
+  const fields = b.data?.fields ?? [];
+  if (!fields.length) return null;
+  const cover = b.media_id ? ctx.images[b.media_id] : undefined;
+  const measured = b.media_id ? ctx.dims[b.media_id] : undefined;
+  const w = b.data?.media_width ?? measured?.width;
+  const h = b.data?.media_height ?? measured?.height;
+  // Each question's own picture (signed full size) or clip (clip:<id>, still frame poster:<id>).
+  const media: Record<string, QuestionMediaSrc> = {};
+  for (const f of fields) {
+    if (!f.media) continue;
+    const id = f.media.id;
+    if (f.media.kind === 'video') {
+      const src = ctx.images[`clip:${id}`];
+      if (src) media[f.id] = { kind: 'video', src, poster: ctx.images[`poster:${id}`] };
+    } else if (ctx.images[id]) {
+      media[f.id] = { kind: 'image', src: ctx.images[id], width: ctx.dims[id]?.width, height: ctx.dims[id]?.height };
+    }
+  }
+  return (
+    <LinkForm
+      blockId={b.id}
+      handle={ctx.formHandle ?? null}
+      title={b.title}
+      intro={b.subtitle}
+      cover={cover}
+      coverSize={w && h ? { width: w, height: h } : undefined}
+      fields={fields}
+      media={media}
+      submit={b.data?.submit}
+      thanks={b.data?.thanks}
+    />
+  );
+}
+
+/**
+ * A Google Map of a place (keyless embed: nothing loads until it scrolls
+ * near) with Google's own "Open in Maps" box; on phones a tap opens Google Maps.
+ */
+function MapView({ block: b, ctx }: BlockViewProps) {
+  const place = b.data?.place?.trim();
+  if (!place) return null;
+  const shape = MAP_ASPECTS.find((a) => a.value === b.data?.shape) ?? MAP_ASPECTS[0];
+  return (
+    <figure className="lp-map lp-card w-full overflow-hidden">
+      <div className="relative">
+        <iframe
+          src={mapEmbedSrc(place, b.data?.zoom, !!b.data?.sat)}
+          title={b.title ? `Map: ${b.title}` : `Map of ${place}`}
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+          allowFullScreen
+          className="block w-full border-0"
+          style={{ aspectRatio: shape.css }}
+        />
+        {/* Phones: a map inside the page traps the thumb (scrolls and pinches
+            move the map, not the page), so a tap opens Google Maps instead. */}
+        {ctx.editing ? null : (
+          <a
+            href={mapPlaceUrl(place)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="lp-map-open"
+            aria-label={`Open ${b.title || place} in Google Maps`}
+          />
+        )}
+      </div>
+    </figure>
+  );
+}
+
+/** A countdown (p209): its look, words, the message when it's over and an optional button. */
+function CountdownView({ block: b, ctx }: BlockViewProps) {
+  const d = b.data ?? {};
+  if (!d.ends) return null;
+  return (
+    <LinkCountdownBlock
+      ends={d.ends}
+      timer={d.timer}
+      title={b.title}
+      subtitle={b.subtitle}
+      done={d.done}
+      hideAfter={d.after === 'hide'}
+      href={b.url ? ctx.hrefFor(b) : undefined}
+      cta={d.cta}
+      attrs={ctx.attrs(b)}
+    />
+  );
+}
+
 export const BLOCK_VIEWS: Record<LinkBlockKind, (p: BlockViewProps) => ReactNode> = {
   link: LinkView,
   product: ProductView,
@@ -434,6 +541,9 @@ export const BLOCK_VIEWS: Record<LinkBlockKind, (p: BlockViewProps) => ReactNode
   video: VideoView,
   image: ImageView,
   collection: CollectionView,
+  form: FormView,
+  map: MapView,
+  countdown: CountdownView,
 };
 
 /** One block, drawn by its kind's view. */
@@ -441,3 +551,4 @@ export function BlockView(p: BlockViewProps) {
   const View = BLOCK_VIEWS[p.block.kind];
   return View ? <View {...p} /> : null;
 }
+

@@ -54,6 +54,7 @@ import {
   handleModerateComment,
 } from './sync';
 import { handleAutoReply } from './autoReply';
+import { handleLearnBank } from './bankLearn';
 import { RateLimited } from './adapters/http';
 import { restPatch } from './rest';
 import { holdMetaApp, metaAppHeldUntil, runTracked } from './usage';
@@ -496,6 +497,7 @@ export async function dispatch(job: Job): Promise<void> {
     case 'moderate_comment': return handleModerateComment(job);
     case 'auto_reply': return handleAutoReply(job);
     case 'push_user': return handlePushUser(job);
+    case 'learn_bank': return handleLearnBank(job);
     default: throw new Error(`unknown job kind '${String((job as any)?.kind)}' (job ${job.id})`);
   }
 }

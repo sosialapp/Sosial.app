@@ -61,27 +61,68 @@ serve(async (req: Request): Promise<Response> => {
 
   const admin = createClient(supaUrl, serviceKey);
 
+  const COLS = "id, workspace_id, status, connected_by, metadata, external_id";
   const { data: ch } = await admin
     .from("connected_channels")
-    .select("id, status, connected_by, metadata")
+    .select(COLS)
     .eq("workspace_id", workspace_id)
     .eq("provider", "tiktok")
     .eq("external_id", external_id)
     .maybeSingle();
-  const row = ch as
-    | { id: string; status: string; connected_by: string | null; metadata: Record<string, unknown> | null }
-    | null;
+  type Row = {
+    id: string;
+    workspace_id: string;
+    status: string;
+    connected_by: string | null;
+    metadata: Record<string, unknown> | null;
+    external_id: string;
+  };
+  let row = ch as Row | null;
+  // Old app builds cache the TikTok open id and workspace. A web reconnect can
+  // replace the id, and a team switch can leave the old workspace id, so every
+  // refresh from that phone 404s ("cloud copy is gone") until it is updated.
+  if (!row || row.status === "revoked") {
+    const { data: rows } = await admin
+      .from("connected_channels")
+      .select(COLS)
+      .eq("workspace_id", workspace_id)
+      .eq("provider", "tiktok")
+      .neq("status", "revoked");
+    const live = ((rows ?? []) as Row[]).filter((r) => r.status !== "revoked");
+    if (live.length === 1) row = live[0];
+  }
+  // Still nothing: the phone may carry a workspace the user has since left. If
+  // the user has exactly ONE live TikTok across their active workspaces, that
+  // is the same account; serve it, and check membership on the row instead.
+  if (!row) {
+    const { data: mems } = await admin
+      .from("workspace_members")
+      .select("workspace_id")
+      .eq("user_id", user.id)
+      .eq("status", "active");
+    const ids = [...new Set(((mems ?? []) as { workspace_id: string }[]).map((m) => m.workspace_id).filter(Boolean))];
+    if (ids.length) {
+      const { data: rows } = await admin
+        .from("connected_channels")
+        .select(COLS)
+        .in("workspace_id", ids)
+        .eq("provider", "tiktok")
+        .neq("status", "revoked");
+      const live = ((rows ?? []) as Row[]).filter((r) => r.status !== "revoked");
+      if (live.length === 1) row = live[0];
+    }
+  }
   if (!row || row.status === "revoked") {
     return bad("This TikTok account is not in the cloud.", 404, { not_in_cloud: true });
   }
 
-  // Any active member may use the workspace's TikTok channel: they can
-  // already queue posts for it, and a member who never connected the account
-  // has no local token to fall back on. The token only posts as this account.
+  // Any active member may use this TikTok channel: they can already queue
+  // posts for it, and a member who never connected the account has no local
+  // token to fall back on. The token only posts as this account.
   const { data: mem } = await admin
     .from("workspace_members")
     .select("role")
-    .eq("workspace_id", workspace_id)
+    .eq("workspace_id", row.workspace_id)
     .eq("user_id", user.id)
     .eq("status", "active")
     .maybeSingle();
@@ -113,7 +154,7 @@ serve(async (req: Request): Promise<Response> => {
   }
   if (liveFor(s, 5 * 60_000)) {
     const access = await readSecret(s.access_token_secret_id);
-    if (access) return Response.json({ access_token: access, expires_at: s.expires_at });
+    if (access) return Response.json({ access_token: access, expires_at: s.expires_at, external_id: row.external_id });
   }
 
   // Refresh under the shared lease; if the worker holds it, wait for its
@@ -131,7 +172,7 @@ serve(async (req: Request): Promise<Response> => {
     s = await state();
     if (s && liveFor(s, 5 * 60_000)) {
       const access = await readSecret(s.access_token_secret_id);
-      if (access) return Response.json({ access_token: access, expires_at: s.expires_at });
+      if (access) return Response.json({ access_token: access, expires_at: s.expires_at, external_id: row.external_id });
     }
     const refresh = await readSecret(s?.refresh_token_secret_id);
     if (!s || !refresh) return bad("TikTok session expired, reconnect TikTok.", 409);
@@ -169,7 +210,7 @@ serve(async (req: Request): Promise<Response> => {
         updated_at: new Date().toISOString(),
       })
       .eq("channel_id", row.id);
-    return Response.json({ access_token: access, expires_at });
+    return Response.json({ access_token: access, expires_at, external_id: row.external_id });
   } finally {
     if (held) await admin.rpc("release_token_refresh", { p_channel_id: row.id });
   }

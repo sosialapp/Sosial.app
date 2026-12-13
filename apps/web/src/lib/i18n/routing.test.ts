@@ -28,6 +28,15 @@ describe('locale routing', () => {
     expect(alt['x-default']).toBe('https://example.com/pricing');
     expect(alt.en).toBe('https://example.com/pricing');
     expect(alt['zh-Hans']).toBe('https://example.com/zh/pricing');
-    expect(Object.keys(alt)).toHaveLength(8);
+    expect(Object.keys(alt)).toHaveLength(9);
+  });
+
+  it('gives Malay the same locale URLs as every other language', () => {
+    expect(localizedPath('/', 'ms')).toBe('/ms');
+    expect(localizedPath('/pricing', 'ms')).toBe('/ms/pricing');
+    expect(hreflangAlternates('/pricing', 'https://example.com').ms).toBe('https://example.com/ms/pricing');
+    // Blog and resource pages are not localized, so they never get a prefix.
+    expect(localizedPath('/blog', 'ms')).toBe('/blog');
+    expect(splitLocalePath('/ms')).toEqual({ locale: 'ms', path: '/' });
   });
 });

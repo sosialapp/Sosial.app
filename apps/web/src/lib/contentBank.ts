@@ -32,6 +32,12 @@ export interface Bank {
   name: string;
   is_default: boolean;
   created_at: string;
+  /** Weekly auto-learn (p213): best posts become style examples. */
+  autolearn?: boolean;
+  autolearn_cap?: number;
+  autolearn_folder_id?: string | null;
+  autolearn_last_run_at?: string | null;
+  autolearn_card_id?: string | null;
 }
 
 export interface BankFolder {
@@ -57,6 +63,19 @@ export interface BankItem {
   media?: BankMedia | null;
   created_at: string;
   updated_at: string;
+  /** Set on items the weekly job learned from a post (p213). */
+  learned_at?: string | null;
+  provider?: string | null;
+  has_media?: boolean;
+  performance?: {
+    likes?: number;
+    comments?: number;
+    shares?: number;
+    views?: number | null;
+    score?: number;
+    provider?: string;
+    at?: string | null;
+  } | null;
 }
 
 /** What an AI reply says it was given (`bank` in generate-* responses). */
@@ -96,6 +115,16 @@ export const BANK_ITEM_LIMITS: Record<PlanKey, number | null> = {
   ultimate: null,
 };
 
+/** Winners the weekly auto-learn may add, before the bank's own cap (p213).
+ *  Mirror of the case in content_bank_learn_plan(). CHANGE TOGETHER. */
+export const BANK_LEARN_WEEKLY: Record<PlanKey, number> = {
+  free: 2,
+  solo: 3,
+  team: 5,
+  business: 5,
+  ultimate: 5,
+};
+
 export const BANK_NAME_MAX = 80;
 export const BANK_TITLE_MAX = 200;
 export const BANK_BODY_MAX = 20000;
@@ -133,7 +162,7 @@ export async function listBanks(sb: SupabaseClient, workspaceId: string): Promis
   const read = () =>
     sb
       .from('content_banks')
-      .select('id,name,is_default,created_at')
+      .select('id,name,is_default,created_at,autolearn,autolearn_cap,autolearn_folder_id,autolearn_last_run_at,autolearn_card_id')
       .eq('workspace_id', workspaceId)
       .order('is_default', { ascending: false })
       .order('created_at', { ascending: true });
@@ -152,7 +181,7 @@ export async function createBank(sb: SupabaseClient, workspaceId: string, name: 
   const { data, error } = await sb
     .from('content_banks')
     .insert({ workspace_id: workspaceId, name: name.trim().slice(0, BANK_NAME_MAX) })
-    .select('id,name,is_default,created_at')
+    .select('id,name,is_default,created_at,autolearn,autolearn_cap,autolearn_folder_id,autolearn_last_run_at,autolearn_card_id')
     .single();
   if (error) throw new Error(bankWriteError(error.message, null, bankLimit));
   return data as Bank;
@@ -171,6 +200,51 @@ export async function renameBank(sb: SupabaseClient, workspaceId: string, id: st
 export async function deleteBank(sb: SupabaseClient, workspaceId: string, id: string): Promise<void> {
   const { error } = await sb.from('content_banks').delete().eq('id', id).eq('workspace_id', workspaceId);
   if (error) throw new Error('Couldn’t delete that bank.');
+}
+
+/** Turn the weekly auto-learn on or off, and set how many winners it adds.
+ *  The database caps the value (1–5, and lower again by plan). */
+export async function setAutolearn(
+  sb: SupabaseClient,
+  workspaceId: string,
+  bankId: string,
+  patch: { autolearn?: boolean; autolearn_cap?: number },
+): Promise<void> {
+  const { error } = await sb
+    .from('content_banks')
+    .update(patch)
+    .eq('id', bankId)
+    .eq('workspace_id', workspaceId);
+  if (error) throw new Error('Couldn’t save that setting.');
+}
+
+/** What one learn run did. `card` is the Style card it wrote or refreshed. */
+export interface LearnResult {
+  added: number;
+  duplicates: number;
+  folder_id: string;
+  learned: number | null;
+  pinned: number | null;
+  pruned: number;
+  card: { id: string; title: string } | null;
+  note?: string;
+}
+
+/** Run the auto-learn now (the weekly job does the same thing on its own).
+ *  Adds the folder, the winners and the Style card; one AI credit for the card
+ *  when the workspace has no AI key of its own. */
+export async function learnNow(
+  sb: SupabaseClient,
+  workspaceId: string,
+  bankId: string,
+  opts: { card?: boolean } = {},
+): Promise<LearnResult> {
+  return callBank<LearnResult>(sb, {
+    action: 'learn',
+    workspace_id: workspaceId,
+    bank_id: bankId,
+    card: opts.card !== false,
+  });
 }
 
 /* ------------------------------------------------------------ folders */

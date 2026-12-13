@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { bgCss } from '@/lib/linkPage';
-import { lowPower, watchTilt } from '@/components/linkTilt';
+import { backgroundHeld, lowPower, scrollBusy, watchTilt } from '@/components/linkTilt';
+import { ASCII_CELL, ASCII_FRAG } from '@/lib/linkAscii';
 
 /**
  * The live wallpapers: topographic contours, a pixel landscape, a waving grid
@@ -16,7 +17,7 @@ import { lowPower, watchTilt } from '@/components/linkTilt';
  * following the gyro.
  */
 
-export type LiveBgKind = 'topo' | 'tunnel';
+export type LiveBgKind = 'topo' | 'tunnel' | 'ascii';
 
 const VERT = 'attribute vec2 a;varying vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}';
 
@@ -82,7 +83,8 @@ void main(){
   gl_FragColor=vec4(col,1.);
 }`;
 
-const FRAGS: Record<LiveBgKind, string> = { topo: TOPO, tunnel: TUNNEL };
+// The ASCII wallpaper's shader is shared with the app (lib/linkAscii).
+const FRAGS: Record<LiveBgKind, string> = { topo: TOPO, tunnel: TUNNEL, ascii: ASCII_FRAG };
 
 const rgb = (hex: string): [number, number, number] => {
   const m = /^#([0-9a-f]{6})/i.exec(hex);
@@ -119,6 +121,7 @@ export default function LinkLiveBackground({
   kind,
   color,
   color2,
+  color3,
   compact = false,
   speed = 1,
   className = '',
@@ -126,6 +129,8 @@ export default function LinkLiveBackground({
   kind: LiveBgKind;
   color: string;
   color2: string;
+  /** ASCII: the second ink (defaults to color2). */
+  color3?: string;
   /** Inside the editor's phone frame: fill the frame, follow the mouse over it. */
   compact?: boolean;
   /** The page's animation speed (2 = twice as fast). */
@@ -137,8 +142,8 @@ export default function LinkLiveBackground({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   // Read every frame, so a colour change in the editor needs no restart.
-  const live = useRef({ color, color2, speed });
-  live.current = { color, color2, speed };
+  const live = useRef({ color, color2, color3: color3 ?? color2, speed });
+  live.current = { color, color2, color3: color3 ?? color2, speed };
 
   useEffect(() => {
     const el = wrap.current;
@@ -171,6 +176,8 @@ export default function LinkLiveBackground({
     const uG = u('G');
     const uC1 = u('C1');
     const uC2 = u('C2');
+    const uC3 = u('C3');
+    const uS = u('S');
 
     let raf = 0;
     let running = false;
@@ -193,9 +200,13 @@ export default function LinkLiveBackground({
       cv.height = ch;
       gl.viewport(0, 0, cw, ch);
       gl.uniform2f(uR, cw, ch);
+      gl.uniform1f(uS, ASCII_CELL * (cw / w));
     };
 
+    /** The moment last painted, so a resize repaints that same frame. */
+    let shownAt = 0;
     const draw = (now: number) => {
+      shownAt = now;
       const t = ((now - start) / 1000) * Math.max(0.2, live.current.speed);
       gx += (tx - gx) * 0.06;
       gy += (ty - gy) * 0.06;
@@ -203,21 +214,34 @@ export default function LinkLiveBackground({
       gl.uniform2f(uG, gx, gy);
       gl.uniform3fv(uC1, rgb(live.current.color));
       gl.uniform3fv(uC2, rgb(live.current.color2));
+      gl.uniform3fv(uC3, rgb(live.current.color3));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       if (cv.style.opacity !== '1') cv.style.opacity = '1';
     };
 
     resize();
+    // Resizing clears the canvas: paint the new size at once (no black frame).
     const ro = new ResizeObserver(() => {
       resize();
-      if (still() || !running) draw(performance.now());
+      draw(shownAt || (still() ? start + 6000 : performance.now()));
     });
     ro.observe(cv);
 
+    // While the page scrolls the frame holds, and the clock is held with it
+    // (start moves on by the pause), so it resumes where it stopped.
+    let paused = 0;
     const loop = (now: number) => {
       if (!running) return;
       raf = requestAnimationFrame(loop);
       if (document.hidden) return;
+      if (scrollBusy() || backgroundHeld()) {
+        if (!paused) paused = now;
+        return;
+      }
+      if (paused) {
+        start += now - paused;
+        paused = 0;
+      }
       if (now - last < 1000 / FPS - 2) return;
       last = now;
       draw(now);
@@ -282,7 +306,7 @@ export default function LinkLiveBackground({
       <div
         aria-hidden="true"
         className={`pointer-events-none -z-10 overflow-hidden ${compact ? 'absolute inset-0' : 'fixed inset-0 lp-bg-fixed'}${className ? ` ${className}` : ''}`}
-        style={{ background: bgCss(kind, color, color2) }}
+        style={{ background: bgCss(kind, color, color2, color3) }}
       />
     );
   }
@@ -292,7 +316,7 @@ export default function LinkLiveBackground({
       ref={wrap}
       aria-hidden="true"
       className={`pointer-events-none -z-10 overflow-hidden ${compact ? 'absolute inset-0' : 'fixed inset-0 lp-bg-fixed'}${className ? ` ${className}` : ''}`}
-      style={{ background: bgCss(kind, color, color2) }}
+      style={{ background: bgCss(kind, color, color2, color3) }}
     >
       <canvas ref={canvas} className="block h-full w-full opacity-0 transition-opacity duration-700" />
     </div>

@@ -87,6 +87,7 @@ function StatusMark({ status }: { status: string }) {
 export default function ConnectPanel({
   workspaceId,
   channels,
+  revoked = [],
   fbPick,
   fbOmitted = 0,
   gmbPick,
@@ -99,6 +100,9 @@ export default function ConnectPanel({
   setup?: string[];
   workspaceId: string;
   channels: ConnectedChannel[];
+  /** Revoked rows: hidden as accounts, but they still raise a reconnect
+   *  warning on the provider tile so a dead login is never invisible. */
+  revoked?: ConnectedChannel[];
   /** Facebook Pages waiting for a pick (from ?connect=facebook). */
   fbPick: FbPickPage[] | null;
   /** Pages dropped from the pick cookie because they did not fit. */
@@ -134,7 +138,9 @@ export default function ConnectPanel({
   const finishSetup = () => {
     clearSetupPicks();
     setPicks([]);
-    router.push('/dashboard');
+    // Onboarding ends with a post, not an empty dashboard (/start/post sends
+    // anyone with no live channel back here).
+    router.push('/start/post');
   };
   /** channel_id → token is stale (expiry older than 1h). A stale token means
    *  the hourly refresh never landed, the channel is dead even while its
@@ -163,8 +169,9 @@ export default function ConnectPanel({
       alive = false;
     };
   }, [workspaceId]);
-  /** Dead = worker-marked expired, or token stale past the refresh window. */
-  const isDead = (c: ConnectedChannel) => c.status === 'expired' || staleIds.has(c.id);
+  /** Dead = worker-marked expired/error, or token stale past the refresh window. */
+  const isDead = (c: ConnectedChannel) =>
+    c.status === 'expired' || c.status === 'error' || staleIds.has(c.id);
   const [mastodonInstance, setMastodonInstance] = useState('');
   const [tgToken, setTgToken] = useState('');
   const [tgChat, setTgChat] = useState('');
@@ -224,6 +231,10 @@ export default function ConnectPanel({
   const [err, setErr] = useState<string | null>(null);
   const t = useMessages();
   const [picking, setPicking] = useState<string | null>(null);
+  /** Facebook manual fallback: Page not returned by /me/accounts. */
+  const [fbPageLink, setFbPageLink] = useState('');
+  const [fbPageBusy, setFbPageBusy] = useState(false);
+  const [fbPageErr, setFbPageErr] = useState<string | null>(null);
   /** A connect navigation is already in flight, swallow extra taps. */
   const [leaving, setLeaving] = useState<ProviderId | null>(null);
   const router = useRouter();
@@ -742,6 +753,25 @@ export default function ConnectPanel({
     }
   }
 
+  async function connectPageByLink() {
+    setFbPageErr(null);
+    setFbPageBusy(true);
+    try {
+      const r = await fetch('/api/oauth/facebook-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ page: fbPageLink }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!j.ok) throw new Error(j.error ?? t('cnPageFail'));
+      window.location.href = '/channels?connected=facebook';
+    } catch (e) {
+      setFbPageErr(e instanceof Error ? e.message : t('cnPageFail'));
+    } finally {
+      setFbPageBusy(false);
+    }
+  }
+
   async function pickLocation(name: string) {
     setErr(null);
     setPicking(name);
@@ -831,6 +861,38 @@ export default function ConnectPanel({
                     : status.connected
                       ? oauthLabel(status.connected)
                       : '';
+
+  const fbManualForm = (
+    <div className="mt-2">
+      <p className="text-[11px] leading-relaxed text-muted">{t('cnFbManualNote')}</p>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <input
+          value={fbPageLink}
+          onChange={(e) => setFbPageLink(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void connectPageByLink();
+          }}
+          placeholder={t('cnFbManualPh')}
+          aria-label={t('cnFbManualPh')}
+          className="field min-w-0 flex-1 !py-2 !text-xs"
+          disabled={fbPageBusy}
+        />
+        <button
+          type="button"
+          onClick={() => void connectPageByLink()}
+          disabled={fbPageBusy || !fbPageLink.trim()}
+          className="btn btn-primary btn-sm shrink-0"
+        >
+          {fbPageBusy ? t('cnConnecting') : t('cnConnect')}
+        </button>
+      </div>
+      {fbPageErr ? (
+        <p className="mt-2 rounded-lg bg-[#FDEBEC] px-3 py-2 text-[11px] font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]">
+          {fbPageErr}
+        </p>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="space-y-3">
@@ -944,6 +1006,13 @@ export default function ConnectPanel({
         {visible.map((p) => {
           const list = byProvider(p);
           const hasAny = list.length > 0;
+          const revokedList = revoked.filter((c) => c.provider === p);
+          // Only warn about revoked rows when the provider has no account left
+          // to use. Old revoked duplicates next to a healthy account are
+          // history, not a problem: FB/IG can post fine and still show a !.
+          const needsReconnect = revokedList.length > 0 && !hasAny;
+          const hasProblem =
+            needsReconnect || list.some((c) => isDead(c) || commentsBlocked(c.metadata));
           const expanded = open === p;
           const manual = MANUAL[p] === true;
           const soon = COMING_SOON.includes(p);
@@ -1011,19 +1080,23 @@ export default function ConnectPanel({
                 aria-expanded={expanded}
                 className="flex w-full items-center gap-3 p-4 text-left transition hover:bg-paper/60"
               >
-                <span className="flex shrink-0 items-start gap-2">
+                <span className="flex shrink-0 items-start">
                   <BrandIcon provider={p as BrandProvider} className="h-11 w-11" />
-                  {list.some((c) => isDead(c) || commentsBlocked(c.metadata)) ? (
-                    <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-[#8a6100] dark:text-[#e6a417]" />
-                  ) : null}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-extrabold tracking-tight">{label}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted">{subtitle(p, list)}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm font-extrabold tracking-tight">{label}</span>
+                    {hasProblem ? (
+                      <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-[#8a6100] dark:text-[#e6a417]" />
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-muted">
+                    {needsReconnect && !hasAny ? t('cnSessionExpired') : subtitle(p, list)}
+                  </span>
                 </span>
                 {hasAny || manual ? (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] font-bold text-muted">
-                    {hasAny ? t('cnManage') : t('cnConnect')}
+                    {hasAny ? t('cnManage') : needsReconnect ? t('cnReconnect') : t('cnConnect')}
                     <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
                   </span>
                 ) : soon ? (
@@ -1035,7 +1108,7 @@ export default function ConnectPanel({
                   </span>
                 ) : (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] font-bold text-accent-ink" title={t('cnOpensNewTab')}>
-                    {t('cnConnect')}
+                    {needsReconnect ? t('cnReconnect') : t('cnConnect')}
                     <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
                   </span>
                 )}
@@ -1458,41 +1531,53 @@ export default function ConnectPanel({
 
                   {p === 'facebook' && fbPick ? (
                     <div className="space-y-1.5 rounded-xl border border-accent bg-accent-soft/40 p-3">
-                      <p className="text-xs font-bold">{t('cnPickFbPage')}</p>
-                      <p className="-mt-1 text-[11px] text-muted">{t('cnFbPageNote')}</p>
-                      {fbPick.map((pg) => (
-                        <div
-                          key={pg.id}
-                          className={`flex items-center gap-2.5 rounded-xl border border-line bg-card px-3 py-2 ${pg.missing ? 'opacity-60' : ''}`}
-                        >
-                          <ChannelAvatar
-                            provider="facebook"
-                            avatar={pg.picture ?? `/api/oauth/fb-page-avatar?page_id=${encodeURIComponent(pg.id)}`}
-                            size={32}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold">{pg.name}</span>
-                            {pg.missing ? (
-                              <span className="block text-[11px] text-muted">{t('cnFbNoToken')}</span>
-                            ) : pg.ig ? (
-                              <span className="block truncate text-[11px] text-muted">{pg.ig} {t('cnOnInstagram')}</span>
-                            ) : null}
-                          </span>
-                          {pg.missing ? null : (
-                            <button
-                              type="button"
-                              onClick={() => pickPage(pg.id)}
-                              disabled={picking !== null || !canManage}
-                              className="btn btn-primary shrink-0 !px-3.5 !py-1.5 !text-xs"
+                      <p className="text-xs font-bold">{fbPick.length ? t('cnPickFbPage') : t('cnFbManual')}</p>
+                      {fbPick.length ? <p className="-mt-1 text-[11px] text-muted">{t('cnFbPageNote')}</p> : null}
+                      {fbPick.length ? (
+                        <>
+                          {fbPick.map((pg) => (
+                            <div
+                              key={pg.id}
+                              className={`flex items-center gap-2.5 rounded-xl border border-line bg-card px-3 py-2 ${pg.missing ? 'opacity-60' : ''}`}
                             >
-                              {picking === pg.id ? t('cnConnecting') : t('cnConnect')}
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {fbOmitted > 0 ? (
-                        <p className="text-[11px] text-muted">{fill(t('cnFbOmitted'), { n: fbOmitted })}</p>
-                      ) : null}
+                              <ChannelAvatar
+                                provider="facebook"
+                                avatar={pg.picture ?? `/api/oauth/fb-page-avatar?page_id=${encodeURIComponent(pg.id)}`}
+                                size={32}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-bold">{pg.name}</span>
+                                {pg.missing ? (
+                                  <span className="block text-[11px] text-muted">{t('cnFbNoToken')}</span>
+                                ) : pg.ig ? (
+                                  <span className="block truncate text-[11px] text-muted">{pg.ig} {t('cnOnInstagram')}</span>
+                                ) : null}
+                              </span>
+                              {pg.missing ? null : (
+                                <button
+                                  type="button"
+                                  onClick={() => pickPage(pg.id)}
+                                  disabled={picking !== null || !canManage}
+                                  className="btn btn-primary shrink-0 !px-3.5 !py-1.5 !text-xs"
+                                >
+                                  {picking === pg.id ? t('cnConnecting') : t('cnConnect')}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {fbOmitted > 0 ? (
+                            <p className="text-[11px] text-muted">{fill(t('cnFbOmitted'), { n: fbOmitted })}</p>
+                          ) : null}
+                          <details className="mt-1">
+                            <summary className="cursor-pointer list-none text-[11px] font-bold text-accent [&::-webkit-details-marker]:hidden">
+                              {t('cnFbManual')}
+                            </summary>
+                            {fbManualForm}
+                          </details>
+                        </>
+                      ) : (
+                        fbManualForm
+                      )}
                     </div>
                   ) : null}
 

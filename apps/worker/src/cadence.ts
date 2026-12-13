@@ -76,7 +76,12 @@ export interface ThreadState {
   /** True when the count includes replies to comments (Facebook stream,
    *  Instagram, YouTube), so an unchanged count means an unchanged thread. */
   countCoversReplies: boolean;
+  /** The owner pressed Refresh (scan-now): don't make them wait for the cadence. */
+  onDemand?: boolean;
 }
+
+/** On a Refresh, a thread read this recently is read again only if its count moved. */
+export const ON_DEMAND_GAP = 2 * MINUTE;
 
 /** Should the sweep spend a platform read on this thread now? */
 export function threadNeedsRead(s: ThreadState, now = Date.now()): boolean {
@@ -90,6 +95,9 @@ export function threadNeedsRead(s: ThreadState, now = Date.now()): boolean {
   if (s.count !== null && s.storedCount === null) return s.count > 0;
   if (s.count === 0) return false;
   if (s.countCoversReplies && s.count !== null) return false;
+  // Refresh pressed: the count can't say whether the thread changed, so read
+  // it now rather than in up to a day. The gap keeps repeated presses cheap.
+  if (s.onDemand) return now - synced >= ON_DEMAND_GAP;
   // No reliable change signal: fall back to an age-based cadence.
   const posted = ms(s.postedAt);
   const every = threadEvery(posted === null ? 7 * DAY - 1 : Math.max(0, now - posted));

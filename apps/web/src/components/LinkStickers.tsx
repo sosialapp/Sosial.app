@@ -76,7 +76,13 @@ export default function LinkStickers({
     const size = clamp(d.startS * (dist / d.d0), STICKER_RANGE.s.min, STICKER_RANGE.s.max);
     const rot = clamp(d.startR + ((angle - d.a0) * 180) / Math.PI, STICKER_RANGE.r.min, STICKER_RANGE.r.max);
     d.next = { ...d.next, s: size, r: rot };
-    d.el.style.fontSize = `${size}px`;
+    const img = d.el.querySelector('img');
+    if (img) {
+      img.style.width = `${size}px`;
+      img.style.height = `${size}px`;
+    } else {
+      d.el.style.fontSize = `${size}px`;
+    }
     d.el.style.setProperty('--r', `${rot}deg`);
   };
 
@@ -90,11 +96,11 @@ export default function LinkStickers({
     <div ref={layer} className="lp-stickers" aria-hidden="true">
       {stickers.map((s, i) => (
         <span
-          key={`${i}-${s.e}`}
+          key={`${i}-${s.e ?? s.g}`}
           className="lp-sticker"
           {...(onMove ? { 'data-drag': '', title: 'Drag to move' } : {})}
           {...(selected === i ? { 'data-selected': '' } : {})}
-          style={{ left: `${s.x}%`, top: s.y, fontSize: s.s, '--r': `${s.r}deg` } as CSSProperties}
+          style={{ left: `${s.x}%`, top: s.y, ...(s.e ? { fontSize: s.s } : {}), '--r': `${s.r}deg` } as CSSProperties}
           onPointerDown={
             onMove
               ? (e) => {
@@ -133,7 +139,19 @@ export default function LinkStickers({
           }
           onClick={onMove ? (e) => e.stopPropagation() : undefined}
         >
-          {s.e}
+          {s.g ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={s.g}
+              alt=""
+              width={s.s}
+              height={s.s}
+              draggable={false}
+              style={{ width: s.s, height: s.s, objectFit: 'contain', display: 'block' }}
+            />
+          ) : (
+            s.e
+          )}
           {onMove && selected === i ? (
             <span
               role="button"

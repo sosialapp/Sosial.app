@@ -149,7 +149,11 @@ export default function AutomationsManager({
 
   const scopeChannels = useMemo(
     () =>
-      initialChannels.filter((ch) => scopeKinds(draft.scope).some((k) => providerCanReply(k, ch.provider))),
+      initialChannels.filter(
+        (ch) =>
+          ch.status !== 'revoked' &&
+          scopeKinds(draft.scope).some((k) => providerCanReply(k, ch.provider)),
+      ),
     [initialChannels, draft.scope],
   );
 
@@ -361,7 +365,8 @@ export default function AutomationsManager({
   };
 
   const ruleName = (id: string | null) => rules.find((r) => r.id === id)?.name ?? t('deletedRule');
-  const channelById = (id: string | null) => initialChannels.find((c) => c.id === id) ?? null;
+  const channelById = (id: string | null) =>
+    initialChannels.find((c) => c.status !== 'revoked' && c.id === id) ?? null;
 
   /** Newest sent reply per rule, from the recent activity already loaded. */
   const lastSent = useMemo(() => {

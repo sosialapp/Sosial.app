@@ -25,8 +25,9 @@ import {
 import SafeImg from '@/components/SafeImg';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import {
-  ChannelStrip, Face, InboxShell, PaneEmpty, Segmented, composerText, dayLabel, errorBox, grow, isWide, paneFoot, paneHead, useSeen, when, commenterName,
+  ChannelStrip, Face, Highlight, InboxShell, PaneEmpty, Segmented, composerText, dayLabel, errorBox, grow, isWide, paneFoot, paneHead, useSeen, when, commenterName,
 } from '@/components/community/parts';
+import { aroundMatch, ilikeAny } from '@/lib/communitySearch';
 import { channelAvatar } from '@/lib/channelAvatar';
 import { createClient } from '@/lib/supabase/client';
 import { edgeErrorMessage } from '@/lib/functions';
@@ -47,16 +48,28 @@ interface CommentRow {
   created_at: string;
   status: string;
   is_own: boolean;
+  /** Stars (1-5) when it is a Google review (p227); null for comments. */
+  rating?: number | null;
   /** Optimistic row: sent from this page, not yet confirmed by the worker. */
   pending?: boolean;
 }
 
+/** A Google review's stars: filled up to its rating, read out as "4 of 5 stars". */
+function Stars({ value }: { value: number }) {
+  return (
+    <span role="img" aria-label={`${value} of 5 stars`} className="flex shrink-0 items-center text-[13px] leading-none tracking-[-0.06em]">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} aria-hidden="true" className={n <= value ? 'text-[#F5A623]' : 'text-line'}>★</span>
+      ))}
+    </span>
+  );
+}
+
 /** Providers the sync engine can reply on. */
-const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', ...(X_INBOX ? ['x'] : [])]);
+const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin', ...(X_INBOX ? ['x'] : [])]);
 /** Providers that let the account hide a comment from the public. */
 const HIDE_PROVIDERS = new Set(['facebook', 'instagram']);
 const NO_REPLY_TEXT: Record<string, string> = {
-  linkedin: 'Replies for LinkedIn are planned.',
   tiktok: 'Replies for TikTok are planned.',
   pinterest: 'Replies are not exposed by the Pinterest API.',
 };
@@ -118,10 +131,13 @@ export default function CommentsFeed({
   channels,
   workspaceId,
   reloadKey = 0,
+  query = '',
 }: {
   channels: ConnectedChannel[];
   workspaceId: string;
   reloadKey?: number;
+  /** Search words (lib/communitySearch searchTerm); empty = the whole feed. */
+  query?: string;
 }) {
   const [rows, setRows] = useState<CommentRow[] | null>(null);
   /** Comments fetched so far, newest first; grows a page at a time. Only
@@ -191,12 +207,63 @@ export default function CommentsFeed({
     void load();
   }, [load, reloadKey]);
 
+  /** Search results: every comment of each post where a comment or a name
+   *  matched, and which comments matched. Null when not searching. */
+  const [found, setFound] = useState<{ term: string; rows: CommentRow[]; hits: Set<string> } | null>(null);
+  const searchSeq = useRef(0);
+  const runSearch = useCallback(async () => {
+    const seq = ++searchSeq.current;
+    if (!query) {
+      setFound(null);
+      return;
+    }
+    const sb = createClient();
+    const { data, error } = await sb
+      .from('comments')
+      .select(SELECT)
+      .eq('workspace_id', workspaceId)
+      .neq('platform', X_INBOX ? '' : 'x')
+      .or(ilikeAny(['body', 'author_name'], query))
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (seq !== searchSeq.current) return;
+    if (error) {
+      setErr(error.message);
+      return;
+    }
+    const hits = (data ?? []) as CommentRow[];
+    // The rest of each thread, so an opened post reads as the whole conversation.
+    const postIds = [...new Set(hits.map((h) => h.external_post_id).filter((x): x is string => !!x))];
+    let threads: CommentRow[] = [];
+    if (postIds.length) {
+      const { data: more } = await sb
+        .from('comments')
+        .select(SELECT)
+        .eq('workspace_id', workspaceId)
+        .in('external_post_id', postIds.slice(0, 60))
+        .order('created_at', { ascending: false })
+        .limit(2000);
+      if (seq !== searchSeq.current) return;
+      threads = (more ?? []) as CommentRow[];
+    }
+    const byId = new Map<string, CommentRow>();
+    for (const r of [...threads, ...hits]) byId.set(r.id, r);
+    setFound({ term: query, rows: [...byId.values()], hits: new Set(hits.map((h) => h.id)) });
+  }, [query, workspaceId]);
+
+  useEffect(() => {
+    void runSearch();
+  }, [runSearch, reloadKey]);
+
   // Keep the feed live: a comment the worker just stored arrives over
   // Realtime and shows up at once, instead of on a 20s timer.
   usePostgresChanges({
     table: 'comments',
     filter: `workspace_id=eq.${workspaceId}`,
-    onChange: () => void load(),
+    onChange: () => {
+      void load();
+      if (query) void runSearch();
+    },
   });
 
   // Realtime only carries changes made after the socket joined, so a slow
@@ -363,8 +430,19 @@ export default function CommentsFeed({
   }, [channels, rows]);
 
   /** Every comment, bucketed by the post it was left on. */
+  /** What the list is built from: the feed, or while searching the matching
+   *  threads (with this page's own changes on top: replies being sent, hides). */
+  const source = useMemo(() => {
+    if (!found) return rows ?? [];
+    const mine = new Map((rows ?? []).map((r) => [r.id, r]));
+    const ids = new Set(found.rows.map((r) => r.id));
+    const keys = new Set(found.rows.map((r) => `${r.channel_id}:${r.external_post_id ?? '-'}`));
+    const pending = (rows ?? []).filter((r) => r.pending && !ids.has(r.id) && keys.has(`${r.channel_id}:${r.external_post_id ?? '-'}`));
+    return [...found.rows.map((r) => mine.get(r.id) ?? r), ...pending];
+  }, [found, rows]);
+
   const groups = useMemo(() => {
-    const list = (rows ?? []).filter((r) => chan === 'all' || r.channel_id === chan);
+    const list = source.filter((r) => chan === 'all' || r.channel_id === chan);
     const byKey = new Map<string, PostGroup>();
     for (const r of list) {
       const key = `${r.channel_id}:${r.external_post_id ?? '-'}`;
@@ -411,15 +489,17 @@ export default function CommentsFeed({
     const all = [...byKey.values()];
     all.sort((a, b) => (order === 'new' ? b.last.localeCompare(a.last) : a.last.localeCompare(b.last)));
     return all;
-  }, [rows, chan, order, seen]);
+  }, [source, chan, order, seen]);
 
   const filteredGroups = useMemo(() => {
-    if (show === 'open') return groups.filter((g) => g.open.length > 0);
-    return groups;
-  }, [groups, show]);
+    const hit = found ? groups.filter((g) => g.comments.some((c) => found.hits.has(c.id))) : groups;
+    if (show === 'open') return hit.filter((g) => g.open.length > 0);
+    return hit;
+  }, [groups, show, found]);
   useEffect(() => {
     setListLimit(LIST_PAGE);
-  }, [chan, show, order]);
+  }, [chan, show, order, query]);
+  const term = found?.term ?? '';
   const shown = useMemo(() => filteredGroups.slice(0, listLimit), [filteredGroups, listLimit]);
   const moreInList = filteredGroups.length - shown.length;
   const openCount = useMemo(() => groups.reduce((n, g) => n + g.open.length, 0), [groups]);
@@ -465,7 +545,9 @@ export default function CommentsFeed({
     const meta = providerMeta(g.platform).label;
     const ch = channelById.get(g.channelId);
     const caption = (post?.body ?? '').trim();
-    const latest = g.comments[g.comments.length - 1];
+    const newest = g.comments[g.comments.length - 1];
+    // Searching: the line shows the newest comment that matched.
+    const latest = (found && [...g.comments].reverse().find((c) => found.hits.has(c.id))) || newest;
     const others = g.comments.filter((c) => !c.is_own).length;
     return (
       <li key={g.key}>
@@ -487,13 +569,14 @@ export default function CommentsFeed({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
               <span className={`min-w-0 flex-1 truncate text-sm ${g.unread ? 'font-extrabold text-ink' : 'font-bold text-soft'}`}>
-                {caption || (g.externalPostId ? `${meta} post` : `${meta} comments`)}
+                {caption || (g.platform === 'gmb' ? 'Google reviews' : g.externalPostId ? `${meta} post` : `${meta} comments`)}
               </span>
               <span className="shrink-0 text-[11px] text-faint">{when(g.last)}</span>
             </span>
             {latest ? (
               <span className={`mt-0.5 block truncate text-[13px] ${g.unread ? 'text-ink' : 'text-muted'}`}>
-                <b className="font-bold">{latest.is_own ? 'You' : commenterName(latest.author_name, latest.platform)}:</b> {latest.body}
+                <b className="font-bold"><Highlight text={latest.is_own ? 'You' : commenterName(latest.author_name, latest.platform)} term={term} />:</b>{' '}
+                <Highlight text={aroundMatch(latest.body, term)} term={term} />
               </span>
             ) : null}
             <span className="mt-2 flex items-center gap-2">
@@ -506,7 +589,7 @@ export default function CommentsFeed({
                 ))}
               </span>
               <span className="text-[11px] font-bold text-muted">
-                {others} comment{others === 1 ? '' : 's'}
+                {others} {g.platform === 'gmb' ? 'review' : 'comment'}{others === 1 ? '' : 's'}
               </span>
               <span className="flex-1" />
               {g.unread ? (
@@ -553,10 +636,16 @@ export default function CommentsFeed({
           />
         </div>
       </div>
-      {rows === null ? (
+      {rows === null || (query && found?.term !== query) ? (
         <div className="flex flex-1 items-center justify-center">
           <LoaderCircle className="h-5 w-5 animate-spin text-faint" aria-hidden="true" />
         </div>
+      ) : shown.length === 0 && found ? (
+        <PaneEmpty icon={<MessageCircle className="h-5 w-5" />} title={`No comments match "${found.term}"`}>
+          {show === 'open' || chan !== 'all'
+            ? 'Try All posts and every channel, or other words.'
+            : 'Search looks in comment text and commenter names. Try other words.'}
+        </PaneEmpty>
       ) : shown.length === 0 ? (
         <PaneEmpty
           icon={show === 'open' ? <Inbox className="h-5 w-5" /> : <MessageCircle className="h-5 w-5" />}
@@ -583,7 +672,7 @@ export default function CommentsFeed({
           }}
         >
           {shown.map(listRow)}
-          {moreInList > 0 || hasOlder ? (
+          {moreInList > 0 || (hasOlder && !found) ? (
             <li className="p-3">
               <button
                 type="button"
@@ -641,13 +730,13 @@ export default function CommentsFeed({
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-faint">
                   <ChannelAvatar provider={g.platform} avatar={ch ? channelAvatar(ch.metadata) : undefined} size={16} />
-                  {meta} post{ch?.display_name ? ` · ${ch.display_name}` : ''}
+                  {g.platform === 'gmb' ? 'Google reviews' : `${meta} post`}{ch?.display_name ? ` · ${ch.display_name}` : ''}
                   {post?.posted_at ? ` · ${when(post.posted_at)}` : ''}
                 </p>
-                <p className="truncate text-[13px] font-bold text-soft">{caption || `A ${meta} post`}</p>
+                <p className="truncate text-[13px] font-bold text-soft">{caption || (g.platform === 'gmb' ? 'Google reviews' : `A ${meta} post`)}</p>
               </div>
               <span className="hidden shrink-0 text-[11px] font-bold text-muted sm:block">
-                {g.comments.filter((c) => !c.is_own).length} comments
+                {g.comments.filter((c) => !c.is_own).length} {g.platform === 'gmb' ? 'reviews' : 'comments'}
               </span>
               {post?.url ? (
                 <a
@@ -674,7 +763,7 @@ export default function CommentsFeed({
                 const prev = g.comments[i - 1];
                 const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(c.created_at).toDateString();
                 const parent = c.parent_external_id ? byExternal.get(c.parent_external_id) : undefined;
-                const body = c.body || '(empty comment)';
+                const body = c.body || (typeof c.rating === 'number' ? 'Stars only, no written review.' : '(empty comment)');
                 const long = body.length > 320;
                 const open = expanded.has(c.id);
                 const isTarget = canReply && target?.id === c.id;
@@ -704,7 +793,7 @@ export default function CommentsFeed({
                             c.pending ? 'opacity-70' : ''
                           }`}
                         >
-                          <p className="whitespace-pre-wrap break-words">{body}</p>
+                          <p className="whitespace-pre-wrap break-words"><Highlight text={body} term={term} /></p>
                         </div>
                         <p className="mt-1 flex items-center gap-1 pr-1 text-[10px] text-faint">
                           {c.pending ? (
@@ -727,6 +816,7 @@ export default function CommentsFeed({
                           >
                             <p className="flex items-center gap-1.5 text-[12px] font-bold text-ink">
                               <span className="truncate">{commenterName(c.author_name, c.platform)}</span>
+                              {typeof c.rating === 'number' ? <Stars value={c.rating} /> : null}
                             </p>
                             {parent ? (
                               <p className="mt-0.5 truncate text-[11px] text-muted">
@@ -738,7 +828,7 @@ export default function CommentsFeed({
                                 long && !open ? 'line-clamp-6' : ''
                               }`}
                             >
-                              {body}
+                              <Highlight text={body} term={term} />
                             </p>
                             {long ? (
                               <button

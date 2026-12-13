@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { bgCss } from '@/lib/linkPage';
-import { lowPower } from '@/components/linkTilt';
+import { lowPower, scrollBusy } from '@/components/linkTilt';
 
 /**
  * The pixel scene wallpaper: a small logical canvas (roughly Flappy Bird's
@@ -331,7 +331,10 @@ export default function LinkPixelBackground({
       }
     };
 
+    /** The moment last painted, so a resize repaints that same frame. */
+    let shownAt = 0;
     const draw = (now: number) => {
+      shownAt = now;
       const t = Math.max(0, ((now - start) / 1000) * Math.max(0.2, live.current.speed));
       const phase = (t / 90) % 1;
       const day = dayAmount(phase);
@@ -492,10 +495,20 @@ export default function LinkPixelBackground({
       }
     };
 
+    // While the page scrolls the frame holds, and so does the clock.
+    let paused = 0;
     const loop = (now: number) => {
       if (!running) return;
       raf = requestAnimationFrame(loop);
       if (document.hidden) return;
+      if (scrollBusy()) {
+        if (!paused) paused = now;
+        return;
+      }
+      if (paused) {
+        start += now - paused;
+        paused = 0;
+      }
       if (now - last < 1000 / 60 - 2) return;
       last = now;
       draw(now);
@@ -515,9 +528,10 @@ export default function LinkPixelBackground({
     };
 
     size();
+    // Resizing clears the canvas: paint the new size at once.
     const ro = new ResizeObserver(() => {
       size();
-      if (!running) draw(performance.now());
+      draw(shownAt || performance.now());
     });
     ro.observe(cv);
 

@@ -7,7 +7,7 @@ import type { StudioProject } from './model';
 /**
  * Server-side Studio renders (design_renders → apps/renderer headless browser →
  * /render/design). Used by Studio downloads on watermark-required plans and by
- * the MCP render_design / post_design tools.
+ * the MCP post_design tool.
  *
  * The watermark is decided HERE from the plan, never from the design: the
  * Studio's per-card Watermark switch and a saved showWatermark:false are both

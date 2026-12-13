@@ -192,19 +192,21 @@ function ReportCard({ report, thread }: { report: AdminReport; thread: ReportMes
         </div>
       ) : null}
       {live ? (
-        <div className="mt-3 flex items-end gap-2">
-          <EmojiTextarea
-            value={reply}
-            onChange={setReply}
-            rows={2}
-            placeholder="Reply to the user (they get a push and see it in the ticket)…"
-            className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-normal text-ink placeholder:text-faint"
-          />
+        <div className="mt-4 grid gap-2 border-t border-line pt-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <div className="min-w-0">
+            <EmojiTextarea
+              value={reply}
+              onChange={setReply}
+              rows={3}
+              placeholder="Reply to the user (they get a push and see it in the ticket)…"
+              className="min-h-[84px] w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-normal text-ink placeholder:text-faint"
+            />
+          </div>
           <button
             type="button"
             onClick={() => void sendReply()}
             disabled={sending || !reply.trim()}
-            className="rounded-xl bg-accent px-4 py-2 text-sm font-bold text-ink transition disabled:cursor-default disabled:opacity-40"
+            className="w-full rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-ink transition disabled:cursor-default disabled:opacity-40 sm:w-auto"
           >
             {sending ? 'Sending…' : 'Reply'}
           </button>
@@ -212,8 +214,8 @@ function ReportCard({ report, thread }: { report: AdminReport; thread: ReportMes
       ) : (
         <p className="mt-3 text-xs text-muted">Resolved or closed: the user can&apos;t answer. Reopen it to reply.</p>
       )}
-      <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_180px_auto] sm:items-end">
-        <label className="grid gap-1 text-xs font-bold text-muted">
+      <div className="mt-4 grid gap-2 border-t border-line pt-4 sm:grid-cols-[minmax(0,1fr)_180px_auto] sm:items-end">
+        <label className="grid min-w-0 gap-1 text-xs font-bold text-muted">
           Admin note (private)
           <EmojiTextarea
             value={note}
@@ -258,7 +260,7 @@ export default function ReportInbox({ initial, threads = {} }: { initial: AdminR
     filter === 'all' ? initial : initial.filter((r) => r.status === filter);
 
   return (
-    <div>
+    <div className="mx-auto max-w-[1100px]">
       <div className="flex flex-wrap gap-1.5">
         {FILTERS.map((f) => (
           <button

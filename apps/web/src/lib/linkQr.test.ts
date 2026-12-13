@@ -64,6 +64,19 @@ describe('QR wheel', () => {
     expect(inkOnWhite('#0A2540')).toBe('#0A2540');
   });
 
+  it('lets single slices take a colour of their own', () => {
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    expect(cleanQrLook({ colors: { [id]: '#25d366', page: '#0a2540', other: '#FFFFFF', bad: 'red' } })).toEqual({ colors: { [id]: '#25D366', page: '#0A2540' } });
+    expect(cleanQrLook({ colors: { page: 'blue' } })).toBeUndefined();
+    expect(cleanQrLook({ colors: ['#FFFFFF'] })).toBeUndefined();
+    const look = { color: 'brand', colors: { [id]: '#0A2540' } };
+    // Its own colour wins over the brand; other slices keep the rule for all.
+    expect(qrPaint(look, '#25D366', '#FFC62E', '#17150F', id)).toMatchObject({ fill: '#0A2540', ink: '#FFFFFF' });
+    expect(qrPaint(look, '#25D366', '#FFC62E', '#17150F', 'page').fill).toBe('#25D366');
+    expect(qrPaint({ colors: { page: '#FFE45E' } }, null, '#111111', '#FFFFFF', 'page')).toMatchObject({ fill: '#FFE45E', ink: '#17150F' });
+    expect(qrPaint({ colors: { page: '#FFE45E' }, dots: true }, null, '#111111', '#FFFFFF', 'page').code).toBe(inkOnWhite('#FFE45E'));
+  });
+
   it('clears a square in the middle for the logo, with the highest error correction', () => {
     const plain = qrSoftLayers('https://example.com/@maya');
     const withLogo = qrSoftLayers('https://example.com/@maya', 7, true);

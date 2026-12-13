@@ -1,6 +1,14 @@
 /** Supported locales. All LTR. */
-export const LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh'] as const;
+export const LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh', 'ms'] as const;
 export type Locale = (typeof LOCALES)[number];
+
+/**
+ * Locales with public locale-prefixed URLs (/ms, /ms/pricing) and hreflang /
+ * sitemap entries. A locale is added here only once every page in
+ * LOCALIZED_PATHS has a full translation; blog and resource content stays
+ * English and is never prefixed.
+ */
+export const PUBLIC_LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh', 'ms'] as const;
 
 export const DEFAULT_LOCALE: Locale = 'en';
 
@@ -19,7 +27,13 @@ export const LOCALE_META: Record<Locale, { name: string; dir: 'ltr' | 'rtl' }> =
   ja: { name: '日本語', dir: 'ltr' },
   ko: { name: '한국어', dir: 'ltr' },
   zh: { name: '简体中文', dir: 'ltr' },
+  ms: { name: 'Bahasa Melayu', dir: 'ltr' },
 };
+
+/** True when this locale has public locale-prefixed URLs (see PUBLIC_LOCALES). */
+export function isPublicLocale(locale: Locale): boolean {
+  return (PUBLIC_LOCALES as readonly string[]).includes(locale);
+}
 
 export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (LOCALES as readonly string[]).includes(value);

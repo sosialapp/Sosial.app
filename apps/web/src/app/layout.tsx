@@ -16,7 +16,14 @@ export const metadata: Metadata = {
   },
   description:
     'Create content, publish to Instagram, TikTok, X, YouTube and 13 more channels, answer comments and DMs, and run your profile link and shop. AI agents included.',
-  icons: { icon: '/bolt.png' },
+  // The slim brand bolt (public/brand/sosial-bolt.svg) on a square canvas;
+  // the PNG is for browsers that don't take SVG icons.
+  icons: {
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.png', type: 'image/png', sizes: '96x96' },
+    ],
+  },
   applicationName: 'Sosial',
   category: 'business',
   // Large image previews: thumbnails in results, Google Images and Discover.

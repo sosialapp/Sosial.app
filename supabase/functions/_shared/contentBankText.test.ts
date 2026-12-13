@@ -79,6 +79,15 @@ test("bankPromptBlocks adds nothing for an empty bank and keeps to its budget", 
   assert.ok(b.used.length <= 5);
 });
 
+test("bankPromptBlocks gives the pinned Style card room to keep its rules", () => {
+  // A learned example is a post and is sliced to 700; the card is a note and
+  // must keep its measured lines plus the rules it was distilled into.
+  const card = row({ id: "c", kind: "note", title: "Style card", use_for: "style", pinned: true, body: "r".repeat(1200) });
+  const b = bankPromptBlocks([card]);
+  const inner = b.style.slice(b.style.lastIndexOf("\n<<<\n") + 5, b.style.lastIndexOf("\n>>>"));
+  assert.ok(inner.length > 900, `inner ${inner.length}`);
+});
+
 test("media bodies keep the AI part and the user's notes apart", () => {
   const b = mediaBody("[Image] A blue batik shirt.", "Our bestseller");
   assert.equal(b, "[Image] A blue batik shirt.\n\nMy notes: Our bestseller");
