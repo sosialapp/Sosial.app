@@ -4,7 +4,7 @@
 #
 # node:20-slim (Debian), NOT alpine: sharp ships glibc prebuilds and fails
 # on musl. package-lock.json is committed, so `npm ci` is reproducible.
-FROM node:20-slim
+FROM node:25-slim
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci --no-audit --no-fund && npm install -g typescript
