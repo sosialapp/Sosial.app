@@ -1,0 +1,39 @@
+# Weekly dependency updates. Minor and patch bumps come grouped in one PR per
+# app; majors get their own PR so they can be checked on their own.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /apps/web
+      - /apps/worker
+      - /apps/renderer
+      - /apps/tiktok-photo-host
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    labels: [dependencies]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: [dependencies]
+
+  - package-ecosystem: docker
+    directories:
+      - /apps/web
+      - /apps/worker
+      - /apps/renderer
+      - /apps/tiktok-photo-host
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies]

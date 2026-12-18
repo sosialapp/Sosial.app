@@ -18,6 +18,7 @@
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-ready-D97757?style=flat-square&logo=anthropic&logoColor=white" alt="MCP ready"></a>
   <a href="https://github.com/sosialapp/Sosial.app/stargazers"><img src="https://img.shields.io/github/stars/sosialapp/Sosial.app?style=flat-square&color=FDBE01" alt="GitHub stars"></a>
   <a href="https://github.com/sosialapp/Sosial.app/commits/main"><img src="https://img.shields.io/github/last-commit/sosialapp/Sosial.app?style=flat-square&color=FDBE01" alt="Last commit"></a>
+  <a href="https://github.com/sosialapp/Sosial.app/releases/latest"><img src="https://img.shields.io/github/v/release/sosialapp/Sosial.app?style=flat-square&color=FDBE01&label=release" alt="Latest release"></a>
   <a href="SELF_HOSTING.md"><img src="https://img.shields.io/badge/self--host-Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Self-host with Docker"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-22C55E?style=flat-square" alt="PRs welcome"></a>
 </p>
@@ -28,7 +29,12 @@
   <a href="#-how-sosial-compares"><b>Compare</b></a> ·
   <a href="#-faq"><b>FAQ</b></a> ·
   <a href="SELF_HOSTING.md"><b>Self-hosting guide</b></a> ·
-  <a href="docs/mcp.md"><b>MCP reference</b></a>
+  <a href="docs/mcp.md"><b>MCP reference</b></a> ·
+  <a href="CHANGELOG.md"><b>What's new</b></a>
+</p>
+
+<p align="center">
+  <sub>Actively maintained: new features from the hosted Sosial service land here every week. Watch → Custom → Releases to hear about each one.</sub>
 </p>
 
 <!--
