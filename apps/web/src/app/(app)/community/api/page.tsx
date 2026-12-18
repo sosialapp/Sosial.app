@@ -7,7 +7,7 @@ import { getWorkspaceContext } from '@/lib/supabase/server';
 export const metadata = { title: 'Sosial API' };
 export const dynamic = 'force-dynamic';
 
-/** Sosial API: plan API keys and the MCP connector. PAYG API lives on its own page. */
+/** Sosial API: API keys and the MCP connector. */
 export default async function ApiPage() {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
@@ -20,7 +20,7 @@ export default async function ApiPage() {
       </div>
       <div className="space-y-6 pt-2">
         <McpSection canManage={canManage} />
-        <ApiKeysManager canManage={canManage} scope="plan" />
+        <ApiKeysManager canManage={canManage} />
       </div>
     </div>
   );
