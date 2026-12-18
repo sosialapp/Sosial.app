@@ -8,7 +8,7 @@ import { useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import { automationMessages } from '@/lib/i18n/automations';
 
-export type CommunitySection = 'comments' | 'messages' | 'auto' | 'api';
+export type CommunitySection = 'comments' | 'messages' | 'auto' | 'api' | 'payg';
 
 /**
  * The tab a route change is heading to. community/loading.tsx reads it so the
@@ -23,6 +23,7 @@ const ROUTE: Record<CommunitySection, string> = {
   messages: '/community?tab=messages',
   auto: '/community/automations',
   api: '/community/api',
+  payg: '/community/payg',
 };
 
 /**
@@ -72,7 +73,7 @@ export default function CommunitySections({
       value={shown}
       onChange={(v) => {
         if (v === shown) return;
-        if (v === 'auto' || v === 'api') {
+        if (v === 'auto' || v === 'api' || v === 'payg') {
           go(v);
           return;
         }
@@ -85,7 +86,7 @@ export default function CommunitySections({
       className="min-w-0 flex-1 sm:flex-none"
       buttonClassName="flex-1 sm:flex-none !px-4"
       options={tabs.map(({ key, label, Icon }) => {
-        const count = key === 'auto' || key === 'api' ? 0 : (unseen?.[key] ?? 0);
+        const count = key === 'auto' || key === 'api' || key === 'payg' ? 0 : (unseen?.[key] ?? 0);
         return {
           value: key,
           title: count > 0 ? fill(t('secNew'), { label, n: count }) : label,

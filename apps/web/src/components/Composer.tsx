@@ -14,7 +14,7 @@ import { CheckIcon } from '@/components/StatusIcons';
 import DateTimePicker from '@/components/DateTimePicker';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { EmojiInput, EmojiTextarea } from '@/components/Emoji';
-import { providerMeta } from '@/lib/providers';
+import { isPublishableProvider, providerMeta } from '@/lib/providers';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 
@@ -63,7 +63,7 @@ export default function Composer({
   const router = useRouter();
   const t = useMessages();
   const isMember = role === 'member';
-  const ready = channels.filter((c) => c.status === 'connected');
+  const ready = channels.filter((c) => c.status === 'connected' && isPublishableProvider(c.provider));
   const [kind, setKind] = useState<Kind>('single');
   const [title, setTitle] = useState(initialTitle);
   const [body, setBody] = useState(initialBody);

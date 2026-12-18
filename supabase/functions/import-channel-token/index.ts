@@ -16,7 +16,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { logConnect } from "../_shared/connectLog.ts";
 
 const PROVIDERS = new Set([
-  "facebook", "instagram", "threads", "tiktok", "x",
+  "facebook", "instagram", "threads", "tiktok", "tiktok_business", "x",
   "bluesky", "linkedin", "mastodon", "pinterest", "youtube",
   "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb",
 ]);
@@ -38,6 +38,8 @@ interface ImportLog {
   workspace_id: string | null;
   /** status of an existing row for this account, null when it is new */
   prior: string | null;
+  /** server-side cause behind a generic error answer (never sent to the client) */
+  internal?: string;
 }
 
 serve(async (req: Request): Promise<Response> => {
@@ -51,7 +53,9 @@ serve(async (req: Request): Promise<Response> => {
         // 402 = channel cap or paid-only network, 403 = not an owner/admin:
         // Sosial's own rules, not a failure.
         const kind = res.status === 402 || res.status === 403 ? "blocked" : "error";
-        await logConnect(req, { provider: ev.provider, kind, detail: j.error, workspace_id: ev.workspace_id });
+        // The real cause goes to the log only, the user sees the plain message.
+        const detail = (ev.internal ? `${j.error} [${ev.internal}]` : j.error).slice(0, 300);
+        await logConnect(req, { provider: ev.provider, kind, detail, workspace_id: ev.workspace_id });
       } else if (typeof j?.channel_id === "string" && j.kept !== true) {
         // A phone re-sending a token the server already holds answers kept:
         // that is a sync, not a connect, so only fresh tokens are logged.
@@ -84,12 +88,16 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   // Caller identity from their own JWT (never trust a body user_id).
   const authHeader = req.headers.get("Authorization") ?? "";
   if (!authHeader.toLowerCase().startsWith("bearer ")) return bad("Sign in first.", 401);
-  const userClient = createClient(supaUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: ud, error: uErr } = await userClient.auth.getUser();
-  const user = ud?.user;
-  if (uErr || !user) return bad("Sign in first.", 401);
+  const internal = authHeader === `Bearer ${serviceKey}`;
+  let user: { id: string } | null = null;
+  if (!internal) {
+    const userClient = createClient(supaUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: ud, error: uErr } = await userClient.auth.getUser();
+    user = ud?.user ?? null;
+    if (uErr || !user) return bad("Sign in first.", 401);
+  }
 
   let body: Record<string, unknown>;
   try {
@@ -116,19 +124,45 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
 
   const admin = createClient(supaUrl, serviceKey);
 
-  // Role gate: owners and admins only (service client bypasses RLS, so
-  // this check is the entire authorization, never skip it). Ordinary
-  // members can neither connect channels nor push device tokens upward.
-  const { data: mem } = await admin
-    .from("workspace_members")
-    .select("id, role")
-    .eq("workspace_id", workspace_id)
-    .eq("user_id", user.id)
-    .eq("status", "active")
-    .maybeSingle();
-  const role = (mem as { role?: string } | null)?.role;
-  if (!mem || (role !== "owner" && role !== "admin")) {
-    return bad("Only owners and admins can connect channels.", 403);
+  let oauthAppId: string | null = null;
+  const rawOauthAppId = typeof body["oauth_app_id"] === "string" ? body["oauth_app_id"].trim() : "";
+  if (rawOauthAppId) {
+    if (!/^[0-9a-f-]{36}$/i.test(rawOauthAppId)) return bad("Invalid oauth_app_id.");
+    const { data: oauthApp } = await admin
+      .from("api_oauth_apps")
+      .select("id")
+      .eq("id", rawOauthAppId)
+      .eq("workspace_id", workspace_id)
+      .eq("provider", provider)
+      .maybeSingle();
+    if (!oauthApp) return bad("OAuth app not found for this workspace and provider.", 422);
+    oauthAppId = String((oauthApp as { id: string }).id);
+  }
+
+  if (internal) {
+    const { data: ws } = await admin
+      .from("workspaces")
+      .select("owner_id")
+      .eq("id", workspace_id)
+      .maybeSingle();
+    const ownerId = (ws as { owner_id?: string } | null)?.owner_id;
+    if (!ownerId) return bad("Workspace not found.", 404);
+    user = { id: ownerId };
+  } else {
+    // Role gate: owners and admins only (service client bypasses RLS, so
+    // this check is the entire authorization, never skip it). Ordinary
+    // members can neither connect channels nor push device tokens upward.
+    const { data: mem } = await admin
+      .from("workspace_members")
+      .select("id, role")
+      .eq("workspace_id", workspace_id)
+      .eq("user_id", user!.id)
+      .eq("status", "active")
+      .maybeSingle();
+    const role = (mem as { role?: string } | null)?.role;
+    if (!mem || (role !== "owner" && role !== "admin")) {
+      return bad("Only owners and admins can connect channels.", 403);
+    }
   }
 
   // Effective plan, resolved by the canonical DB function so teams inherit
@@ -149,66 +183,58 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
       .eq("workspace_id", workspace_id)
       .eq("provider", "x")
       .eq("external_id", external_id)
-      .eq("status", "connected")
+      .in("status", ["connected", "inactive"])
       .limit(1);
     if ((!existing || existing.length === 0) && activePlan === "free") {
       return bad("X needs a paid plan, its posting API is paywalled. Upgrade to connect it.", 402);
     }
   }
 
-  // Channel cap, read from plan_limits exactly as the enforce_channel_limit
-  // trigger does (a NULL channels limit means unlimited). Pre-checking here
-  // gives mobile and the oauth-exchange path the same clean "at the cap"
-  // error the web OAuth start route produces, instead of a raw trigger
-  // failure after upload. A missing row falls back to the free cap.
-  const { data: lim } = await admin
-    .from("plan_limits")
-    .select("channels")
-    .eq("plan", activePlan)
-    .maybeSingle();
-  const limRow = lim as { channels: number | null } | null;
-  // NULL channels = unlimited (ultimate); only a missing row falls back to free.
-  const cap: number | null = limRow ? limRow.channels : 3;
-  if (cap !== null) {
-    // Signing a connected account in again never counts against the cap. An
-    // expired, errored or disconnected one needs a free slot like a new one
-    // (p226: only connected accounts hold a slot).
-    const { data: same } = await admin
+  // TikTok Business API is bundled with the Ultimate lifetime plan only.
+  if (provider === "tiktok_business") {
+    const { data: existing } = await admin
       .from("connected_channels")
       .select("id")
       .eq("workspace_id", workspace_id)
-      .eq("provider", provider)
+      .eq("provider", "tiktok_business")
       .eq("external_id", external_id)
-      .eq("status", "connected")
+      .in("status", ["connected", "inactive"])
       .limit(1);
-    if (!same || same.length === 0) {
-      // The cap is a shared pool across every team the OWNER runs (mirrors
-      // the p84 enforce_channel_limit trigger): count all channel rows in
-      // every workspace that owner owns, not just this one.
-      const { data: ws } = await admin
-        .from("workspaces")
-        .select("owner_id")
-        .eq("id", workspace_id)
-        .maybeSingle();
-      const ownerId = (ws as { owner_id?: string } | null)?.owner_id ?? "";
-      const { data: owned } = await admin.from("workspaces").select("id").eq("owner_id", ownerId);
-      const ownedIds = (owned ?? []).map((w: { id: string }) => w.id);
-      let totalInPool = 0;
-      if (ownedIds.length > 0) {
-        const res = await admin
-          .from("connected_channels")
-          .select("id", { count: "exact", head: true })
-          .in("workspace_id", ownedIds)
-          // Only connected accounts hold a slot: revoked rows are history
-          // (p102) and expired ones can't post (p226).
-          .eq("status", "connected");
-        totalInPool = res.count ?? 0;
-      }
-      if (totalInPool >= cap) {
-        return bad(
-          `Your plan connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
-          402,
-        );
+    if ((!existing || existing.length === 0) && activePlan !== "ultimate") {
+      return bad("TikTok Business is available on the Ultimate plan only.", 402);
+    }
+  }
+
+  // Channel cap: channel_pool resolves the plan limit, the free channel-switch
+  // beta and any active Custom limits override through channel_total_limit.
+  // Pre-checking gives mobile and the oauth-exchange path the same clean "at
+  // the cap" error the web OAuth start route produces; the INSERT trigger
+  // remains the backstop if this read fails.
+  const { data: poolData } = await admin.rpc("channel_pool", {
+    p_workspace_id: workspace_id,
+  });
+  const pool = (poolData ?? null) as { cap?: unknown; used?: unknown } | null;
+  if (pool && (typeof pool.cap === "number" || pool.cap === null)) {
+    const cap = typeof pool.cap === "number" ? pool.cap : null;
+    const totalInPool = typeof pool.used === "number" ? pool.used : 0;
+    if (cap !== null) {
+      // Signing a connected or parked account in again never counts against
+      // the cap. An expired, errored or disconnected one needs a free slot.
+      const { data: same } = await admin
+        .from("connected_channels")
+        .select("id")
+        .eq("workspace_id", workspace_id)
+        .eq("provider", provider)
+        .eq("external_id", external_id)
+        .in("status", ["connected", "inactive"])
+        .limit(1);
+      if (!same || same.length === 0) {
+        if (totalInPool >= cap) {
+          return bad(
+            `Your account connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+            402,
+          );
+        }
       }
     }
   }
@@ -387,29 +413,48 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     .upsert(
       {
         workspace_id,
-        connected_by: user.id,
+        connected_by: user!.id,
         provider,
         external_id,
         display_name: typeof body["display_name"] === "string" ? body["display_name"] : null,
         handle: typeof body["handle"] === "string" ? body["handle"] : null,
         instance_url: typeof body["instance_url"] === "string" ? body["instance_url"] : null,
         scopes: Array.isArray(body["scopes"]) ? body["scopes"] : [],
-        status: "connected",
+        // Re-sending credentials for a parked account must not switch it back
+        // on; only the explicit channel switch does that.
+        status: priorRow?.status === "inactive" ? "inactive" : "connected",
         last_error: null,
         metadata: nextMetadata as never,
+        ...(oauthAppId ? { oauth_app_id: oauthAppId } : {}),
       },
       { onConflict: "workspace_id,provider,external_id" },
     )
     .select("id, status")
     .single();
   if (cErr || !ch) {
+    ev.internal = cErr
+      ? [cErr.code, cErr.message, cErr.details, cErr.hint].filter(Boolean).join(" | ")
+      : "upsert returned no row";
+    console.error(`import-channel-token: register failed (${provider}): ${ev.internal}`);
     await admin.rpc("vault_delete_secret", { secret_id: accessId });
     if (refreshId) await admin.rpc("vault_delete_secret", { secret_id: refreshId });
+    // The limit trigger has the last word (the pool can fill between the
+    // pre-check above and this save, or the two can disagree, as they did
+    // while p226 was missing in production). Say why, as the pre-check does,
+    // instead of a bare 500 the phone and web can only show as "failed".
+    if (cErr && /CHANNEL_LIMIT/.test(`${cErr.message ?? ""} ${cErr.details ?? ""}`)) {
+      return bad(
+        `Your plan connects up to ${cap ?? 3} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+        402,
+      );
+    }
     return bad("Could not register the channel.", 500);
   }
   // The pool filled up between the check above and the save: the database
-  // keeps the account as it was (p226 revival trigger). Say why.
-  if ((ch as { status?: string }).status !== "connected") {
+  // keeps the account as it was (p226 revival trigger). Say why. 'inactive'
+  // is a successful save on the channel-switch beta (parked, not usable yet).
+  const savedStatus = (ch as { status?: string }).status;
+  if (savedStatus !== "connected" && savedStatus !== "inactive") {
     return bad(
       `Your plan connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
       402,

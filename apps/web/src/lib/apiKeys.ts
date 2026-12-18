@@ -7,11 +7,12 @@ import { createHash, randomBytes } from 'node:crypto';
  */
 
 const PREFIX = 'sos_live_';
+export const PAYG_KEY_PREFIX = 'sos_payg_';
 
-export function generateApiKey(): { key: string; hash: string; prefix: string } {
+export function generateApiKey(prefix: string = PREFIX): { key: string; hash: string; prefix: string } {
   const secret = randomBytes(32).toString('base64url');
-  const key = `${PREFIX}${secret}`;
-  return { key, hash: hashApiKey(key), prefix: key.slice(0, PREFIX.length + 8) };
+  const key = `${prefix}${secret}`;
+  return { key, hash: hashApiKey(key), prefix: key.slice(0, prefix.length + 8) };
 }
 
 export function hashApiKey(key: string): string {

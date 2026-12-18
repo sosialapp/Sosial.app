@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 // The tools module pulls in server-only modules; none of them run here.
 vi.mock('server-only', () => ({}));
 
-const ALL = ['posts:read', 'posts:write', 'posts:schedule', 'posts:delete', 'channels:read', 'media:read', 'comments:read', 'comments:write', 'bank:read', 'bank:write'];
+const ALL = ['posts:read', 'posts:write', 'posts:schedule', 'posts:delete', 'channels:read', 'media:read', 'comments:read', 'comments:write', 'messages:read', 'messages:write', 'bank:read', 'bank:write'];
 
 async function listTools(scopes: string[]) {
   const { buildMcpServer } = await import('./server');
@@ -37,7 +37,7 @@ function emptyUnionPaths(node: unknown, path = '$'): string[] {
 describe('MCP server tool listing', () => {
   it('gives every tool a title and all three directory hints', async () => {
     const tools = await listTools(ALL);
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(45);
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy();
       expect(typeof t.annotations?.readOnlyHint, t.name).toBe('boolean');
@@ -48,28 +48,31 @@ describe('MCP server tool listing', () => {
     expect(by.get_post?.readOnlyHint).toBe(true);
     expect(by.delete_post?.destructiveHint).toBe(true);
     expect(by.reply_to_comment?.openWorldHint).toBe(true);
+    expect(by.hide_comment?.openWorldHint).toBe(true);
+    expect(by.list_messages?.readOnlyHint).toBe(true);
+    expect(by.reply_to_message?.openWorldHint).toBe(true);
+    expect(by.delete_channel_post?.destructiveHint).toBe(true);
   });
 
   it('gives an OAuth connection (Claude, ChatGPT) every tool', async () => {
     const { OAUTH_SCOPES } = await import('@/lib/mcpOauth');
-    expect(await listTools(OAUTH_SCOPES)).toHaveLength(21);
+    expect(await listTools(OAUTH_SCOPES)).toHaveLength(46);
   });
 
   it('lists only the tools a narrower key can call', async () => {
     const names = (await listTools(['posts:schedule', 'channels:read', 'bank:read'])).map((t) => t.name);
-    for (const hidden of ['delete_post', 'list_comments', 'reply_to_comment', 'add_to_content_bank', 'get_media']) {
+    for (const hidden of ['delete_post', 'delete_channel_post', 'list_comments', 'reply_to_comment', 'hide_comment', 'list_conversations', 'reply_to_message', 'add_to_content_bank', 'get_media']) {
       expect(names).not.toContain(hidden);
     }
-    for (const shown of ['create_post', 'schedule_post', 'get_post', 'create_design', 'search_content_bank', 'read_content_bank', 'list_teams']) {
+    for (const shown of ['create_post', 'schedule_post', 'get_post', 'search_content_bank', 'read_content_bank', 'list_teams']) {
       expect(names).toContain(shown);
     }
   });
 
-  it('exposes the Studio design tools', async () => {
+  it('has no Studio design tools (removed 2026-12-14)', async () => {
     const names = (await listTools(ALL)).map((t) => t.name);
-    // Self-hosted keeps render_design: apps/renderer draws the PNGs.
-    for (const kept of ['list_design_templates', 'create_design', 'post_design', 'render_design']) {
-      expect(names).toContain(kept);
+    for (const gone of ['list_design_templates', 'create_design', 'post_design', 'render_design']) {
+      expect(names).not.toContain(gone);
     }
   });
 
@@ -78,6 +81,8 @@ describe('MCP server tool listing', () => {
     expect(hasScope(['posts:schedule'], 'posts:read')).toBe(true);
     expect(hasScope(['posts:schedule'], 'posts:write')).toBe(true);
     expect(hasScope(['comments:write'], 'comments:read')).toBe(true);
+    expect(hasScope(['messages:write'], 'messages:read')).toBe(true);
+    expect(hasScope(['messages:read'], 'messages:write')).toBe(false);
     expect(hasScope(['posts:read'], 'posts:write')).toBe(false);
     expect(hasScope([], 'posts:read')).toBe(false);
   });
@@ -88,16 +93,5 @@ describe('MCP server tool listing', () => {
 
     // No tool ships an empty oneOf/anyOf/allOf anywhere in its schema.
     for (const t of tools) expect(emptyUnionPaths(t.inputSchema), t.name).toEqual([]);
-
-    // create_design still has four real, typed block branches.
-    const create = tools.find((t) => t.name === 'create_design');
-    const schema = create!.inputSchema as unknown as {
-      properties: { pages: { items: { properties: { blocks: { items: Record<string, any> } } } } };
-    };
-    const blocks = schema.properties.pages.items.properties.blocks.items;
-    const branches = blocks.anyOf ?? blocks.oneOf;
-    expect(Array.isArray(branches)).toBe(true);
-    expect(branches).toHaveLength(4);
-    for (const branch of branches) expect(branch.properties?.type).toBeTruthy();
   });
 });

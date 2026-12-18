@@ -13,7 +13,7 @@ import { httpJson, httpError, withParams } from './http';
 import { isoDate, previewText } from './postPreview';
 import type {
   Account, Page, NormalizedConversation, NormalizedMessage, NormalizedComment,
-  SendResult, Capabilities, InboxAdapter, OwnPost,
+  SendResult, Capabilities, InboxAdapter, DirectResult, MentionPage, OwnPost,
 } from './types';
 
 const XRPC = 'https://bsky.social/xrpc';
@@ -52,6 +52,68 @@ function embedPreview(embed: any): { thumbnail: string | null; kind: string } {
     return { thumbnail: embed.external?.thumb ?? null, kind: 'text' };
   }
   return { thumbnail: null, kind: 'text' };
+}
+
+/** at://did:plc:abc/app.bsky.feed.post/xyz → did:plc:abc */
+export function blueskyAuthorDid(uri: string): string | null {
+  const m = /^at:\/\/(did:[a-z]+:[A-Za-z0-9._:%-]+)\//.exec(String(uri ?? ''));
+  return m ? m[1] : null;
+}
+
+/** "@Alice.bsky.social", "alice", a profile URL or a DID → handle or DID. */
+export function blueskyHandle(raw: string): string {
+  let s = String(raw ?? '').trim();
+  const url = /bsky\.app\/profile\/([^/?#\s]+)/i.exec(s);
+  if (url) s = decodeURIComponent(url[1]);
+  s = s.replace(/^@/, '').trim();
+  if (!s) return '';
+  if (s.startsWith('did:')) return s;
+  s = s.toLowerCase();
+  return s.includes('.') ? s : `${s}.bsky.social`;
+}
+
+/** Open (or reuse) the 1:1 chat with `did` and send `text` there. */
+async function dmTo(account: Account, did: string, text: string): Promise<DirectResult> {
+  const c = credsOf(account);
+  const s = await session(account, c);
+  const convo = await httpJson({
+    provider: 'bluesky',
+    url: withParams(`${CHAT}/chat.bsky.convo.getConvoForMembers`, { members: did }),
+    headers: { Authorization: `Bearer ${s.jwt}` },
+  });
+  if (convo.status !== 200) {
+    const msg = String(convo.data?.message ?? '');
+    if (/blocked|not.*allow|disabled|recipient/i.test(msg)) {
+      throw new Error('Bluesky: this person only accepts chats from people they follow, or has chats turned off.');
+    }
+    if (/RequiresAuth|chat/i.test(msg) || convo.status === 401) {
+      throw new Error('Bluesky: this app password has no chat access. Make a new one with "Allow access to your direct messages" and reconnect.');
+    }
+    throw httpError('Bluesky chat', convo.data, convo.status);
+  }
+  const cv = convo.data?.convo ?? {};
+  const convoId = String(cv.id ?? '');
+  if (!convoId) throw new Error('Bluesky: the chat could not be opened.');
+  const r = await httpJson({
+    provider: 'bluesky',
+    method: 'POST',
+    url: `${CHAT}/chat.bsky.convo.sendMessage`,
+    headers: { Authorization: `Bearer ${s.jwt}` },
+    body: { convoId, message: { text, createdAt: new Date().toISOString(), facets: [] } },
+  });
+  if (r.status !== 200 && r.status !== 201) throw httpError('Bluesky send', r.data, r.status);
+  const members = Array.isArray(cv.members) ? cv.members : [];
+  const other = members.find((m: any) => String(m?.did ?? '') === did) ?? members.find((m: any) => String(m?.did ?? '') !== s.did);
+  return {
+    externalId: String(r.data?.id ?? ''),
+    sentAt: new Date().toISOString(),
+    conversation: {
+      externalId: convoId,
+      participantExternalId: did,
+      participantName: other ? (other.displayName || `@${other.handle}`) : 'Bluesky user',
+      participantAvatar: other?.avatar ?? null,
+    },
+  };
 }
 
 /** Session access tokens are JWTs ('ey….'); app passwords never look like one. */
@@ -174,6 +236,62 @@ export const bluesky: InboxAdapter = {
     });
     if (r.status !== 200 && r.status !== 201) throw httpError('Bluesky send', r.data, r.status);
     return { externalId: String(r.data?.id ?? ''), sentAt: new Date().toISOString() };
+  },
+
+  /** The author's DID is part of the comment's at:// URI. */
+  async messageCommenter(account, comment, content): Promise<DirectResult> {
+    const did = blueskyAuthorDid(comment.externalId) ?? comment.authorExternalId ?? null;
+    if (!did) throw new Error('Bluesky: that comment has no author Sosial can message, refresh the comments.');
+    return dmTo(account, did, content.text);
+  },
+
+  /** Posts that @mention the account (replies already reach Comments). */
+  async listMentions(account, sinceId): Promise<MentionPage> {
+    const c = credsOf(account);
+    const s = await session(account, c);
+    const r = await httpJson({
+      provider: 'bluesky',
+      url: withParams(`${XRPC}/app.bsky.notification.listNotifications`, { limit: 50, reasons: 'mention' }),
+      headers: { Authorization: `Bearer ${s.jwt}` },
+    });
+    if (r.status !== 200) throw httpError('Bluesky mentions', r.data, r.status);
+    const all = (Array.isArray(r.data?.notifications) ? r.data.notifications : []) as any[];
+    const items = all
+      .filter((n) => n?.reason === 'mention' && n?.uri && (!sinceId || String(n.indexedAt ?? '') > sinceId))
+      .map((n) => {
+        const rkey = String(n.uri).split('/').pop();
+        return {
+          externalId: String(n.uri),
+          parentExternalId: null,
+          postId: String(n.uri),
+          url: n.author?.handle && rkey ? `https://bsky.app/profile/${n.author.handle}/post/${rkey}` : null,
+          authorName: n.author?.displayName || (n.author?.handle ? `@${n.author.handle}` : 'Bluesky user'),
+          authorAvatar: n.author?.avatar ?? null,
+          authorExternalId: n.author?.did ?? null,
+          body: String(n.record?.text ?? ''),
+          createdAt: String(n.record?.createdAt ?? n.indexedAt ?? new Date().toISOString()),
+        };
+      });
+    const newest = all.map((n) => String(n?.indexedAt ?? '')).filter(Boolean).sort().pop() ?? null;
+    return { items, newestId: newest && (!sinceId || newest > sinceId) ? newest : sinceId };
+  },
+
+  async startConversation(account, recipient, content): Promise<DirectResult> {
+    const c = credsOf(account);
+    const s = await session(account, c);
+    const who = blueskyHandle(recipient);
+    if (!who) throw new Error('Bluesky: write a handle like alice.bsky.social.');
+    let did = who.startsWith('did:') ? who : '';
+    if (!did) {
+      const r = await httpJson({
+        provider: 'bluesky',
+        url: withParams(`${XRPC}/com.atproto.identity.resolveHandle`, { handle: who }),
+        headers: { Authorization: `Bearer ${s.jwt}` },
+      });
+      did = String(r.data?.did ?? '');
+      if (r.status !== 200 || !did) throw new Error(`Bluesky: no account called @${who}.`);
+    }
+    return dmTo(account, did, content.text);
   },
 
   async listOwnPosts(account, limit): Promise<OwnPost[]> {

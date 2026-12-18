@@ -2,6 +2,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { searchBank } from '@/lib/bankService';
 import { bankErrorResponse, needScope } from '../shared';
+import { meterPaygCall } from '@/lib/apiPaygMeter';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,19 +13,22 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
+  if (ctx.rateLimited) return ctx.rateLimited;
   const denied = needScope(ctx, 'bank:read');
   if (denied) return denied;
   const url = new URL(req.url);
   const q = (url.searchParams.get('q') ?? '').trim();
   if (!q) return Response.json({ error: 'Pass what to search for as ?q=' }, { status: 400 });
-  try {
-    const r = await searchBank(supabaseAdmin(), ctx.workspaceId, {
-      query: q,
-      bank_id: url.searchParams.get('bank_id'),
-      limit: Number(url.searchParams.get('limit') ?? 5) || 5,
-    });
-    return Response.json(r);
-  } catch (e) {
-    return bankErrorResponse(e);
-  }
+  return meterPaygCall(req, ctx, 'read', async () => {
+    try {
+      const r = await searchBank(supabaseAdmin(), ctx.workspaceId, {
+        query: q,
+        bank_id: url.searchParams.get('bank_id'),
+        limit: Number(url.searchParams.get('limit') ?? 5) || 5,
+      });
+      return Response.json(r);
+    } catch (e) {
+      return bankErrorResponse(e);
+    }
+  });
 }

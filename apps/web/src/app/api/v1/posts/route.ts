@@ -1,10 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { apiClientId, isValidIdempotencyKey } from '@/lib/apiKeys';
 import { ALL_PROVIDERS } from '@/lib/providers';
-import { safeFetchFile } from '@/lib/mediaFetch';
 import { createPost, fetchLiveChannels, friendlyLimit, mediaBlock } from '@/lib/posts';
 import { apiArticleOptions, nonArticleProviders, parseApiArticle } from '@/lib/apiArticle';
+import { MAX_TAGS, parseTags } from '@/lib/mentions';
+import { meterPaygCall } from '@/lib/apiPaygMeter';
+import { pricePostCreation } from '@/lib/apiPaygPostPricing';
+import { ingestRemoteMedia, materializeTempMedia, REMOTE_INGEST_BUDGET_MS } from '@/lib/apiPaygMediaIngest';
+import {
+  PAYG_IMAGE_MAX_BYTES,
+  PAYG_VIDEO_MAX_BYTES,
+  formatPaygBytes,
+  paygVideoCapBytes,
+} from '@/lib/apiPaygMediaLimits';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,26 +32,29 @@ const STATUSES = new Set([
 export async function GET(req: Request) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
-  const url = new URL(req.url);
-  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') ?? 20) || 20));
-  const status = url.searchParams.get('status');
-  if (status !== null && !STATUSES.has(status)) {
-    return Response.json(
-      { error: `Unknown status '${status}'.` },
-      { status: 400 },
-    );
-  }
-  const admin = supabaseAdmin();
-  let q = admin
-    .from('posts')
-    .select('id, body, status, scheduled_at, created_at')
-    .eq('workspace_id', ctx.workspaceId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (status) q = q.eq('status', status);
-  const { data, error } = await q;
-  if (error) return Response.json({ error: 'Could not list posts.' }, { status: 500 });
-  return Response.json({ posts: data ?? [] });
+  if (ctx.rateLimited) return ctx.rateLimited;
+  return meterPaygCall(req, ctx, 'read', async () => {
+    const url = new URL(req.url);
+    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') ?? 20) || 20));
+    const status = url.searchParams.get('status');
+    if (status !== null && !STATUSES.has(status)) {
+      return Response.json(
+        { error: `Unknown status '${status}'.` },
+        { status: 400 },
+      );
+    }
+    const admin = supabaseAdmin();
+    let q = admin
+      .from('posts')
+      .select('id, body, status, scheduled_at, created_at')
+      .eq('workspace_id', ctx.workspaceId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (status) q = q.eq('status', status);
+    const { data, error } = await q;
+    if (error) return Response.json({ error: 'Could not list posts.' }, { status: 500 });
+    return Response.json({ posts: data ?? [] });
+  });
 }
 
 const MAX_MEDIA_FILES = 5;
@@ -65,20 +78,6 @@ async function workspaceOwner(
   return (data as { user_id: string } | null)?.user_id ?? null;
 }
 
-async function fetchMedia(urls: string[]): Promise<{ file: File; kind: 'image' | 'video' }[]> {
-  const out: { file: File; kind: 'image' | 'video' }[] = [];
-  for (let i = 0; i < urls.length; i++) {
-    if (!URL.canParse(urls[i])) throw new Error(`media_urls[${i}] is not a valid URL.`);
-    // Shared guard: https only, no private hosts, streamed 25 MB cap (a server
-    // omitting content-length can't make us buffer an unbounded body).
-    const got = await safeFetchFile(urls[i]);
-    if ('error' in got) throw new Error(`media_urls[${i}]: ${got.error}`);
-    const kind = got.mime.startsWith('video/') ? 'video' : 'image';
-    out.push({ file: new File([Buffer.from(got.bytes)], got.name, { type: got.mime }), kind });
-  }
-  return out;
-}
-
 /**
  * Create a post, the Zapier/Make "create post" action. One call targets
  * every connected account of each listed provider. Retries with the same
@@ -87,6 +86,7 @@ async function fetchMedia(urls: string[]): Promise<{ file: File; kind: 'image' |
 export async function POST(req: Request) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
+  if (ctx.rateLimited) return ctx.rateLimited;
 
   let b: Record<string, unknown>;
   try {
@@ -149,7 +149,11 @@ export async function POST(req: Request) {
   if (!Array.isArray(rawUrls) || rawUrls.some((u) => typeof u !== 'string')) {
     return bad('`media_urls` must be an array of https URLs.');
   }
-  if (rawUrls.length > MAX_MEDIA_FILES) return bad('At most 5 media_urls per post.');
+  const rawTempIds = b.temp_media_ids === undefined ? [] : b.temp_media_ids;
+  if (!Array.isArray(rawTempIds) || rawTempIds.some((id) => typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id))) {
+    return bad('`temp_media_ids` must be an array of temporary media ids.');
+  }
+  if (rawUrls.length + rawTempIds.length > MAX_MEDIA_FILES) return bad('At most 5 media files per post.');
 
   const admin = supabaseAdmin();
   const live = await fetchLiveChannels(admin, ctx.workspaceId);
@@ -160,18 +164,6 @@ export async function POST(req: Request) {
       `No connected channel for: ${missing.join(', ')}. Connect it in Sosial first.`,
     );
   }
-
-  let files: { file: File; kind: 'image' | 'video' }[];
-  try {
-    files = await fetchMedia(rawUrls as string[]);
-  } catch (e) {
-    return bad(e instanceof Error ? e.message : 'Could not fetch media.');
-  }
-  const blocked = mediaBlock(
-    chosen.map((c) => c.provider),
-    files.map((f) => ({ kind: f.kind })),
-  );
-  if (blocked) return bad(blocked.message);
 
   let clientId: string | undefined;
   if (b.idempotency_key !== undefined) {
@@ -192,47 +184,193 @@ export async function POST(req: Request) {
     return Response.json({ error: 'Workspace has no owner to attribute the post to.' }, { status: 500 });
   }
 
+  const mediaUrls = rawUrls as string[];
+  const tempIds = rawTempIds as string[];
+  const mediaInputs: { mediaId: string; kind: 'image' | 'video' }[] = [];
+  const createdAssets: { mediaId: string; fromTemp: boolean }[] = [];
+  const cleanupCreatedAssets = async () => {
+    for (const a of createdAssets) {
+      if (a.fromTemp) {
+        await admin
+          .from('media_assets')
+          .delete()
+          .eq('id', a.mediaId)
+          .eq('workspace_id', ctx.workspaceId);
+      } else {
+        await admin.from('job_queue').upsert(
+          {
+            kind: 'cleanup_media',
+            payload: { media_id: a.mediaId },
+            run_at: new Date().toISOString(),
+            idempotency_key: `cleanup_media:${a.mediaId}`,
+          },
+          { onConflict: 'idempotency_key', ignoreDuplicates: true },
+        );
+      }
+    }
+  };
+  let maxVideo = PAYG_VIDEO_MAX_BYTES;
+  for (const c of chosen) maxVideo = Math.min(maxVideo, paygVideoCapBytes(c.provider));
+  const ingestDeadline = Date.now() + REMOTE_INGEST_BUDGET_MS;
+  try {
+    for (let i = 0; i < mediaUrls.length; i += 1) {
+      if (!URL.canParse(mediaUrls[i])) throw new Error(`media_urls[${i}] is not a valid URL.`);
+      const got = await ingestRemoteMedia(admin, {
+        url: mediaUrls[i],
+        workspaceId: ctx.workspaceId,
+        userId: author,
+        maxVideoBytes: maxVideo,
+        timeoutMs: ingestDeadline - Date.now(),
+        label: `media_urls[${i}]`,
+      });
+      if (!got.ok) throw new Error(`media_urls[${i}]: ${got.error}`);
+      mediaInputs.push({ mediaId: got.mediaId, kind: got.kind });
+      createdAssets.push({ mediaId: got.mediaId, fromTemp: false });
+    }
+    if (tempIds.length) {
+      const { data, error } = await admin
+        .from('api_temp_media')
+        .select('id, kind, mime_type, storage_path, byte_size, expires_at')
+        .eq('workspace_id', ctx.workspaceId)
+        .in('id', tempIds)
+        .gt('expires_at', new Date().toISOString());
+      if (error) throw new Error('Could not load temporary media.');
+      const rows = (data ?? []) as {
+        id: string;
+        kind: string;
+        mime_type: string;
+        storage_path: string;
+        byte_size: number;
+      }[];
+      if (rows.length !== tempIds.length) {
+        throw new Error('One or more temp_media_ids are missing, expired or not in this workspace.');
+      }
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (let i = 0; i < tempIds.length; i += 1) {
+        const row = byId.get(tempIds[i])!;
+        const kind: 'image' | 'video' = row.kind === 'video' ? 'video' : 'image';
+        const bytes = Number(row.byte_size ?? 0);
+        const cap = kind === 'video' ? maxVideo : PAYG_IMAGE_MAX_BYTES;
+        if (bytes > cap) {
+          throw new Error(
+            `temp_media_ids[${i}]: ${kind === 'video' ? 'video' : 'image'} is larger than ${formatPaygBytes(cap)}.`,
+          );
+        }
+        const mat = await materializeTempMedia(admin, {
+          workspaceId: ctx.workspaceId,
+          userId: author,
+          temp: {
+            kind,
+            mime_type: row.mime_type,
+            storage_path: row.storage_path,
+            byte_size: bytes,
+          },
+        });
+        if (!mat.ok) throw new Error(mat.error);
+        mediaInputs.push({ mediaId: mat.mediaId, kind });
+        createdAssets.push({ mediaId: mat.mediaId, fromTemp: true });
+      }
+    }
+  } catch (e) {
+    await cleanupCreatedAssets();
+    return bad(e instanceof Error ? e.message : 'Could not fetch media.');
+  }
+  const blocked = mediaBlock(
+    chosen.map((c) => c.provider),
+    mediaInputs.map((m) => ({ kind: m.kind })),
+  );
+  if (blocked) {
+    await cleanupCreatedAssets();
+    return bad(blocked.message);
+  }
+
   // Optional cover image for the video networks (YouTube thumbnail today).
   // One image for every channel: the worker ignores it where the platform has
   // no custom thumbnail.
   const coverUrl = typeof b.cover_url === 'string' && /^https:\/\//i.test(b.cover_url) ? b.cover_url : null;
 
+  // Optional tagged people: handles, or {handle, x, y} for Instagram photo
+  // tag positions. Each network turns them into its own mention format at
+  // publish time (lib/mentions.ts).
+  if (b.tags !== undefined && (!Array.isArray(b.tags) || b.tags.length > MAX_TAGS)) {
+    return bad(`\`tags\` must be an array of at most ${MAX_TAGS} handles.`);
+  }
+  const tags = parseTags(b.tags);
+
   const perProvider: Record<string, Record<string, unknown>> = {};
   for (const c of chosen) {
     if (article) perProvider[c.provider] = apiArticleOptions(article);
     if (coverUrl) perProvider[c.provider] = { ...(perProvider[c.provider] ?? {}), cover_url: coverUrl };
+    if (tags.length) perProvider[c.provider] = { ...(perProvider[c.provider] ?? {}), tags };
   }
 
-  let postId: string;
-  try {
-    postId = await createPost(admin, {
-      workspaceId: ctx.workspaceId,
-      userId: author,
-      role: 'owner',
-      title,
-      body: text,
-      mode,
-      scheduleIso,
-      channels: chosen,
-      files,
-      timezone,
-      clientId,
-      ...(Object.keys(perProvider).length ? { targetOptions: perProvider } : {}),
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Could not create the post.';
-    if (/POST_LIMIT|CHANNEL_LIMIT/.test(msg)) {
-      return Response.json({ error: friendlyLimit(msg) }, { status: 402 });
+  const effectiveMode =
+    ctx.postingMode === 'draft' || mode === 'draft'
+      ? 'draft'
+      : ctx.postingMode === 'approve'
+        ? 'approve'
+        : mode;
+  const charge = pricePostCreation({
+    providers,
+    channels: chosen,
+    text,
+    mode: effectiveMode,
+  });
+
+  return meterPaygCall(req, ctx, charge, async () => {
+    const postClientId = clientId ?? `api_${randomUUID()}`;
+    let postId: string;
+    try {
+      postId = await createPost(admin, {
+        workspaceId: ctx.workspaceId,
+        userId: author,
+        // p257: Approve first = the Approvals queue (like a member's post);
+        // Drafts only = always a draft.
+        role: ctx.postingMode === 'approve' ? 'member' : 'owner',
+        title,
+        body: text,
+        mode: ctx.postingMode === 'draft' ? 'draft' : mode,
+        scheduleIso,
+        channels: chosen,
+        media: mediaInputs,
+        timezone,
+        clientId: postClientId,
+        apiPayg: ctx.billingMode === 'payg',
+        ...(Object.keys(perProvider).length ? { targetOptions: perProvider } : {}),
+      });
+    } catch (e) {
+      const { data: orphan } = await admin
+        .from('posts')
+        .select('id')
+        .eq('client_id', postClientId)
+        .maybeSingle();
+      if (!orphan) await cleanupCreatedAssets();
+      const msg = e instanceof Error ? e.message : 'Could not create the post.';
+      if (/POST_LIMIT|CHANNEL_LIMIT/.test(msg)) {
+        return Response.json({ error: friendlyLimit(msg) }, { status: 402 });
+      }
+      return bad(friendlyLimit(msg));
     }
-    return bad(friendlyLimit(msg));
-  }
 
-  const [{ data: post }, { data: targets }] = await Promise.all([
-    admin.from('posts').select('id, status, scheduled_at').eq('id', postId).maybeSingle(),
-    admin.from('post_targets').select('provider, channel_id, status').eq('post_id', postId),
-  ]);
-  return Response.json(
-    { ...(post as object), targets: targets ?? [] },
-    { status: 201 },
-  );
+    if (tempIds.length) {
+      await admin.from('job_queue').upsert(
+        tempIds.map((id) => ({
+          kind: 'cleanup_media',
+          payload: { api_temp_media_id: id },
+          run_at: new Date().toISOString(),
+          idempotency_key: `cleanup_api_temp_now:${id}:${postId}`,
+        })),
+        { onConflict: 'idempotency_key', ignoreDuplicates: true },
+      );
+    }
+
+    const [{ data: post }, { data: targets }] = await Promise.all([
+      admin.from('posts').select('id, status, scheduled_at').eq('id', postId).maybeSingle(),
+      admin.from('post_targets').select('provider, channel_id, status').eq('post_id', postId),
+    ]);
+    return Response.json(
+      { ...(post as object), targets: targets ?? [], ...(tempIds.length ? { temp_media_cleanup: 'queued' } : {}) },
+      { status: 201 },
+    );
+  });
 }

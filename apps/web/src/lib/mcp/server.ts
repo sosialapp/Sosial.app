@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createMcpTools, type McpTools } from './tools';
 import { ok, fail, withLogging } from './respond';
 import type { TeamRef } from '@/lib/teamAccess';
+import { POSTING_MODE_INFO, type PostingMode } from '@/lib/postingMode';
 
 /**
  * MCP server assembly: registers each tool with its scope requirement and
@@ -16,18 +17,24 @@ import type { TeamRef } from '@/lib/teamAccess';
  *   posts:delete    delete_post (off by default on MCP keys; OAuth grants it, with confirmation)
  *   channels:read   get_channels, get_channel_status
  *   media:read      get_media
- *   comments:read   list_comments
- *   comments:write  reply_to_comment
+ *   comments:read   list_comments, list_mentions (p251)
+ *   comments:write  reply_to_comment, hide_comment
+ *   messages:read   list_conversations, list_messages (p248), get_message_request (p251)
+ *   messages:write  reply_to_message (p248), dm_commenter, start_conversation (p251)
+ *   posts:read      also list_channel_posts: latest 50 per channel, made in Sosial or not
+ *   posts:delete    also delete_channel_post: delete one of those on the network
  *   bank:read       list_content_banks, search_content_bank, read_content_bank
  *   bank:write      add_to_content_bank (notes only; the plan's item cap applies)
- *   analytics:read  (unregistered: post_stats has no clean service yet)
+ *   analytics:read  get_analytics (p258)
+ *   comments:read   also list_auto_replies; comments:write save_auto_reply,
+ *                   delete_auto_reply, set_auto_replies (p258)
  *
  * Teams (p173): list_teams shows the teams this connection may work on. When
  * there is more than one, every tool also takes an optional team_id; tools
  * then run as the key's creator in that team, with their role there.
  */
 
-const SCOPE_ORDER = ['posts:read', 'posts:write', 'posts:schedule', 'posts:delete', 'channels:read', 'media:read', 'comments:read', 'comments:write', 'bank:read', 'bank:write'] as const;
+const SCOPE_ORDER = ['posts:read', 'posts:write', 'posts:schedule', 'posts:delete', 'channels:read', 'media:read', 'analytics:read', 'comments:read', 'comments:write', 'messages:read', 'messages:write', 'bank:read', 'bank:write'] as const;
 type Scope = (typeof SCOPE_ORDER)[number];
 
 /** Implied scopes: schedule ⇒ write ⇒ read (a scheduler must read). */
@@ -35,6 +42,7 @@ const IMPLIES: Partial<Record<Scope, Scope[]>> = {
   'posts:schedule': ['posts:write', 'posts:read'],
   'posts:write': ['posts:read'],
   'comments:write': ['comments:read'],
+  'messages:write': ['messages:read'],
   'bank:write': ['bank:read'],
 };
 
@@ -68,14 +76,39 @@ export const TOOL_HINTS: Record<keyof McpTools | 'list_teams', Hints> = {
   get_media: RO('Browse media'),
   list_comments: RO('List comments', true),
   reply_to_comment: { title: 'Reply to comment', readOnly: false, destructive: false, idempotent: false, openWorld: true },
-  list_design_templates: RO('List design templates'),
-  create_design: { title: 'Create design', readOnly: false, destructive: false, idempotent: false, openWorld: false },
-  post_design: { title: 'Post design', readOnly: false, destructive: false, idempotent: false, openWorld: true },
-  render_design: RO('Render design'),
+  hide_comment: { title: 'Hide or unhide comment', readOnly: false, destructive: false, idempotent: true, openWorld: true },
+  list_conversations: RO('List DM conversations', true),
+  list_messages: RO('Read DM conversation', true),
+  reply_to_message: { title: 'Reply to DM', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  dm_commenter: { title: 'DM a commenter', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  start_conversation: { title: 'Start a DM', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  get_message_request: RO('Check a started DM'),
+  list_mentions: RO('List mentions', true),
+  list_channel_posts: RO('List latest channel posts', true),
+  delete_channel_post: { title: 'Delete post on the network', readOnly: false, destructive: true, idempotent: true, openWorld: true },
   list_content_banks: RO('List content banks'),
   search_content_bank: RO('Search content bank'),
   read_content_bank: RO('Read content bank'),
   add_to_content_bank: { title: 'Add to content bank', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  get_analytics: RO('Get analytics'),
+  list_ideas: RO('List ideas'),
+  save_idea: { title: 'Save idea', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  delete_idea: { title: 'Delete idea', readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  list_templates: RO('List templates'),
+  save_template: { title: 'Save template', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  delete_template: { title: 'Delete template', readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  list_brand_voices: RO('List brand voices'),
+  save_brand_voice: { title: 'Save brand voice', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  list_link_pages: RO('List link pages'),
+  update_link_page: { title: 'Edit link page', readOnly: false, destructive: false, idempotent: true, openWorld: false },
+  save_link_block: { title: 'Save link page block', readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  delete_link_block: { title: 'Remove link page block', readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  reorder_link_blocks: { title: 'Reorder link page blocks', readOnly: false, destructive: false, idempotent: true, openWorld: false },
+  publish_link_page: { title: 'Publish link page', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  list_auto_replies: RO('List auto-replies'),
+  save_auto_reply: { title: 'Save auto-reply', readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  delete_auto_reply: { title: 'Delete auto-reply', readOnly: false, destructive: true, idempotent: true, openWorld: false },
+  set_auto_replies: { title: 'Auto-reply switches', readOnly: false, destructive: false, idempotent: true, openWorld: true },
 };
 
 function toolMeta(name: keyof typeof TOOL_HINTS) {
@@ -102,16 +135,22 @@ export function buildMcpServer(ctx: {
   scopes: string[];
   /** Teams this connection may reach (default team first). */
   teams?: TeamRef[];
-  /** OAuth connections require approval in Sosial before gated actions run. */
-  approvalMode?: boolean;
+  /** p257: what this connection may do on its own (default auto). */
+  postingMode?: PostingMode;
   /** Public origin for approval links (e.g. https://example.com). */
   origin?: string;
+  /** PAYG keys keep no post/comment/DM content after the work completes. */
+  billingMode?: 'plan' | 'payg';
 }): { server: McpServer; tools: McpTools } {
   const tools = createMcpTools(ctx);
   const server = new McpServer({ name: 'sosial', version: '1.0.0' });
   const userIdent = ctx.userId;
   const teams = ctx.teams?.length ? ctx.teams : [{ id: ctx.workspaceId, name: 'This team', role: ctx.role, home: true }];
   const multi = teams.length > 1;
+  const mode = ctx.postingMode ?? 'auto';
+  // Tells the agent up front what this connection is set to (Sosial, Team,
+  // API keys), so it plans for it instead of being surprised by a refusal.
+  const modeNote = mode === 'auto' ? '' : ` Posting mode for this connection: ${POSTING_MODE_INFO[mode].label}. ${POSTING_MODE_INFO[mode].body}`;
 
   // Tools bound to another team, built on first use within this request.
   const perTeam = new Map<string, McpTools>([[ctx.workspaceId, tools]]);
@@ -169,7 +208,7 @@ export function buildMcpServer(ctx: {
       name,
       {
         ...toolMeta(name),
-        description: `[${def.scope}] ${def.summaryText}`,
+        description: `[${def.scope}] ${def.summaryText}${toolMeta(name).annotations?.readOnlyHint ? '' : modeNote}`,
         inputSchema: multi ? { ...rawShape, team_id: teamIdArg } : rawShape,
       },
       async (rawArgs) => {

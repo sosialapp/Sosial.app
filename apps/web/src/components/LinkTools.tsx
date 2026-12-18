@@ -8,6 +8,20 @@ const sb = async () => (await import('@/lib/supabase/client')).createClient();
 
 const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(n));
 
+const SOURCE_LABELS: Record<string, string> = {
+  facebook: 'Facebook', instagram: 'Instagram', google: 'Google', x: 'X', linkedin: 'LinkedIn',
+  whatsapp: 'WhatsApp', telegram: 'Telegram', tiktok: 'TikTok', threads: 'Threads', youtube: 'YouTube',
+  pinterest: 'Pinterest', reddit: 'Reddit', bing: 'Bing', duckduckgo: 'DuckDuckGo', yahoo: 'Yahoo',
+  direct: 'Direct', sosial: 'Sosial',
+};
+const sourceLabel = (key: string) =>
+  SOURCE_LABELS[key] ?? key.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const sourceEntries = (l: ShortLink): [string, number][] =>
+  Object.entries(l.source_counts ?? {})
+    .filter(([, n]) => typeof n === 'number' && n > 0)
+    .map(([k, n]) => [k, Number(n)] as [string, number])
+    .sort((a, b) => b[1] - a[1]);
+
 /**
  * The Tools row on the link pages home: four square boxes. The link
  * shortener opens here; the others go to the page editor or start a form.
@@ -155,6 +169,11 @@ export function LinkShortener({ workspaceId, siteUrl, onClose }: { workspaceId: 
                 <span className="min-w-0 flex-1">
                   <a href={shortUrl(l.code, siteUrl)} target="_blank" rel="noopener noreferrer" className="block truncate text-sm font-extrabold text-ink hover:underline">{host}/s/{l.code}</a>
                   <span className="block truncate text-xs text-muted" title={l.target}>{l.target.replace(/^https?:\/\//, '')}</span>
+                  {sourceEntries(l).length ? (
+                    <span className="block truncate text-[10px] font-semibold text-faint" title={sourceEntries(l).map(([k, n]) => `${sourceLabel(k)}: ${n}`).join(', ')}>
+                      {sourceEntries(l).slice(0, 4).map(([k, n]) => `${sourceLabel(k)} ${compact(n)}`).join(' · ')}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="shrink-0 text-right text-xs font-semibold tabular-nums text-soft">{compact(l.clicks)} {l.clicks === 1 ? 'click' : 'clicks'}</span>
                 <button type="button" onClick={() => void copy(l)} title="Copy short link" aria-label={`Copy ${host}/s/${l.code}`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink hover:ring-1 hover:ring-line">

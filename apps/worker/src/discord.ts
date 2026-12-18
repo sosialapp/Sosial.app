@@ -1,6 +1,8 @@
 import { readSecret } from './db';
 import { storageDownload, storageSign } from './rest';
 import { info } from './logger';
+import { planMentions, resolveDiscordUserId, type FetchLike } from './mentions';
+import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 
 /**
  * Discord publisher (bot token, https://discord.com/api/v10).
@@ -60,8 +62,8 @@ function postUrl(b: Bundle, channelId: string, messageId: string): string {
     : `https://discord.com/channels/${channelId}/${messageId}`;
 }
 
-export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
-  const b = bundle;
+export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
+  let b = bundle;
   const channelId = String(b.channel.external_id ?? '').trim();
   if (!channelId) throw new Error('Discord destination is missing, reconnect the channel in Connect.');
   if (!b.secrets.access_secret_id) {
@@ -71,6 +73,32 @@ export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: 
   if (!token) {
     throw new Error('Discord bot token is missing, reconnect the channel in Connect.');
   }
+
+  // Tagged people as `<@id>`: ids pass through, names are looked up among
+  // the server's members. Only these users may be pinged; @everyone and
+  // roles written in the text stay inert as before.
+  let tagResult: TagResult | undefined;
+  const pingUsers: string[] = [];
+  const tags = tagsOf(b);
+  if (tags.length) {
+    const plan = planMentions('discord', tags);
+    const guildId = typeof b.channel.metadata?.guildId === 'string' ? b.channel.metadata.guildId : null;
+    const rendered: Record<string, string> = {};
+    for (const t of plan.tags) {
+      if (t.kind !== 'link') continue;
+      const id = await resolveDiscordUserId(t.handle, token, guildId, fetch as unknown as FetchLike, API);
+      if (!id) continue;
+      rendered[t.handle.toLowerCase()] = `<@${id}>`;
+      pingUsers.push(id);
+    }
+    // Names Discord cannot find stay plain `@name` text, never a broken <@...>.
+    for (const t of plan.tags) {
+      if (t.kind === 'link' && !rendered[t.handle.toLowerCase()]) t.text = `@${t.handle}`;
+    }
+    b = withMentionText(b, plan, rendered);
+    tagResult = tagResultOf(plan, new Set(Object.keys(rendered)));
+  }
+  const allowedMentions = { parse: [] as string[], ...(pingUsers.length ? { users: pingUsers.slice(0, 100) } : {}) };
 
   const text = (b.target.caption ?? b.post.body ?? '').trim();
   if (text.length > CONTENT_MAX) {
@@ -90,15 +118,15 @@ export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: 
     const msg = await callDiscord<DiscordMessage>(token, `/channels/${channelId}/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content: text, allowed_mentions: allowedMentions }),
     });
     info('discord message sent', { target: b.target.id, message: msg.id });
-    return { remoteId: msg.id, remoteUrl: postUrl(b, msg.channel_id, msg.id) };
+    return { remoteId: msg.id, remoteUrl: postUrl(b, msg.channel_id, msg.id), tagResult };
   }
 
   // ---- files (multipart files[n]) ----
   const form = new FormData();
-  const payload: Record<string, unknown> = { allowed_mentions: { parse: [] } };
+  const payload: Record<string, unknown> = { allowed_mentions: allowedMentions };
   if (text) payload.content = text;
   form.append('payload_json', JSON.stringify(payload));
   for (let i = 0; i < media.length; i++) {
@@ -113,7 +141,7 @@ export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: 
     body: form,
   });
   info('discord files sent', { target: b.target.id, message: msg.id, count: media.length });
-  return { remoteId: msg.id, remoteUrl: postUrl(b, msg.channel_id, msg.id) };
+  return { remoteId: msg.id, remoteUrl: postUrl(b, msg.channel_id, msg.id), tagResult };
 }
 
 /** Connect-time helpers (used by the edge function, same verified surface). */

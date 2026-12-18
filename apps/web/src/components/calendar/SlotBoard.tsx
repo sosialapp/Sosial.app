@@ -141,8 +141,10 @@ export default function SlotBoard(props: SlotBoardProps) {
   /* --------------------------------- columns -------------------------------- */
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const limit = wide ? 8 : 3;
-  const cols = `3.75rem repeat(${days.length}, minmax(${wide ? '0' : '6.5rem'}, 1fr))`;
-  const gridMin = wide ? undefined : `calc(3.75rem + ${days.length} * 6.5rem)`;
+  // Columns always share the available width: a fixed minimum used to push
+  // the week grid wider than the sheet on tablets, cutting off the last days.
+  const cols = `3.75rem repeat(${days.length}, minmax(0, 1fr))`;
+  const gridMin = undefined;
   const zone = useMemo(() => {
     try {
       return (

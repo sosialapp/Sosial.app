@@ -121,7 +121,11 @@ export default async function DashboardPage() {
   // history, not something to fix.
   const liveProviders = new Set(live.map((c) => c.provider));
   const needReconnect = new Set(
-    channels.filter((c) => c.status !== 'connected' && !liveProviders.has(c.provider)).map((c) => c.provider),
+    channels
+      .filter(
+        (c) => c.status !== 'connected' && c.status !== 'inactive' && !liveProviders.has(c.provider),
+      )
+      .map((c) => c.provider),
   ).size;
   /** Recent activity: latest publishes, failures and queue additions, newest first. */
   const recentFeed = [
@@ -158,7 +162,7 @@ export default async function DashboardPage() {
     ctx.workspace.id,
     recentFeed.map(({ p }) => p.id),
   );
-  const recentItems: RecentActivityItem[] = recentFeed.map(({ p }) => {
+  const sosialItems: (RecentActivityItem & { sortAt: string })[] = recentFeed.map(({ p, t: sortAt }) => {
     const t0 = primaryTarget(p);
     const provider = t0?.provider ?? 'instagram';
     const author = t0 ? authorOf(t0.channel_id, provider) : { name: providerMeta(provider).label, handle: null };
@@ -185,8 +189,56 @@ export default async function DashboardPage() {
         name: authorOf(pt.channel_id, pt.provider).name,
         status: pt.status,
       })),
+      sortAt,
     };
   });
+  // Posts made straight on the networks (not through Sosial), like the
+  // phone's Home: mixed in by time, labelled, and opened on the network.
+  const { data: directRows } = await sb
+    .from('channel_posts')
+    .select('id, channel_id, provider, url, body, thumbnail, media_kind, posted_at')
+    .eq('workspace_id', ctx.workspace.id)
+    .is('post_target_id', null)
+    .is('deleted_at', null)
+    .not('posted_at', 'is', null)
+    .or('thumbnail.not.is.null,body.neq.')
+    .order('posted_at', { ascending: false })
+    .limit(10);
+  const directItems: (RecentActivityItem & { sortAt: string })[] = (
+    (directRows ?? []) as {
+      id: string;
+      channel_id: string;
+      provider: string;
+      url: string | null;
+      body: string | null;
+      thumbnail: string | null;
+      media_kind: string | null;
+      posted_at: string;
+    }[]
+  ).map((d) => {
+    const author = authorOf(d.channel_id, d.provider);
+    return {
+      id: `direct:${d.id}`,
+      text: d.body ?? '',
+      status: 'direct',
+      timeLabel: timeAgo(d.posted_at, t),
+      timeTitle: `${fmtDay(d.posted_at, t)}, ${fmtTime(d.posted_at)}`,
+      provider: d.provider,
+      authorName: author.name,
+      authorHandle: author.handle,
+      avatar: avatarOf(d.channel_id),
+      media: d.thumbnail
+        ? [{ id: d.id, kind: 'image', thumb_url: d.thumbnail, signed_url: null } as unknown as RecentActivityItem['media'][number]]
+        : [],
+      href: d.url ?? undefined,
+      directLabel: fill(t('directOn'), { p: providerMeta(d.provider).label }),
+      sortAt: d.posted_at,
+    };
+  });
+  const recentItems: RecentActivityItem[] = [...sosialItems, ...directItems]
+    .sort((a, b) => b.sortAt.localeCompare(a.sortAt))
+    .slice(0, 10)
+    .map(({ sortAt: _s, ...it }) => it);
 
   const delta =
     sentPrevWeek.length > 0
@@ -326,7 +378,7 @@ export default async function DashboardPage() {
                 </Link>
               </div>
               <div className="mt-3">
-                {recentFeed.length === 0 ? (
+                {recentItems.length === 0 ? (
                   <p className="text-sm text-muted">{t('nothingYet')}</p>
                 ) : (
                   <DashboardRecentActivity items={recentItems} />

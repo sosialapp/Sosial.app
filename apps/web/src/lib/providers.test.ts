@@ -7,6 +7,7 @@ import {
   isMultiFormat,
   postTypeOptions,
   providerMeta,
+  isPublishableProvider,
   ttPrivacyOptionsFor,
 } from './providers';
 
@@ -21,6 +22,12 @@ describe('providerMeta', () => {
     expect(meta.label).toBe('mystery');
     expect(meta.glyph).toBe('MY');
     expect(meta.color).toBe('#78716C');
+  });
+
+  it('keeps TikTok Business out of publishing destinations', () => {
+    expect(providerMeta('tiktok_business').label).toBe('TikTok Business');
+    expect(isPublishableProvider('tiktok_business')).toBe(false);
+    expect(isPublishableProvider('tiktok')).toBe(true);
   });
 });
 

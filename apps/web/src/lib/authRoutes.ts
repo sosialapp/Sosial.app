@@ -12,6 +12,8 @@
  *  under app/(app) or app/(admin) is missing from this list. */
 export const GATED_PREFIXES = [
   '/admin',
+  '/api-portal/admin',
+  '/api-portal/console',
   '/analytics',
   '/billing',
   '/calendar',
@@ -40,11 +42,12 @@ export const GATED_PREFIXES = [
   '/queue',
   '/reports',
   '/team',
+  '/zap',
 ];
 
 /** Open to signed-out visitors, but the page reads the session on the server
  *  when there is one, so it still needs the refresh. */
-const REFRESH_ONLY_PREFIXES = ['/invite', '/mcp', '/oauth', '/trial'];
+const REFRESH_ONLY_PREFIXES = ['/invite', '/mcp', '/oauth', '/trial', '/api-portal/login'];
 
 function matches(prefixes: string[], path: string): boolean {
   return prefixes.some((p) => path === p || path.startsWith(`${p}/`));

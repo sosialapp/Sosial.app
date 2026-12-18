@@ -1,7 +1,7 @@
 import 'server-only';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { PLANS, type PlanKey } from './plans';
-import { selfHosted } from './entitlement';
+import type { PlanKey } from './plans';
+import { getEffectiveLimits } from './effective';
 
 /**
  * Usage tracking.
@@ -47,18 +47,19 @@ const OCCUPYING_TARGET_STATES = new Set(['pending', 'needs_approval', 'queued', 
 
 export async function getUsage(workspaceId: string, plan: PlanKey): Promise<UsageSnapshot> {
   const month = usageMonth();
+  const effective = await getEffectiveLimits(workspaceId, plan);
   // Self-hosted installs pay for their own AI: no monthly limit (p205).
-  const limit = selfHosted() ? null : PLANS[plan].limits.aiCredits;
+  const limit = effective.limits.aiCredits;
   const out: UsageSnapshot = {
     month,
     aiCreditsUsed: 0,
     aiCreditsLimit: limit,
     aiCreditsRemaining: limit === null ? null : limit,
-    scheduledPerChannelLimit: PLANS[plan].limits.scheduledPostsPerChannel,
+    scheduledPerChannelLimit: effective.limits.scheduledPostsPerChannel,
     channels: [],
     scheduledTotal: 0,
     channelsConnected: 0,
-    channelsLimit: PLANS[plan].limits.channels,
+    channelsLimit: effective.limits.channels,
   };
 
   const admin = supabaseAdmin();

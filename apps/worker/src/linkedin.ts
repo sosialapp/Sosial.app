@@ -9,9 +9,13 @@
 import { liFetch } from './liVersion';
 import { leasedRefresh } from './tokenLease';
 import { readSecret, updateSecret } from './db';
-import { storageSign, storageDownload } from './rest';
+import { storageSign, storageDownload, storageStream, storageHeadSize } from './rest';
+import { VIDEO_PLATFORM_MAX_BYTES } from './mediaLimits';
 import { env } from './env';
 import { info } from './logger';
+import { byoOAuthApp } from './oauthApp';
+import { planMentions, resolveLinkedInOrg, type FetchLike } from './mentions';
+import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 
 const LI_API = 'https://api.linkedin.com';
 const LI_TOKEN_ENDPOINT = 'https://www.linkedin.com/oauth/v2/accessToken';
@@ -23,8 +27,8 @@ const MAX_BYTES = 10 * 1024 * 1024; // LinkedIn rejects images over 10 MB
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: any; status: string };
   post: { id: string; title: string; body: string };
-  media: { storage_path: string; kind: string; mime_type: string | null; position: number }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: any };
+  media: { storage_path: string; kind: string; mime_type: string | null; byte_size?: number | null; position: number }[];
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: any; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -46,8 +50,10 @@ function lpubErr(j: any, status: number, fallback: string): string {
   return `${m} (${status})`;
 }
 
-/** Same LinkedIn OAuth client the app ships as EXPO_PUBLIC_LI_*. */
-function clientCreds(): { id: string; secret: string } {
+/** LinkedIn OAuth client: BYO app when the channel has one, else Sosial's. */
+async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ id: string; secret: string }> {
+  const byo = await byoOAuthApp(channel.oauth_app_id);
+  if (byo) return { id: byo.id, secret: byo.secret };
   const id = env('LI_CLIENT_ID');
   const secret = env('LI_CLIENT_SECRET');
   if (!id || !secret) {
@@ -96,7 +102,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
     if (!refresh) throw new Error('LinkedIn session expired, toggle cloud publishing off and on in Connect to refresh.');
-    const { id, secret } = clientCreds();
+    const { id, secret } = await clientCreds(b.channel);
     const r = await fetch(LI_TOKEN_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -169,24 +175,24 @@ async function uploadImage(token: string, owner: string, buf: Buffer, mime: stri
   return urn;
 }
 
-const MAX_VIDEO_BYTES = 200 * 1024 * 1024; // worker holds the file in memory
+const MAX_VIDEO_BYTES = VIDEO_PLATFORM_MAX_BYTES.linkedin;
 const VIDEO_PROCESS_MS = 4 * 60 * 1000;
 
 /**
- * One video: initializeUpload (returns one signed URL per ≤4 MB part) → PUT each
- * part and keep its ETag → finalizeUpload → poll until LinkedIn has processed
- * it (a post that points at a video still processing is refused). Returns
- * urn:li:video:….
+ * One video: initializeUpload (returns one signed URL per ≤4 MB part) → stream
+ * each byte range from storage and PUT it → finalizeUpload → poll until
+ * LinkedIn has processed it. Memory stays bounded to one part, so multi-GB
+ * videos never sit in the worker heap.
  */
-async function uploadVideo(token: string, owner: string, buf: Buffer, tag: string): Promise<string> {
-  if (buf.byteLength > MAX_VIDEO_BYTES) {
-    throw new Error(`${tag}: over ${MAX_VIDEO_BYTES / 1048576} MB, trim or compress it.`);
+async function uploadVideo(token: string, owner: string, storagePath: string, totalBytes: number, tag: string): Promise<string> {
+  if (totalBytes > MAX_VIDEO_BYTES) {
+    throw new Error(`${tag}: over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB, trim or compress it.`);
   }
   const init = await liFetch(`${LI_API}/rest/videos?action=initializeUpload`, {
     method: 'POST',
     headers: { ...vH(token), 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      initializeUploadRequest: { owner, fileSizeBytes: buf.byteLength, uploadCaptions: false, uploadThumbnail: false },
+      initializeUploadRequest: { owner, fileSizeBytes: totalBytes, uploadCaptions: false, uploadThumbnail: false },
     }),
   });
   const ij: any = await init.json().catch(() => ({}));
@@ -201,12 +207,16 @@ async function uploadVideo(token: string, owner: string, buf: Buffer, tag: strin
   const etags: string[] = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    const slice = buf.subarray(p.firstByte, p.lastByte + 1);
+    const len = p.lastByte - p.firstByte + 1;
+    const stream = await storageStream('post-media', storagePath, { start: p.firstByte, end: p.lastByte });
+    if (!stream) throw new Error(`${tag}: video vanished from storage mid-upload.`);
     const put = await fetch(p.uploadUrl, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: new Uint8Array(slice) as unknown as BodyInit,
-    });
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(len) },
+      body: stream.body as unknown as BodyInit,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    await put.arrayBuffer().catch(() => null);
     if (!put.ok) throw new Error(`${tag}: part ${i + 1}/${parts.length} rejected (${put.status}).`);
     const etag = put.headers.get('etag');
     if (!etag) throw new Error(`${tag}: LinkedIn returned no ETag for part ${i + 1}.`);
@@ -268,10 +278,14 @@ export function linkArticle(
   return { source: u.toString(), title, ...(description ? { description } : {}) };
 }
 
-/** Full target publish. Post URN has no public permalink, so remoteUrl is ''. */
+/** Full target publish. The post opens at feed/update/<urn> (checked live). */
+export function linkedInPostUrl(urn: string): string {
+  return /^urn:li:(share|ugcPost|activity):\d+$/.test(urn) ? `https://www.linkedin.com/feed/update/${urn}/` : '';
+}
+
 /** One forced refresh and one retry when LinkedIn refuses the token (401):
  *  the request was refused, so nothing was posted. */
-export async function publishLinkedInTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
+export async function publishLinkedInTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
   try {
     return await publishLinkedInTargetOnce(bundle, false);
   } catch (e: any) {
@@ -280,8 +294,8 @@ export async function publishLinkedInTarget(bundle: Bundle): Promise<{ remoteId:
   }
 }
 
-async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promise<{ remoteId: string; remoteUrl: string }> {
-  const b = bundle as Bundle;
+async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
+  let b = bundle as Bundle;
   const personUrn = String(b.channel.external_id ?? '').trim();
   const orgId = String(b.channel.metadata?.liOrgId ?? '').trim();
   // Post author: picked Company Page when one is set, else the member. Image
@@ -289,6 +303,23 @@ async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promis
   const author = orgId ? `urn:li:organization:${orgId}` : personUrn;
   if (!author) throw new Error('LinkedIn not connected, re-enable cloud publishing.');
   const token = await ensureToken(b, force);
+
+  // Tagged company pages become `@[Name](urn:li:organization:id)` mentions.
+  // LinkedIn's API cannot mention people, so those (and pages it cannot
+  // find) stay plain, escaped `@name` text.
+  let tagResult: TagResult | undefined;
+  const tags = tagsOf(b);
+  if (tags.length) {
+    const plan = planMentions('linkedin', tags);
+    const rendered: Record<string, string> = {};
+    for (const t of plan.tags) {
+      if (t.kind !== 'org') continue;
+      const m = await resolveLinkedInOrg(t.handle, liFetch as unknown as FetchLike, vH(token), LI_API);
+      if (m) rendered[t.handle.toLowerCase()] = m;
+    }
+    b = withMentionText(b, plan, rendered);
+    tagResult = tagResultOf(plan, new Set(Object.keys(rendered)));
+  }
 
   const text = fitText(b.target.caption ?? b.post.body ?? '');
   const link = linkArticle(b.target.options, b.post.title);
@@ -326,13 +357,13 @@ async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promis
   }
   let videoUrn = '';
   if (videos.length === 1) {
-    let raw: Buffer;
-    try {
-      raw = await storageDownload(await storageSign('post-media', videos[0].storage_path, 900), MAX_VIDEO_BYTES);
-    } catch (e: any) {
-      throw new Error(`Video: download failed, ${e?.message ?? 'storage error'}`);
+    let totalBytes = Number(videos[0].byte_size ?? 0);
+    if (!totalBytes) {
+      const head = await storageHeadSize('post-media', videos[0].storage_path).catch(() => null);
+      if (!head) throw new Error('Video: could not read its size from storage.');
+      totalBytes = head;
     }
-    videoUrn = await uploadVideo(token, author, raw, 'Video');
+    videoUrn = await uploadVideo(token, author, videos[0].storage_path, totalBytes, 'Video');
   }
   const body: Record<string, any> = {
     author,
@@ -361,5 +392,6 @@ async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promis
     const j: any = await r.json().catch(() => ({}));
     throw new Error(lpubErr(j, r.status, 'LinkedIn post failed.'));
   }
-  return { remoteId: r.headers.get('x-restli-id') ?? 'linkedin-post', remoteUrl: '' };
+  const remoteId = r.headers.get('x-restli-id') ?? 'linkedin-post';
+  return { remoteId, remoteUrl: linkedInPostUrl(remoteId), tagResult };
 }

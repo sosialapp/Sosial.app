@@ -195,10 +195,32 @@ export async function deletePostAction(
   if (post.status === 'publishing') {
     return failR('validation_failed', 'This post is publishing right now. Try again in a minute.');
   }
+  // PAYG zero-retention: deleting a draft/queued post must also delete the
+  // media attached to it instead of leaving it in the media library forever.
+  const { data: paygRow } = await admin
+    .from('posts')
+    .select('api_payg, post_media(media_id)')
+    .eq('id', postId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  const paygMedia = (paygRow as { api_payg?: boolean; post_media?: { media_id: string }[] } | null)?.api_payg
+    ? ((paygRow as { post_media?: { media_id: string }[] }).post_media ?? []).map((m) => m.media_id).filter(Boolean)
+    : [];
   try {
     await deletePost(admin, postId);
   } catch (e) {
     return failR('validation_failed', e instanceof Error ? e.message : 'Could not delete the post.');
+  }
+  if (paygMedia.length) {
+    await admin.from('job_queue').upsert(
+      paygMedia.map((mediaId) => ({
+        kind: 'cleanup_media',
+        payload: { media_id: mediaId },
+        run_at: new Date().toISOString(),
+        idempotency_key: `cleanup_media:${mediaId}`,
+      })),
+      { onConflict: 'idempotency_key', ignoreDuplicates: true },
+    );
   }
   return okR({ post_id: postId, deleted: true });
 }

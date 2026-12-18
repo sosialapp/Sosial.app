@@ -1589,7 +1589,7 @@ export default function ScheduleXBoard({
     boardColumns.length === 0 ? (
       <p className="rounded-2xl border border-line bg-card px-4 py-10 text-center text-sm text-muted">{t('calNoChannels')}</p>
     ) : (
-      <div className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-3 [scrollbar-width:thin]">
+      <div className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-3 [scrollbar-width:thin] md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-0 xl:grid-cols-3">
         {boardColumns.map(({ channel: c, days }) => {
           const handle = cleanHandle(c.handle);
           const name = c.display_name?.trim() || providerMeta(c.provider).label;
@@ -1599,7 +1599,7 @@ export default function ScheduleXBoard({
             <section
               key={c.id}
               aria-label={name}
-              className={`flex w-[232px] shrink-0 snap-start flex-col rounded-2xl border bg-card/70 transition-colors sm:w-[244px] ${
+              className={`flex w-[232px] shrink-0 snap-start flex-col rounded-2xl border bg-card/70 transition-colors sm:w-[244px] md:w-auto md:min-w-0 md:shrink ${
                 dropping ? 'border-accent/60' : 'border-line'
               }`}
             >
@@ -1911,14 +1911,15 @@ export default function ScheduleXBoard({
 
       {/* View tabs swipe sideways on a phone; filters and count follow. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-1 pb-3 sm:px-2">
-        <div className="no-scrollbar -mx-1 w-full overflow-x-auto px-1 sm:mx-0 sm:w-auto sm:px-0">
+        <div className="w-full sm:w-auto">
           <SegmentedPills
             ariaLabel={t('calMonth')}
             role="tablist"
             variant="paper"
             value={view}
             onChange={goView}
-            trackClassName="w-max"
+            className="flex-wrap rounded-2xl sm:flex-nowrap sm:rounded-full"
+            trackClassName="w-full sm:w-max"
             buttonClassName="font-medium"
             options={VIEW_TABS.map((tb) => ({ value: tb.id, label: t(tb.key) }))}
           />
@@ -1930,7 +1931,7 @@ export default function ScheduleXBoard({
           <div
             role="group"
             aria-label={t('cChannels')}
-            className="no-scrollbar -mx-1 flex max-w-full items-center gap-1 overflow-x-auto px-1 py-0.5"
+            className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-0.5"
           >
             <button
               type="button"

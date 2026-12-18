@@ -68,29 +68,77 @@ export function Swatches({
   colors,
   value,
   onChange,
+  onClear,
+  label,
 }: {
   colors: string[];
   value?: string;
   onChange: (c: string) => void;
+  /** When set, an Auto button restores the element's default colour. */
+  onClear?: () => void;
+  /** Names the custom colour input for assistive tech. */
+  label?: string;
 }) {
+  const normalized = value?.toLowerCase();
+  const base = value && /^#[0-9a-fA-F]{6}/.test(value) ? value.slice(0, 7).toLowerCase() : normalized;
+  const pickerValue = base && /^#[0-9a-f]{6}$/.test(base) ? base : '#111111';
+  const isCustom = !!value && !colors.some((c) => c.toLowerCase() === base);
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {colors.map((c) => (
-        <button
-          key={c}
-          type="button"
-          title={c}
-          aria-label={`Color ${c}`}
-          aria-pressed={value?.toLowerCase() === c.toLowerCase()}
-          onClick={() => onChange(c)}
-          className={`h-8 w-8 rounded-full border transition ${
-            value?.toLowerCase() === c.toLowerCase()
-              ? 'scale-110 border-accent ring-2 ring-accent'
-              : 'border-black/10 hover:scale-105'
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {colors.map((c) => (
+          <button
+            key={c}
+            type="button"
+            title={c}
+            aria-label={`Color ${c}`}
+            aria-pressed={base === c.toLowerCase()}
+            onClick={() => onChange(c)}
+            className={`h-8 w-8 rounded-full border transition ${
+              base === c.toLowerCase()
+                ? 'scale-110 border-accent ring-2 ring-accent'
+                : 'border-black/10 hover:scale-105'
+            }`}
+            style={{ backgroundColor: c }}
+          />
+        ))}
+        <label
+          title="Custom color"
+          className={`relative h-8 w-8 cursor-pointer overflow-hidden rounded-full border transition hover:scale-105 ${
+            isCustom ? 'scale-110 border-accent ring-2 ring-accent' : 'border-black/10'
           }`}
-          style={{ backgroundColor: c }}
-        />
-      ))}
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'conic-gradient(from 0deg, #ff5c5c, #eab308, #22c55e, #0ea5e9, #a855f7, #ec4899, #ff5c5c)',
+            }}
+          />
+          <input
+            type="color"
+            value={pickerValue}
+            onChange={(e) => onChange(e.target.value.toUpperCase())}
+            aria-label={label ? `${label} custom color` : 'Custom color'}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+        </label>
+        {onClear && value ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-full border border-line bg-card px-2.5 py-1 text-[11px] font-bold text-muted transition hover:bg-paper hover:text-ink"
+          >
+            Auto
+          </button>
+        ) : null}
+      </div>
+      {isCustom ? (
+        <p className="text-[11px] font-bold text-muted tabular-nums">
+          Custom {value!.slice(0, 7).toUpperCase()}
+        </p>
+      ) : null}
     </div>
   );
 }

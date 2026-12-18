@@ -11,7 +11,7 @@ import CommunitySections, { headingSection } from '@/components/CommunitySection
  */
 export default function CommunityLoading() {
   const path = usePathname();
-  const value = headingSection() ?? (path.startsWith('/community/automations') ? 'auto' : path.startsWith('/community/api') ? 'api' : 'comments');
+  const value = headingSection() ?? (path.startsWith('/community/automations') ? 'auto' : path.startsWith('/community/api') ? 'api' : path.startsWith('/community/payg') ? 'payg' : 'comments');
   return (
     <div className="space-y-3" aria-busy="true" aria-live="polite">
       <span className="sr-only">Loading…</span>

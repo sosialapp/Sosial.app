@@ -11,6 +11,7 @@ import { assertMediaAllowed } from './mediaLimits';
 import { env } from './env';
 import { info, warn } from './logger';
 import { missingClientKeys } from './channelAuth';
+import { byoOAuthApp } from './oauthApp';
 
 const YT_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const YT_UPLOAD_API = 'https://www.googleapis.com/upload/youtube/v3';
@@ -30,7 +31,7 @@ interface Bundle {
     byte_size: number | null;
     duration_ms: number | null;
   }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: any };
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: any; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -69,8 +70,10 @@ async function patchExpiry(channelId: string, expiresAt: Date): Promise<void> {
   }
 }
 
-/** Google client id/secret, same pair the app ships as EXPO_PUBLIC_YT_*. */
-function clientCreds(): { id: string; secret: string } {
+/** Google client id/secret: BYO app when the channel has one, else Sosial's. */
+async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ id: string; secret: string }> {
+  const byo = await byoOAuthApp(channel.oauth_app_id);
+  if (byo) return { id: byo.id, secret: byo.secret };
   const id = env('YT_CLIENT_ID') || env('GOOGLE_CLIENT_ID');
   const secret = env('YT_CLIENT_SECRET') || env('GOOGLE_CLIENT_SECRET');
   if (!id || !secret) {
@@ -95,7 +98,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   const refresh = await readSecret(b.secrets.refresh_secret_id);
   if (!refresh) throw new Error('YouTube session expired, toggle cloud publishing off and on in Connect to refresh.');
-  const { id, secret } = clientCreds();
+  const { id, secret } = await clientCreds(b.channel);
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: refresh,
@@ -151,7 +154,9 @@ async function uploadVideo(
   description: string,
   privacy: Privacy,
   open: () => Promise<ReadableStream<Uint8Array> | null>,
+  extras: { tags?: string[]; categoryId?: string; madeForKids?: boolean; containsSyntheticMedia?: boolean } = {},
 ): Promise<string> {
+  const tags = (extras.tags ?? []).map((t) => String(t).trim()).filter(Boolean).slice(0, 100);
   const init = await fetch(`${YT_UPLOAD_API}/videos?uploadType=resumable&part=snippet,status`, {
     method: 'POST',
     headers: {
@@ -161,8 +166,17 @@ async function uploadVideo(
       'X-Upload-Content-Length': String(totalBytes),
     },
     body: JSON.stringify({
-      snippet: { title: fit(title, YT_MAX_TITLE), description: fit(description, YT_MAX_DESC), categoryId: '22' },
-      status: { privacyStatus: privacy },
+      snippet: {
+        title: fit(title, YT_MAX_TITLE),
+        description: fit(description, YT_MAX_DESC),
+        categoryId: extras.categoryId || '22',
+        ...(tags.length ? { tags } : {}),
+      },
+      status: {
+        privacyStatus: privacy,
+        ...(extras.madeForKids !== undefined ? { selfDeclaredMadeForKids: extras.madeForKids } : {}),
+        ...(extras.containsSyntheticMedia ? { containsSyntheticMedia: true } : {}),
+      },
     }),
   });
   const sessionUrl = init.headers.get('location') ?? '';
@@ -221,8 +235,14 @@ export async function publishYouTubeTarget(bundle: Bundle): Promise<{ videoId: s
     .sort((a, z) => a.position - z.position)[0];
   if (!video) throw new Error('YouTube needs a video, attach one to post here.');
   const caption = (b.target.caption ?? b.post.body ?? '').trim();
-  const title = caption.split('\n')[0];
+  const title = String(b.target.options?.ytTitle ?? '').trim() || caption.split('\n')[0];
   const privacy = (String(b.target.options?.ytPrivacy ?? 'public') as Privacy) ?? 'public';
+  const tags = Array.isArray(b.target.options?.ytTags)
+    ? (b.target.options.ytTags as unknown[]).map(String)
+    : [];
+  const categoryId = String(b.target.options?.ytCategoryId ?? '').trim();
+  const madeForKids = typeof b.target.options?.ytMadeForKids === 'boolean' ? b.target.options.ytMadeForKids : undefined;
+  const containsSyntheticMedia = b.target.options?.ytContainsSyntheticMedia === true;
 
   await assertMediaAllowed('youtube', [video], async () => {
     if (video.byte_size) return video.byte_size;
@@ -255,6 +275,7 @@ export async function publishYouTubeTarget(bundle: Bundle): Promise<{ videoId: s
         caption,
         privacy,
         open,
+        { tags, categoryId, madeForKids, containsSyntheticMedia },
       );
       // The cover the composer (or the content bot) chose, now that the video
       // has an id. A refusal only logs: the upload itself already succeeded.

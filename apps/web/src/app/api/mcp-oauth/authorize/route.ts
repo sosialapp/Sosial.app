@@ -2,6 +2,7 @@ import { getWorkspaceContext } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { CODE_TTL_SEC, OAUTH_SCOPES, randomToken, redirectWith, sha256Hex } from '@/lib/mcpOauth';
 import { memberTeams, parseTeamAccess } from '@/lib/teamAccess';
+import { parsePostingMode } from '@/lib/postingMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
     scopes: OAUTH_SCOPES,
     team_access: team.access,
     team_ids: team.ids,
+    posting_mode: parsePostingMode(s('posting_mode')),
     expires_at: new Date(Date.now() + CODE_TTL_SEC * 1000).toISOString(),
   });
   if (error) return back({ error: 'server_error' });

@@ -247,6 +247,38 @@ export type CardStyle =
   | 'minimal' | 'facebook' | 'x' | 'instagram' | 'threads'
   | 'bluesky';
 
+/** Optional inks for the social card chrome. Any part left unset follows the card's automatic ink. */
+export interface CardColors {
+  /** Header handle or name. */
+  username?: string;
+  /** Network wordmark or logo in the card header. */
+  logo?: string;
+  /** Action row glyphs. */
+  glyphs?: string;
+  /** Replies line, timestamps and secondary meta text. */
+  replies?: string;
+  /** Text in the made-with watermark. */
+  watermark?: string;
+}
+
+/** Optional counts shown beside the action glyphs. Strings allow values such as 1.2K or 48. */
+export interface CardCounts {
+  likes?: string;
+  comments?: string;
+  reposts?: string;
+  shares?: string;
+  saves?: string;
+  views?: string;
+}
+
+/** A count value when the user set one, otherwise undefined. */
+export function cardCount(counts: CardCounts | undefined, key: keyof CardCounts): string | undefined {
+  const raw = counts?.[key];
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  return value ? value : undefined;
+}
+
 export const CARD_STYLES: { id: CardStyle; label: string }[] = [
   { id: 'minimal', label: 'Minimal' },
   { id: 'facebook', label: 'Facebook' },
@@ -285,6 +317,9 @@ export interface PostPage {
   verified?: boolean;
   showWatermark?: boolean;
   caption?: string;
+  /** Optional per-part inks and counts for the social card chrome. */
+  cardColors?: CardColors;
+  cardCounts?: CardCounts;
   /** Canva-style free elements drawn above the template (lib/studio/freeLayer.ts). */
   elements?: FreeElement[];
 }

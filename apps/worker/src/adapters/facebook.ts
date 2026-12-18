@@ -12,7 +12,7 @@ import { attachmentType, attachmentUrls, isoTime, metaError } from './graph';
 import { isoDate, previewText } from './postPreview';
 import type {
   Account, Page, NormalizedConversation, NormalizedMessage, NormalizedComment,
-  SendResult, Capabilities, InboxAdapter,
+  SendResult, Capabilities, InboxAdapter, DirectResult, MentionPage,
 } from './types';
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
@@ -120,6 +120,53 @@ export const facebook: InboxAdapter = {
     return { externalId: String(r.data?.message_id ?? ''), sentAt: new Date().toISOString() };
   },
 
+  /** Private reply: one Messenger message per comment, within 7 days of it.
+   *  The thread shows up in the inbox on the next sweep. */
+  async messageCommenter(account, comment, content): Promise<DirectResult> {
+    const r = await httpJson({
+      provider: 'facebook',
+      method: 'POST',
+      url: `${GRAPH}/${account.externalId}/messages`,
+      headers: { Authorization: `Bearer ${account.token}` },
+      body: { recipient: { comment_id: comment.externalId }, message: { text: content.text } },
+    });
+    if (r.status !== 200 && r.status !== 201) throw metaError('Facebook private reply', r.data, r.status);
+    return { externalId: String(r.data?.message_id ?? ''), sentAt: new Date().toISOString(), conversation: null };
+  },
+
+  startUnavailable:
+    'Facebook only lets a Page message people who wrote to it first. Reply to their comment privately instead.',
+
+  /** Posts that tag the Page (needs pages_read_user_content). */
+  async listMentions(account, sinceId): Promise<MentionPage> {
+    const r = await httpJson({
+      provider: 'facebook',
+      url: withParams(`${GRAPH}/${account.externalId}/tagged`, {
+        fields: 'id,message,created_time,permalink_url,from{id,name}',
+        limit: 25,
+      }),
+      headers: { Authorization: `Bearer ${account.token}` },
+    });
+    if (r.status !== 200) throw metaError('Facebook mentions', r.data, r.status);
+    const all = (Array.isArray(r.data?.data) ? r.data.data : []) as any[];
+    const at = (p: any) => isoTime(p?.created_time) ?? '';
+    const items = all
+      .filter((p) => p?.id && String(p?.from?.id ?? '') !== account.externalId && (!sinceId || at(p) > sinceId))
+      .map((p) => ({
+        externalId: String(p.id),
+        parentExternalId: null,
+        postId: String(p.id),
+        url: p.permalink_url ?? null,
+        authorName: p.from?.name ?? 'Facebook user',
+        authorAvatar: null,
+        authorExternalId: p.from?.id ? String(p.from.id) : null,
+        body: String(p.message ?? ''),
+        createdAt: at(p) || new Date().toISOString(),
+      }));
+    const newest = all.map(at).filter(Boolean).sort().pop() ?? null;
+    return { items, newestId: newest && (!sinceId || newest > sinceId) ? newest : sinceId };
+  },
+
   async listComments(account, postId, cursor): Promise<Page<NormalizedComment>> {
     // filter=stream returns the full tree (replies included) with parent ids.
     const url = withParams(`${GRAPH}/${postId}/comments`, {
@@ -135,6 +182,7 @@ export const facebook: InboxAdapter = {
       parentExternalId: c?.parent?.id ? String(c.parent.id) : null,
       authorName: c?.from?.name ? c.from.name : 'Page visitor',
       authorAvatar: c?.from?.picture?.data?.url ?? null,
+      authorExternalId: c?.from?.id ? String(c.from.id) : null,
       body: typeof c.message === 'string' ? c.message : '',
       createdAt: isoTime(c?.created_time ?? new Date().toISOString()),
       isOwn: String(c?.from?.id ?? '') === account.externalId,

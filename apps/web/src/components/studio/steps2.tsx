@@ -17,6 +17,8 @@ import {
   withStyle,
   type BlockStyle,
   type BlockType,
+  type CardColors,
+  type CardCounts,
   type ContentBlock,
   type PostSizeId,
   type StudioProject,
@@ -28,6 +30,8 @@ import type { StepApi } from './steps1';
 import { MAX_CROP_ZOOM, cropToRect, isCropV2, rectToCrop, type ImageCrop } from '@/lib/studio/crop';
 import { needsServerExport } from '@/lib/studio/watermarkClient';
 import { SITE_HOST } from '@/lib/instance';
+
+const CARD_CHROME_COLORS = PALETTE.slice(0, 14);
 
 const BLOCK_TYPES: { id: BlockType; label: string }[] = [
   { id: 'bullets', label: 'Bullets' },
@@ -329,6 +333,7 @@ export function ContentStep({
     return () => cancelAnimationFrame(raf);
   }, [openId]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const lineRefs = useRef<Record<string, HTMLInputElement | null>>({});
   // Tallest the fixed card may be while the title + profile/socials rows
   // still fit, the stepper stops here so raising px can never shove them
   // off the canvas.
@@ -346,6 +351,28 @@ export function ContentStep({
 
   const update = (id: string, patch: Partial<ContentBlock>) =>
     patchPage({ blocks: blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
+  const focusLine = (blockId: string, index: number) => {
+    requestAnimationFrame(() => lineRefs.current[`${blockId}:${index}`]?.focus());
+  };
+  const addLineAfter = (b: ContentBlock, index: number) => {
+    const items = [...(b.items ?? [])];
+    items.splice(index + 1, 0, '');
+    update(b.id, { items });
+    focusLine(b.id, index + 1);
+  };
+  const changeLine = (b: ContentBlock, index: number, value: string) => {
+    if (value.includes('\n')) {
+      const parts = value.split('\n');
+      const items = [...(b.items ?? [])];
+      items.splice(index, 1, ...parts);
+      update(b.id, { items });
+      focusLine(b.id, index + parts.length - 1);
+      return;
+    }
+    const items = [...(b.items ?? [])];
+    items[index] = value;
+    update(b.id, { items });
+  };
   const patchStyle = (b: ContentBlock, patch: Partial<BlockStyle>) =>
     patchPage({ blocks: blocks.map((x) => (x.id === b.id ? withStyle(x, patch) : x)) });
   const remove = (id: string) => patchPage({ blocks: removeBlock(blocks, id) });
@@ -419,6 +446,20 @@ export function ContentStep({
     blocks.length > 0 && blocks.every((b) => (b.textColor ?? '#111111') === (blocks[0].textColor ?? '#111111'))
       ? (blocks[0].textColor ?? '#111111')
       : undefined;
+  const cardColors: CardColors = page.cardColors ?? {};
+  const cardCounts: CardCounts = page.cardCounts ?? {};
+  const patchCardColor = (key: keyof CardColors, color?: string) => {
+    const next = { ...cardColors };
+    if (color) next[key] = color;
+    else delete next[key];
+    patchPage({ cardColors: Object.keys(next).length ? next : undefined });
+  };
+  const patchCardCount = (key: keyof CardCounts, value: string) => {
+    const next = { ...cardCounts };
+    if (value.trim()) next[key] = value.slice(0, 10);
+    else delete next[key];
+    patchPage({ cardCounts: Object.keys(next).length ? next : undefined });
+  };
 
   return (
     <div className="space-y-4">
@@ -444,6 +485,89 @@ export function ContentStep({
         <Field label="Card color">
           <Swatches colors={PALETTE} value={page.cardColor ?? '#FFFFFF'} onChange={(c) => patchPage({ cardColor: c })} />
         </Field>
+        <div className="space-y-3 rounded-2xl border border-line bg-card p-4">
+          <div>
+            <p className="text-sm font-bold text-ink">Card chrome colors</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">
+              Color each part of the social card separately. Pick a swatch or use the color wheel for any custom color.
+            </p>
+          </div>
+          <Field label="Username">
+            <Swatches
+              label="Username"
+              colors={CARD_CHROME_COLORS}
+              value={cardColors.username}
+              onChange={(c) => patchCardColor('username', c)}
+              onClear={() => patchCardColor('username')}
+            />
+          </Field>
+          <Field label="Threads / network logo">
+            <Swatches
+              label="Network logo"
+              colors={CARD_CHROME_COLORS}
+              value={cardColors.logo}
+              onChange={(c) => patchCardColor('logo', c)}
+              onClear={() => patchCardColor('logo')}
+            />
+          </Field>
+          <Field label="Glyphs" hint="Action icons and their counts.">
+            <Swatches
+              label="Glyphs"
+              colors={CARD_CHROME_COLORS}
+              value={cardColors.glyphs}
+              onChange={(c) => patchCardColor('glyphs', c)}
+              onClear={() => patchCardColor('glyphs')}
+            />
+          </Field>
+          <Field label="Replies & meta" hint="Replies line, timestamps and secondary text.">
+            <Swatches
+              label="Replies and meta"
+              colors={CARD_CHROME_COLORS}
+              value={cardColors.replies}
+              onChange={(c) => patchCardColor('replies', c)}
+              onClear={() => patchCardColor('replies')}
+            />
+          </Field>
+          <Field label="Watermark text" hint="Text beside the bolt.">
+            <Swatches
+              label="Watermark text"
+              colors={CARD_CHROME_COLORS}
+              value={cardColors.watermark}
+              onChange={(c) => patchCardColor('watermark', c)}
+              onClear={() => patchCardColor('watermark')}
+            />
+          </Field>
+          <div className="space-y-2.5 border-t border-line-soft pt-3">
+            <div>
+              <p className="text-xs font-bold text-ink">Glyph counts</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                Shown beside the matching icons. Leave blank to hide; values like 1.2K work.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {([
+                ['likes', 'Likes', 'Hidden'],
+                ['comments', 'Comments', '12'],
+                ['reposts', 'Reposts', 'Hidden'],
+                ['shares', 'Shares', 'Hidden'],
+                ['saves', 'Saves', 'Hidden'],
+                ['views', 'Views', 'Hidden'],
+              ] as const).map(([key, label, placeholder]) => (
+                <label key={key} className="block">
+                  <span className="text-[11px] font-bold text-muted">{label}</span>
+                  <input
+                    value={cardCounts[key] ?? ''}
+                    onChange={(e) => patchCardCount(key, e.target.value)}
+                    placeholder={placeholder}
+                    maxLength={10}
+                    autoComplete="off"
+                    className="field mt-1"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
         <SwitchRow title="Full card" sub="Content card fills the whole canvas. Single card" on={page.fullCard ?? false} onPress={() => patchPage({ fullCard: !(page.fullCard ?? false) })} />
         {page.fullCard ? (
           <>
@@ -494,7 +618,7 @@ export function ContentStep({
             <SwitchRow title="Stick photo to card" sub="Photo + badges follow the card position" on={page.stickToCard ?? false} onPress={() => patchPage({ stickToCard: !(page.stickToCard ?? false) })} />
           </>
         ) : null}
-        <SwitchRow title="Verified check" sub="Blue tick after the handle" on={page.verified ?? true} onPress={() => patchPage({ verified: !(page.verified ?? true) })} />
+        <SwitchRow title="Verified badge" sub="Blue check after the handle" on={page.verified ?? true} onPress={() => patchPage({ verified: !(page.verified ?? true) })} />
         <SwitchRow
           title="Watermark"
           sub={wmLocked ? `“made with ${SITE_HOST}” is always on for the Free plan. Upgrade to remove it.` : `“made with ${SITE_HOST}” badge in the card`}
@@ -635,16 +759,32 @@ export function ContentStep({
                       <Swatches colors={PALETTE} value={b.textColor ?? '#111111'} onChange={(c) => update(b.id, { textColor: c })} />
                     </Field>
                   ) : null}
-                  {(b.type === 'bullets' || b.type === 'numbered' || b.type === 'free') ? (
+                  {b.type === 'free' ? (
+                    <>
+                      <p className="text-xs text-muted">Press Enter for a new line.</p>
+                      <EmojiTextarea
+                        value={(b.items ?? []).join('\n')}
+                        onChange={(v) => update(b.id, { items: v.split('\n') })}
+                        rows={Math.min(8, Math.max(3, (b.items ?? []).length))}
+                        className="field min-h-[96px] resize-y"
+                      />
+                    </>
+                  ) : null}
+                  {(b.type === 'bullets' || b.type === 'numbered') ? (
                     <>
                       {(b.items ?? []).map((line, li) => (
                         <div key={li} className="flex items-center gap-1.5">
                           <input
+                            ref={(el) => {
+                              lineRefs.current[`${b.id}:${li}`] = el;
+                            }}
                             value={line}
-                            onChange={(e) => {
-                              const items = [...(b.items ?? [])];
-                              items[li] = e.target.value;
-                              update(b.id, { items });
+                            onChange={(e) => changeLine(b, li, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                addLineAfter(b, li);
+                              }
                             }}
                             className="field min-w-0 flex-1"
                             aria-label={`Line ${li + 1}`}
@@ -659,7 +799,7 @@ export function ContentStep({
                           </button>
                         </div>
                       ))}
-                      <button type="button" onClick={() => update(b.id, { items: [...(b.items ?? []), 'New line'] })} className="btn btn-ghost w-full">
+                      <button type="button" onClick={() => addLineAfter(b, (b.items?.length ?? 1) - 1)} className="btn btn-ghost w-full">
                         Add line
                       </button>
                     </>

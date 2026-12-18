@@ -3,7 +3,7 @@ import ScheduleXBoard from '@/components/ScheduleXBoard';
 import { fetchChannels, fetchMediaForPosts, fetchPostsLite } from '@/lib/posts';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
-export const metadata = { title: 'Calendar · Day' };
+export const metadata = { title: 'Calendar | Day' };
 
 
 /** Single-day schedule at its own URL. */

@@ -1,5 +1,5 @@
 import type { BlockLayout, PageTab } from './linkLayout';
-import type { BlockStyle } from './linkBlockStyle';
+import { BRAND_ICONS, type BlockStyle } from './linkBlockStyle';
 import type { LinkBlock } from './linkPage';
 import { cleanSell, formatPrice, type ProductSell } from './linkSelling';
 import { detectLink, normalizeUrl } from './linkUrls';
@@ -263,6 +263,10 @@ export interface LinkBlockData {
   media_height?: number;
   /** social: an email address, so the icon opens the visitor's mail app. */
   email?: string;
+  /** social: a chosen brand icon, overriding the one detected from the link. */
+  icon?: string;
+  /** social: the uploaded picture used when icon is 'custom'. */
+  icon_media_id?: string;
   /** product: sold right on the page (Stripe checkout) instead of through a buy link (p200). */
   sell?: ProductSell;
   /** form: its questions, the button's words and the thank-you message (lib/linkForms, p208). */
@@ -371,7 +375,16 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
     // lives in data.email because the url column only accepts http(s).
     clean: (d) => {
       const email = str(d.email, 200);
-      return email ? { email } : {};
+      const icon = str(d.icon, 30);
+      const customId = icon === 'custom' && typeof d.icon_media_id === 'string' && UUID.test(d.icon_media_id) ? d.icon_media_id : '';
+      return {
+        ...(email ? { email } : {}),
+        ...(customId
+          ? { icon: 'custom', icon_media_id: customId }
+          : icon && (BRAND_ICONS as readonly string[]).includes(icon)
+            ? { icon }
+            : {}),
+      };
     },
     summary: (b) => b.data?.email ?? '',
   },

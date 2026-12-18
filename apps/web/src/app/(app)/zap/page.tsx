@@ -1,0 +1,74 @@
+import { redirect } from 'next/navigation';
+import ZapPage from '@/components/zap/ZapPage';
+import ZapPreview from '@/components/zap/ZapPreview';
+import { trialAvailable } from '@/lib/billing/trial';
+import { PREVIEW_COLUMNS, type PreviewItem } from '@/lib/zap/preview';
+import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
+import { isAutomationAdmin } from '@/lib/automations';
+import { zapEnabled, zapStatus } from '@/lib/zap/access';
+import { FEED_KINDS, ZAP_ACTION_COLUMNS, type ZapActionRow } from '@/lib/zap/feed';
+import { setupFromRow } from '@/lib/zap/settings';
+import { ZAP_REPORT_COLUMNS, type ZapReportRow } from '@/lib/zap/report';
+import type { AutoReplyChannel } from '@/lib/autoReply';
+
+export const metadata = { title: 'Zap' };
+export const dynamic = 'force-dynamic';
+
+/** Zap (docs/zap-plan.md): the activity feed, report and setup. Who gets it is
+ *  set in zap_config (p304): the beta list or everyone, and which plans. */
+export default async function ZapRoute({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const sp = await searchParams;
+  const initialTab = sp.tab === 'report' || sp.tab === 'setup' || sp.tab === 'activity' ? sp.tab : undefined;
+  const ctx = await getWorkspaceContext();
+  if (!ctx) redirect('/login');
+  const sb = await createClient();
+  const ws = ctx.workspace.id;
+
+  if (!(await zapEnabled(sb, ws))) {
+    const st = await zapStatus(sb, ws);
+    if (st?.preview) {
+      const trialEligible = ctx.workspace.role === 'owner' && st?.plan === 'free' ? await trialAvailable(ws) : false;
+      // Visible, but the plan doesn't include Zap (p304): what it would have handled.
+      const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      const { data: items } = await sb.from('zap_preview_items').select(PREVIEW_COLUMNS).eq('workspace_id', ws)
+        .gte('created_at', since).order('created_at', { ascending: false }).limit(300);
+      return (
+        <ZapPreview
+          items={(items ?? []) as PreviewItem[]}
+          plans={st.plans ?? ['ultimate']}
+          cap={st.preview_cap ?? 0}
+          used={st.preview_used ?? 0}
+          trialEligible={trialEligible}
+        />
+      );
+    }
+    // Only workspaces with Zap (Ultimate today, p305) see it: everyone else
+    // gets no Zap page at all.
+    redirect('/dashboard');
+  }
+
+  const weekAgo = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+  const [settings, channels, status, waiting, recent, reports] = await Promise.all([
+    sb.from('zap_settings').select('enabled,paused,role,goals,guardrails,autonomy').eq('workspace_id', ws).maybeSingle(),
+    sb.from('connected_channels').select('id,provider,handle,display_name,status').eq('workspace_id', ws).order('provider'),
+    zapStatus(sb, ws),
+    sb.from('zap_actions').select(ZAP_ACTION_COLUMNS).eq('workspace_id', ws).eq('status', 'proposed')
+      .in('kind', [...FEED_KINDS]).order('created_at').limit(200),
+    sb.from('zap_actions').select(ZAP_ACTION_COLUMNS).eq('workspace_id', ws).not('status', 'in', '(proposed,thinking)')
+      .in('kind', [...FEED_KINDS]).gte('created_at', weekAgo).order('created_at', { ascending: false }).limit(100),
+    sb.from('zap_reports').select(ZAP_REPORT_COLUMNS).eq('workspace_id', ws).order('week_start', { ascending: false }).limit(8),
+  ]);
+
+  return (
+    <ZapPage
+      canManage={isAutomationAdmin(ctx.workspace.role)}
+      initialSetup={setupFromRow(settings.data)}
+      initialPaused={settings.data?.paused === true}
+      channels={((channels.data ?? []) as (AutoReplyChannel & { status: string })[])}
+      status={status}
+      initialActions={[...((waiting.data ?? []) as unknown as ZapActionRow[]), ...((recent.data ?? []) as unknown as ZapActionRow[])]}
+      reports={(reports.data ?? []) as unknown as ZapReportRow[]}
+      initialTab={initialTab}
+    />
+  );
+}

@@ -7,13 +7,13 @@ import { createHash, randomBytes } from 'node:crypto';
  */
 
 /** What a connected client may do: everything an agent needs to manage the
- *  workspace. Public or permanent actions (publishing, scheduling, replies,
- *  deletes, unscheduling) still stop for the user's approval in Sosial
- *  (mcp/confirm + app/mcp/approvals). */
+ *  workspace. The user approves once, on the consent screen, and picks the
+ *  posting mode there (lib/postingMode: auto, approve first, drafts only). */
 export const OAUTH_SCOPES = [
   'posts:read', 'posts:write', 'posts:schedule', 'posts:delete',
-  'channels:read', 'media:read',
+  'channels:read', 'media:read', 'analytics:read',
   'comments:read', 'comments:write',
+  'messages:read', 'messages:write',
   'bank:read', 'bank:write',
 ];
 

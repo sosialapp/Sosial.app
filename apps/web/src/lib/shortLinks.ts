@@ -17,11 +17,12 @@ export interface ShortLink {
   code: string;
   target: string;
   clicks: number;
+  source_counts?: Record<string, number> | null;
   created_at: string;
   last_clicked_at: string | null;
 }
 
-const COLUMNS = 'id,code,target,clicks,created_at,last_clicked_at';
+const COLUMNS = 'id,code,target,clicks,source_counts,created_at,last_clicked_at';
 
 /** The short address for a code, on this site. */
 export const shortUrl = (code: string, site: string) => `${site.replace(/\/$/, '')}/s/${code}`;

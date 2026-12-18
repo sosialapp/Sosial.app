@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     default: 'Sosial: Agentic Social Media Manager',
-    template: '%s · Sosial',
+    template: '%s | Sosial',
   },
   description:
     'Create content, publish to Instagram, TikTok, X, YouTube and 13 more channels, answer comments and DMs, and run your profile link and shop. AI agents included.',

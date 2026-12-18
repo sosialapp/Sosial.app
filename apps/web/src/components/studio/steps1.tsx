@@ -252,6 +252,12 @@ export function TitleStep({ page, patchTitle, patchPage }: Pick<StepApi, 'page' 
           />
         </Field>
       </div>
+      <SwitchRow
+        title="Verified badge"
+        sub="Blue check after the handle."
+        on={page.verified ?? true}
+        onPress={() => patchPage({ verified: !(page.verified ?? true) })}
+      />
       <div className="card space-y-3 p-4">
         <Section no="02" title="Subtitle" hint="A smaller line under the headline." />
         <EmojiTextarea

@@ -6,6 +6,7 @@ import { Check, Lock, ShieldCheck, TriangleAlert, X } from '@/components/icons';
 import { getWorkspaceContext } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { memberTeams } from '@/lib/teamAccess';
+import { POSTING_MODES, POSTING_MODE_INFO } from '@/lib/postingMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -123,14 +124,12 @@ function ErrorCard({ title, body }: { title: string; body: string }) {
 }
 
 const CAN = [
-  'See your posts and connected channels',
-  'Write, edit, schedule and delete posts',
-  'Read comments and reply as your channels',
-  'Use your media library and content bank',
+  'See your posts, channels and stats',
+  'Write, edit, schedule, publish and delete posts',
+  'Read comments and DMs and reply as your channels',
+  'Use your media library, designs and content bank',
 ];
 const CANNOT = [
-  'Post, reply, delete or unschedule without your approval in Sosial',
-  'Read your direct messages',
   'See your password or billing details',
 ];
 
@@ -268,6 +267,24 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
             <p className="mt-3 text-xs leading-relaxed text-muted">
               In each team it acts as you, with your role there. Leave a team and it loses access to it.
             </p>
+          </fieldset>
+        ) : null}
+
+        {canGrant ? (
+          <fieldset form="grant" className="mx-6 mb-6 rounded-xl border border-line p-4">
+            <legend className="px-1 text-xs font-bold uppercase tracking-wider text-muted">How {app.name} posts</legend>
+            <div className="space-y-2.5">
+              {POSTING_MODES.map((m) => (
+                <label key={m} className="flex cursor-pointer items-start gap-2.5 text-sm">
+                  <input form="grant" type="radio" name="posting_mode" value={m} defaultChecked={m === 'auto'} className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    <span className="font-semibold">{POSTING_MODE_INFO[m].label}</span>
+                    <span className="block text-xs leading-relaxed text-muted">{POSTING_MODE_INFO[m].body}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-muted">Change it any time under Team, API keys.</p>
           </fieldset>
         ) : null}
 

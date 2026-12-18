@@ -12,7 +12,7 @@ const LOGO_PATHS = HIVE_LOGOS_WEIGHTED;
  * layer, and mark its text with `data-grid-avoid` so the light stays off it.
  */
 export default function HeroGrid({ cell = 50, className }: { cell?: number; className?: string } = {}) {
-  return <GridPulse shape="hex" cell={cell} logos={LOGO_PATHS} logoChance={0.3} ambient={3} className={className} />;
+  return <GridPulse shape="hex" cell={cell} logos={LOGO_PATHS} logoChance={0.3} ambient={10} className={className} />;
 }
 
 /**

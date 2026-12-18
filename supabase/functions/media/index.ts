@@ -183,7 +183,9 @@ serve(async (req: Request): Promise<Response> => {
     return signed.url;
   };
 
-  /** Confirm the caller is an active member of a workspace. */
+  /** Confirm the caller is an active member of a workspace. PAYG workspaces
+   *  are hidden and have no workspace_members row: their PAYG account owner
+   *  owns the workspace and may upload its post media. */
   const isMember = async (workspaceId: string) => {
     const { data } = await admin
       .from("workspace_members")
@@ -192,7 +194,13 @@ serve(async (req: Request): Promise<Response> => {
       .eq("user_id", userId)
       .eq("status", "active")
       .maybeSingle();
-    return !!data;
+    if (data) return true;
+    const { data: payg } = await admin
+      .from("payg_accounts")
+      .select("owner_user_id")
+      .eq("workspace_id", workspaceId)
+      .maybeSingle();
+    return payg?.owner_user_id === userId;
   };
 
   const isAdmin = async () => {

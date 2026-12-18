@@ -65,7 +65,7 @@ serve(async (req: Request): Promise<Response> => {
     .from("connected_channels")
     .select("id,status")
     .eq("workspace_id", workspace_id)
-    .in("status", ["connected", "expired"]);
+    .in("status", ["connected", "inactive", "expired"]);
   if (cErr) return bad("Could not list channels.", 500);
   const ids = ((channels ?? []) as { id: string }[]).map((c) => c.id);
 

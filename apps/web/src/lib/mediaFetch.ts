@@ -10,7 +10,10 @@ import { createHash } from 'node:crypto';
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[?::1\]?|172\.(1[6-9]|2\d|3[01])\.)/i;
 
-export async function safeFetchFile(url: string): Promise<{ bytes: Uint8Array; mime: string; name: string } | { error: string }> {
+export async function safeFetchFile(
+  url: string,
+  maxBytes: number = MAX_FILE_BYTES,
+): Promise<{ bytes: Uint8Array; mime: string; name: string } | { error: string }> {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:') return { error: 'Media URL is not https.' };
@@ -20,7 +23,7 @@ export async function safeFetchFile(url: string): Promise<{ bytes: Uint8Array; m
     const mime = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!/^(image|video)\//.test(mime)) return { error: `Unsupported media type (${mime || 'unknown'}).` };
     const declared = Number(res.headers.get('content-length') ?? '0');
-    if (declared > MAX_FILE_BYTES) return { error: 'Media file is larger than 25 MB.' };
+    if (declared > maxBytes) return { error: `Media file is larger than ${Math.round(maxBytes / (1024 * 1024))} MB.` };
     const reader = res.body?.getReader();
     if (!reader) return { error: 'Media download returned no data.' };
     const chunks: Uint8Array[] = [];
@@ -29,9 +32,9 @@ export async function safeFetchFile(url: string): Promise<{ bytes: Uint8Array; m
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_FILE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
-        return { error: 'Media file is larger than 25 MB.' };
+        return { error: `Media file is larger than ${Math.round(maxBytes / (1024 * 1024))} MB.` };
       }
       chunks.push(value);
     }

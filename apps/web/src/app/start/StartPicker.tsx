@@ -7,19 +7,39 @@ import { COMING_SOON, ORDER, providerLabel, type ProviderId } from '@/components
 import { Check } from '@/components/icons';
 import { canConnectProvider, type PlanKey } from '@/lib/billing/plans';
 import { SETUP_KEY } from '@/lib/setupPicks';
+import { createClient } from '@/lib/supabase/client';
+import type { SetupKind } from '@/lib/connectEvents';
 
 type Copy = Record<'stEyebrow' | 'stTitle' | 'stSub' | 'stPicked' | 'stGo' | 'stSkip' | 'stPaid' | 'stFree', string>;
 
+/** Funnel (p263): went on or skipped. Best effort, never delays the user. */
+function logSetup(kind: SetupKind, workspaceId: string, detail: string | null) {
+  try {
+    void Promise.resolve(
+      createClient().rpc('log_connect_event', {
+        p_provider: 'setup',
+        p_kind: kind,
+        p_detail: detail,
+        p_workspace_id: workspaceId,
+        p_client: 'web',
+      }),
+    ).catch(() => {});
+  } catch {
+    /* analytics only */
+  }
+}
+
 /** Bento tiles of every network; tap to pick, then go connect them. */
-export default function StartPicker({ plan, copy }: { plan: PlanKey; copy: Copy }) {
+export default function StartPicker({ plan, copy, workspaceId }: { plan: PlanKey; copy: Copy; workspaceId: string }) {
   const router = useRouter();
   const [picked, setPicked] = useState<ProviderId[]>([]);
-  const providers = ORDER.filter((p) => !COMING_SOON.includes(p));
+  const providers = ORDER.filter((p) => !COMING_SOON.includes(p) && p !== 'tiktok_business');
 
   const toggle = (p: ProviderId) =>
     setPicked((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
 
   const go = () => {
+    logSetup('setup_go', workspaceId, picked.join(','));
     try {
       localStorage.setItem(SETUP_KEY, JSON.stringify(picked));
     } catch {
@@ -29,6 +49,7 @@ export default function StartPicker({ plan, copy }: { plan: PlanKey; copy: Copy 
   };
 
   const skip = () => {
+    logSetup('setup_skip', workspaceId, null);
     try {
       localStorage.removeItem(SETUP_KEY);
     } catch {}
@@ -81,11 +102,17 @@ export default function StartPicker({ plan, copy }: { plan: PlanKey; copy: Copy 
           <p className="text-xs text-muted">
             {picked.length ? copy.stPicked.replace('{n}', String(picked.length)) : plan === 'free' ? copy.stFree : copy.stSub}
           </p>
-          <div className="flex w-full gap-2 sm:w-auto">
-            <button type="button" onClick={skip} className="btn btn-ghost flex-1 sm:flex-none">
+          {/* Connecting is the step that matters; skipping stays one tap away
+              as a quiet link rather than a second button of equal weight. */}
+          <div className="flex w-full flex-col-reverse items-center gap-2 sm:w-auto sm:flex-row sm:gap-4">
+            <button
+              type="button"
+              onClick={skip}
+              className="px-2 py-1.5 text-xs font-bold text-muted underline-offset-2 hover:text-ink hover:underline"
+            >
               {copy.stSkip}
             </button>
-            <button type="button" onClick={go} disabled={!picked.length} className="btn btn-primary flex-1 sm:flex-none">
+            <button type="button" onClick={go} disabled={!picked.length} className="btn btn-primary w-full sm:w-auto">
               {copy.stGo}
             </button>
           </div>

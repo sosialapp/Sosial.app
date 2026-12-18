@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ALL_PROVIDERS, formatList, isMultiFormat } from './providers';
+import { ALL_PROVIDERS, formatList, isMultiFormat, isPublishableProvider } from './providers';
 import { assertQueueLeadTime } from './queue';
 import { uploadMedia } from './mediaUpload';
 import type { ConnectedChannel, MediaAssetRow, PostMediaRow, PostWithTargets, WorkspaceInfo } from './types';
@@ -263,6 +263,19 @@ export interface ComposeArgs {
    */
   formats?: Record<string, string>;
   /**
+   * Per-channel overrides keyed by connected channel id (PAYG API target
+   * parity): custom caption, format, options and the ordered subset of the
+   * post's media that this target should publish.
+   */
+  perChannel?: Record<string, {
+    caption?: string;
+    format?: string;
+    options?: Record<string, unknown>;
+    mediaPositions?: number[];
+    paygHoldId?: string;
+    paygHoldMicros?: number;
+  }>;
+  /**
    * Queue lead-time check for schedule mode (mobile parity: >= 5 min).
    * createChain sets this false for 'now' chains, whose parts queue from
    * this instant by design. Defaults to true.
@@ -283,6 +296,8 @@ export interface ComposeArgs {
    * Defaults to a fresh id.
    */
   clientId?: string;
+  /** PAYG API posts: content/media are scrubbed once every target finishes. */
+  apiPayg?: boolean;
 }
 
 export function extFor(name: string, kind: string): string {
@@ -337,18 +352,19 @@ export function friendlyLimit(message: string): string {
  */
 export function assertTikTokAudience(
   mode: ComposeMode,
-  channels: { provider: string; metadata?: unknown }[],
+  channels: { id?: string; provider: string; metadata?: unknown }[],
   targetOptions?: Record<string, Record<string, unknown>>,
+  perChannel?: Record<string, { options?: Record<string, unknown> }>,
 ): void {
   const tiktok = channels.filter((c) => c.provider === 'tiktok');
   if (mode === 'draft' || !tiktok.length) return;
-  const privacy = targetOptions?.tiktok?.ttPrivacy;
-  const own = typeof privacy === 'string' && privacy.trim() !== '';
-  const saved = tiktok.every((c) => {
+  const ready = tiktok.every((c) => {
+    const ownPrivacy = (c.id ? perChannel?.[c.id]?.options?.ttPrivacy : undefined) ?? targetOptions?.tiktok?.ttPrivacy;
+    if (typeof ownPrivacy === 'string' && ownPrivacy.trim() !== '') return true;
     const d = (c.metadata as { ttDefaults?: { privacy?: unknown } } | null | undefined)?.ttDefaults;
     return typeof d?.privacy === 'string' && d.privacy.trim() !== '';
   });
-  if (!own && !saved) {
+  if (!ready) {
     throw new Error(
       'TikTok posts need an audience picked in the TikTok settings, save it as a draft and finish it in Create.',
     );
@@ -365,7 +381,10 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
   const postStatus = mode === 'draft' ? 'draft' : needsApproval ? 'approval' : 'queued';
   const targetStatus = mode === 'draft' ? 'pending' : needsApproval ? 'needs_approval' : 'queued';
   if (mode === 'schedule' && args.leadCheck !== false) assertQueueLeadTime(scheduledIso);
-  assertTikTokAudience(mode, channels, args.targetOptions);
+  assertTikTokAudience(mode, channels, args.targetOptions, args.perChannel);
+  if (channels.some((c) => !isPublishableProvider(c.provider))) {
+    throw new Error('TikTok Business is for comments, messages and analytics only. Pick normal TikTok to publish.');
+  }
 
   // Validate reused ids before creating the replacement post, so a bad id
   // cannot leave an empty draft behind.
@@ -426,6 +445,7 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
         timezone: args.timezone ?? deviceTimezone(),
         chain_id: args.chainId ?? null,
         chain_position: args.chainPosition ?? 0,
+        ...(args.apiPayg ? { api_payg: true } : {}),
       },
       { onConflict: 'client_id' },
     )
@@ -453,22 +473,29 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
   for (const ch of channels) {
     if (seen.has(ch.id)) continue;
     seen.add(ch.id);
-    const formats = formatList(args.formats?.[ch.provider], ch.provider);
-    const options: Record<string, unknown> = { ...(args.targetOptions?.[ch.provider] ?? {}) };
+    const override = args.perChannel?.[ch.id];
+    const formats = formatList(override?.format ?? args.formats?.[ch.provider], ch.provider);
+    const options: Record<string, unknown> = {
+      ...(args.targetOptions?.[ch.provider] ?? {}),
+      ...(override?.options ?? {}),
+    };
     // Facebook / Instagram: post and story can go out together; format keeps
     // the first (feed) value, options.formats carries the full list.
     if (isMultiFormat(ch.provider) && formats.length > 1) options.formats = formats;
+    if (override?.mediaPositions) options.mediaPositions = override.mediaPositions;
     const { error: tErr } = await sb.from('post_targets').upsert(
       {
         post_id: postId,
         channel_id: ch.id,
         provider: ch.provider,
-        caption: body.trim(),
+        caption: (override?.caption ?? body).trim(),
         format: formats[0] ?? null,
         options,
         status: targetStatus,
         scheduled_at: scheduledIso,
         idempotency_key: `cloud:${clientId}:${ch.id}`,
+        ...(override?.paygHoldId ? { payg_hold_id: override.paygHoldId } : {}),
+        ...(override?.paygHoldMicros ? { payg_hold_micros: override.paygHoldMicros } : {}),
       },
       { onConflict: 'post_id,channel_id' },
     );
@@ -717,6 +744,15 @@ export async function deletePost(sb: SupabaseClient, postId: string): Promise<vo
   if (!data || data.length === 0) {
     throw new Error('Delete was blocked (permissions). Reload the page and try again.');
   }
+}
+
+/**
+ * Delete from Sosial only (p260): the post leaves Sosial but stays live on
+ * the networks. deletePost() above also deletes the network copies (p88).
+ */
+export async function deletePostKeepRemote(sb: SupabaseClient, postId: string): Promise<void> {
+  const { error } = await sb.rpc('delete_post_keep_remote', { p_post: postId });
+  if (error) throw new Error(error.message);
 }
 
 /* -------------------------------- retry -------------------------------- */

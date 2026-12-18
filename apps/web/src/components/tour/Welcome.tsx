@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { BrandIcon, BRAND_NAMES } from '@/components/BrandIcon';
-import { OFFERS, OFFERS_COPY } from '@/lib/offers';
+import { OFFERS, OFFERS_COPY, WELCOME_BACK_COPY } from '@/lib/offers';
 import { ALL_TOUR_IDS, storageKey } from './steps';
 
 /**
@@ -37,10 +37,42 @@ export function markWelcomeSeen(): void {
   }
 }
 
+/**
+ * Welcome back: the layout says this visit follows 14+ days away (mark_seen,
+ * p246). The flag waits in storage until the card is closed, so a re-render
+ * that no longer sees the gap can't take the card away.
+ */
+export const WELCOME_BACK_KEY = 'sosial-welcome-back-due';
+
+export function noteReturning(): void {
+  try {
+    window.localStorage.setItem(WELCOME_BACK_KEY, '1');
+  } catch {
+    /* private mode */
+  }
+}
+
+export function welcomeBackPending(): boolean {
+  try {
+    return window.localStorage.getItem(WELCOME_BACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markWelcomeBackSeen(): void {
+  try {
+    window.localStorage.removeItem(WELCOME_BACK_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
 /** Logos are monochrome: black on the light theme, white on the dark one. */
 const LOGO = 'h-[18px] w-[18px] text-black dark:text-white';
 
-export default function Welcome({ onContinue }: { onContinue: () => void }) {
+export default function Welcome({ onContinue, back = false }: { onContinue: () => void; back?: boolean }) {
+  const copy = back ? WELCOME_BACK_COPY : OFFERS_COPY;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onContinue();
@@ -67,11 +99,11 @@ export default function Welcome({ onContinue }: { onContinue: () => void }) {
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
         <div className="px-6 pt-6 pb-3">
-          <p className="eyebrow mb-1.5">{OFFERS_COPY.eyebrow}</p>
+          <p className="eyebrow mb-1.5">{copy.eyebrow}</p>
           <h2 id="welcome-title" className="pr-8 font-display text-2xl font-extrabold tracking-tight">
-            {OFFERS_COPY.title}
+            {copy.title}
           </h2>
-          <p className="mt-1 text-sm text-muted">{OFFERS_COPY.sub}</p>
+          <p className="mt-1 text-sm text-muted">{copy.sub}</p>
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-6 [scrollbar-width:thin]">
           {OFFERS.map((o) => (
@@ -102,7 +134,7 @@ export default function Welcome({ onContinue }: { onContinue: () => void }) {
         </ul>
         <div className="flex justify-end border-t border-line px-6 py-4">
           <button type="button" autoFocus onClick={onContinue} className="btn btn-primary">
-            {OFFERS_COPY.cta}
+            {copy.cta}
           </button>
         </div>
       </div>

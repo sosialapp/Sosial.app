@@ -2,6 +2,7 @@ import { readSecret, updateSecret } from './db';
 import { info } from './logger';
 import { env } from './env';
 import { missingClientKeys } from './channelAuth';
+import { byoOAuthApp } from './oauthApp';
 
 /**
  * Google Business Profile publisher (local posts, per-location rows).
@@ -24,7 +25,7 @@ interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: Record<string, unknown> | null; status: string };
   post: { id: string; title: string; body: string };
   media: { storage_path: string; kind: string; mime_type: string | null; position: number }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: Record<string, unknown> | null };
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: Record<string, unknown> | null; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -35,7 +36,9 @@ const API_BI = 'https://mybusinessbusinessinformation.googleapis.com/v1';
 // Information host, posting there 404s. Separate console entry below.
 const API_POSTS = 'https://mybusiness.googleapis.com/v4';
 
-function clientCreds(): { id: string; secret: string } {
+async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ id: string; secret: string }> {
+  const byo = await byoOAuthApp(channel.oauth_app_id);
+  if (byo) return { id: byo.id, secret: byo.secret };
   const id = env('YT_CLIENT_ID') || env('GOOGLE_CLIENT_ID');
   const secret = env('YT_CLIENT_SECRET') || env('GOOGLE_CLIENT_SECRET');
   if (!id || !secret) {
@@ -72,7 +75,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   const refresh = await readSecret(b.secrets.refresh_secret_id);
   if (!refresh) throw new Error('Google session expired, reconnect Google Business Profile in Connect.');
-  const { id, secret } = clientCreds();
+  const { id, secret } = await clientCreds(b.channel);
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: refresh,

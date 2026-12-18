@@ -28,7 +28,18 @@ export interface Job {
     // phone push for a result: sent / failed / channel expired (p136, see src/pushResults.ts)
     | 'push_user'
     // weekly content bank auto-learn: best posts → style examples (p213)
-    | 'learn_bank';
+    | 'learn_bank'
+    // Posts view (p248): refresh the latest 50, delete any of them on the network
+    | 'sync_channel_posts'
+    | 'delete_channel_post'
+    // reserved by p248 for the DM and mentions phases
+    | 'send_private_reply'
+    | 'start_conversation'
+    | 'sync_mentions'
+    | 'zap_daily'
+    | 'zap_report'
+    | 'cleanup_payg_post'
+    | 'deliver_webhook';
   payload: Record<string, any>;
   status: string;
   run_at: string;
@@ -97,6 +108,19 @@ export function channelDailyRemaining(channelId: string, provider: string): Prom
 /** When the channel's 24h window next frees up (oldest send + 24h), or null. */
 export function channelDailyNextSlot(channelId: string): Promise<string | null> {
   return callRpc<string | null>('channel_daily_next_slot', { p_channel_id: channelId });
+}
+
+export interface PublishSlot {
+  allowed: boolean;
+  limit?: number;
+  remaining?: number;
+  reset_at?: string;
+  retry_after_seconds?: number;
+}
+
+/** Atomically reserve one slot in the channel's rolling hourly posting cap. */
+export function claimPublishSlot(targetId: string): Promise<PublishSlot> {
+  return callRpc<PublishSlot>('claim_publish_slot', { p_target_id: targetId });
 }
 
 /** Read one secret's plaintext (ids from get_publish_bundle). */

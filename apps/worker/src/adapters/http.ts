@@ -11,6 +11,13 @@ const QPS: Record<string, number> = {
   bluesky: 2,
   youtube: 2,
   linkedin: 2,
+  telegram: 10,
+  vk: 3,
+  wordpress: 2,
+  hashnode: 2,
+  devto: 2,
+  gmb: 2,
+  tiktok_business: 4,
 };
 
 const lastCall = new Map<string, number>();
@@ -48,6 +55,11 @@ export class RateLimited extends Error {
  *  same scopes, so only a new sign-in can fix it. */
 export class MissingScope extends Error {}
 
+/** The channel needs a step on the platform side (make the bot an admin,
+ *  turn on community messages...). The message is shown to the user as is;
+ *  sync.ts backs off for a while instead of failing every sweep. */
+export class SetupNeeded extends Error {}
+
 export interface HttpOpts {
   provider: string;
   method?: string;
@@ -56,6 +68,8 @@ export interface HttpOpts {
   url: string;
   /** Extra platform name for plain-language errors. */
   label?: string;
+  /** Optional response text parser (e.g. preserve large numeric ids as strings). */
+  parse?: (text: string) => any;
 }
 
 /** fetch JSON with retries; returns { status, data }. */
@@ -80,7 +94,7 @@ export async function httpJson<T = any>(opts: HttpOpts, attempts = 3): Promise<{
     let data: any = null;
     const text = await r.text().catch(() => '');
     try {
-      data = text ? JSON.parse(text) : null;
+      data = text ? (opts.parse ? opts.parse(text) : JSON.parse(text)) : null;
     } catch {
       data = { raw: text.slice(0, 200) };
     }

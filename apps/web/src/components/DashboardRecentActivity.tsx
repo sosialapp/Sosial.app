@@ -25,7 +25,14 @@ export default function DashboardRecentActivity({ items }: { items: RecentActivi
     : null;
   return (
     <>
-      <RecentPostsCarousel items={items} onOpen={(it) => setOpenId(it.id)} />
+      <RecentPostsCarousel
+        items={items}
+        onOpen={(it) => {
+          // A direct post lives on the network: open it there.
+          if (it.href) window.open(it.href, '_blank', 'noopener,noreferrer');
+          else if (!it.directLabel) setOpenId(it.id);
+        }}
+      />
       <PostPreviewDialog post={preview} onClose={() => setOpenId(null)} />
     </>
   );

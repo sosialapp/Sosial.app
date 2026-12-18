@@ -10,11 +10,14 @@ export interface ProviderInfo {
   limit: number;
   /** What the channel is best at, drives the composer's channel hints. */
   kind: 'social' | 'video' | 'professional' | 'visual';
+  /** Inbox and analytics only: never offered as a publishing destination. */
+  inboxOnly?: boolean;
 }
 
 export const PROVIDER_META: Record<ProviderKey, ProviderInfo> = {
   instagram: { label: 'Instagram', color: '#E1306C', glyph: 'IG', limit: 2200, kind: 'visual' },
   tiktok: { label: 'TikTok', color: '#111111', glyph: 'TT', limit: 2200, kind: 'video' },
+  tiktok_business: { label: 'TikTok Business', color: '#111111', glyph: 'TB', limit: 2200, kind: 'video', inboxOnly: true },
   x: { label: 'X', color: '#000000', glyph: 'X', limit: 280, kind: 'social' },
   facebook: { label: 'Facebook', color: '#1877F2', glyph: 'f', limit: 63206, kind: 'social' },
   youtube: { label: 'YouTube', color: '#FF0000', glyph: 'YT', limit: 5000, kind: 'video' },
@@ -46,7 +49,14 @@ export function providerMeta(p: string): ProviderInfo {
 }
 
 /** Every channel Sosial publishes to, in marketing order. */
-export const ALL_PROVIDERS = Object.keys(PROVIDER_META) as ProviderKey[];
+export const ALL_PROVIDERS = (Object.keys(PROVIDER_META) as ProviderKey[]).filter(
+  (p) => !PROVIDER_META[p].inboxOnly,
+);
+
+/** True when a provider can be selected as a post destination. */
+export function isPublishableProvider(provider: string): boolean {
+  return !PROVIDER_META[provider as ProviderKey]?.inboxOnly;
+}
 
 /**
  * Per-channel post formats (mobile parity, managed.ts POST_TYPE_OPTIONS).

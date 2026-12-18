@@ -83,8 +83,8 @@ interface ExchangeBody {
 }
 
 async function tiktok(b: ExchangeBody): Promise<Response> {
-  const key = Deno.env.get("TT_CLIENT_KEY") ?? "";
-  const secret = Deno.env.get("TT_CLIENT_SECRET") ?? "";
+  const key = b.client_id || Deno.env.get("TT_CLIENT_KEY") || "";
+  const secret = b.client_secret || Deno.env.get("TT_CLIENT_SECRET") || "";
   if (!key || !secret) return bad("TikTok is not configured yet.", 402);
   const r = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
     method: "POST",
@@ -151,9 +151,102 @@ async function tiktok(b: ExchangeBody): Promise<Response> {
   });
 }
 
+async function tiktokBusiness(b: ExchangeBody): Promise<Response> {
+  const id = b.client_id || Deno.env.get("TT_BUSINESS_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("TT_BUSINESS_CLIENT_SECRET") || "";
+  if (!id || !secret) return bad("TikTok Business is not configured yet.", 402);
+  const tr = await fetch("https://business-api.tiktok.com/open_api/v1.3/tt_user/oauth2/token/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: id,
+      client_secret: secret,
+      grant_type: "authorization_code",
+      auth_code: b.code,
+      redirect_uri: b.redirect_uri,
+    }),
+  });
+  const tj = await json(tr);
+  const td = (tj.data ?? {}) as Record<string, unknown>;
+  const access = str(td.access_token);
+  if (Number(tj.code) !== 0 || !access) {
+    return bad(
+      `TikTok Business refused the login (${str(tj.code) || tr.status}). ${str(tj.message).slice(0, 160)}`,
+      502,
+    );
+  }
+  let businessId = str(td.open_id);
+  let scope = str(td.scope);
+  try {
+    const ir = await fetch("https://business-api.tiktok.com/open_api/v1.3/tt_user/token_info/get/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ app_id: id, access_token: access }),
+    });
+    const ij = await json(ir);
+    if (Number(ij.code) === 0) {
+      const info = (ij.data ?? {}) as Record<string, unknown>;
+      if (str(info.creator_id)) businessId = str(info.creator_id);
+      if (str(info.scope)) scope = str(info.scope);
+    }
+  } catch { /* token response already carries open_id and scope */ }
+  if (!businessId) return bad("TikTok Business hid the account id, try again.", 502);
+
+  const scopes = scope.split(",").map((s) => s.trim()).filter(Boolean);
+  const fields = ["display_name", "profile_image"];
+  if (scopes.includes("user.info.username")) fields.push("username");
+  if (scopes.includes("user.info.profile")) fields.push("profile_deep_link", "bio_description", "is_verified");
+  if (scopes.includes("user.info.stats") || scopes.includes("user.insights")) {
+    fields.push("followers_count", "following_count", "total_likes", "videos_count");
+  }
+  if (scopes.includes("user.account.type")) fields.push("is_business_account", "has_advanced_access");
+
+  const readProfile = async (list: string[]): Promise<Record<string, unknown> | null> => {
+    try {
+      const qs = new URLSearchParams({ business_id: businessId, fields: JSON.stringify(list) });
+      const r = await fetch(
+        `https://business-api.tiktok.com/open_api/v1.3/business/get/?${qs.toString()}`,
+        { headers: { "Access-Token": access } },
+      );
+      const j = await json(r);
+      if (Number(j.code) !== 0) return null;
+      return (j.data ?? {}) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+  const profile = (await readProfile(fields)) ?? (await readProfile(["display_name", "profile_image"])) ?? {};
+  const username = str(profile.username);
+  const displayName = str(profile.display_name);
+  const avatar = str(profile.profile_image);
+
+  return ok({
+    access_token: access,
+    refresh_token: str(td.refresh_token) || undefined,
+    expires_at: iso(Date.now() + Number(td.expires_in ?? 86400) * 1000),
+    ...(Number(td.refresh_token_expires_in) > 0
+      ? { refresh_expires_at: iso(Date.now() + Number(td.refresh_token_expires_in) * 1000) }
+      : {}),
+    external_id: businessId,
+    display_name: username ? `@${username}` : displayName || undefined,
+    handle: username || undefined,
+    metadata: {
+      avatar,
+      tiktokBusiness: true,
+      businessId,
+      username,
+      displayName,
+      ttScopes: scopes,
+      isBusinessAccount: profile.is_business_account,
+      hasAdvancedAccess: profile.has_advanced_access,
+      profileDeepLink: str(profile.profile_deep_link),
+    },
+  });
+}
+
 async function instagram(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("IG_APP_ID") ?? "";
-  const secret = Deno.env.get("IG_APP_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("IG_APP_ID") || "";
+  const secret = b.client_secret || Deno.env.get("IG_APP_SECRET") || "";
   if (!id || !secret) return bad("Instagram is not configured yet.", 402);
   const r1 = await fetch("https://api.instagram.com/oauth/access_token", {
     method: "POST",
@@ -256,8 +349,8 @@ async function fbEdge(url: string, strict = false): Promise<Record<string, unkno
 }
 
 async function facebook(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("META_APP_ID") ?? "";
-  const secret = Deno.env.get("META_APP_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("META_APP_ID") || "";
+  const secret = b.client_secret || Deno.env.get("META_APP_SECRET") || "";
   if (!id || !secret) return bad("Facebook is not configured yet.", 402);
   const G = "https://graph.facebook.com/v21.0";
   const r1 = await fetch(
@@ -366,19 +459,23 @@ async function facebook(b: ExchangeBody): Promise<Response> {
 }
 
 async function xAuth(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("X_CLIENT_ID") ?? "";
+  const id = b.client_id || Deno.env.get("X_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("X_CLIENT_SECRET") || "";
   if (!id) return bad("X is not configured yet.", 402);
   if (!b.verifier) return bad("X login was interrupted, try connecting again.", 400);
+  const tokenForm: Record<string, string> = {
+    code: b.code,
+    grant_type: "authorization_code",
+    redirect_uri: b.redirect_uri,
+    code_verifier: b.verifier,
+  };
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
+  if (secret) headers.Authorization = `Basic ${btoa(`${id}:${secret}`)}`;
+  else tokenForm.client_id = id;
   const r = await fetch("https://api.x.com/2/oauth2/token", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form({
-      client_id: id,
-      code: b.code,
-      grant_type: "authorization_code",
-      redirect_uri: b.redirect_uri,
-      code_verifier: b.verifier,
-    }),
+    headers,
+    body: form(tokenForm),
   });
   const j = await json(r);
   const access = str(j.access_token);
@@ -415,8 +512,8 @@ async function xAuth(b: ExchangeBody): Promise<Response> {
 }
 
 async function youtube(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("YT_CLIENT_ID") ?? "";
-  const secret = Deno.env.get("YT_CLIENT_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("YT_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("YT_CLIENT_SECRET") || "";
   if (!id || !secret) return bad("YouTube is not configured yet.", 402);
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -465,8 +562,8 @@ async function youtube(b: ExchangeBody): Promise<Response> {
 }
 
 async function linkedin(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("LI_CLIENT_ID") ?? "";
-  const secret = Deno.env.get("LI_CLIENT_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("LI_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("LI_CLIENT_SECRET") || "";
   if (!id || !secret) return bad("LinkedIn is not configured yet.", 402);
   const r = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
     method: "POST",
@@ -603,8 +700,8 @@ async function bluesky(b: ExchangeBody): Promise<Response> {
 }
 
 async function threads(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("THREADS_APP_ID") ?? "";
-  const secret = Deno.env.get("THREADS_APP_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("THREADS_APP_ID") || "";
+  const secret = b.client_secret || Deno.env.get("THREADS_APP_SECRET") || "";
   if (!id || !secret) return bad("Threads is not configured yet.", 402);
   const API = "https://graph.threads.net";
   const r1 = await fetch(`${API}/oauth/access_token`, {
@@ -725,8 +822,8 @@ async function mastodon(b: ExchangeBody): Promise<Response> {
 }
 
 async function pinterest(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("PIN_CLIENT_ID") ?? "";
-  const secret = Deno.env.get("PIN_CLIENT_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("PIN_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("PIN_CLIENT_SECRET") || "";
   if (!id || !secret) return bad("Pinterest is not configured yet.", 402);
   const r = await fetch("https://api.pinterest.com/v5/oauth/token", {
     method: "POST",
@@ -780,8 +877,8 @@ async function gmbList(access: string, url: string): Promise<Record<string, unkn
 }
 
 async function gmb(b: ExchangeBody): Promise<Response> {
-  const id = Deno.env.get("YT_CLIENT_ID") ?? Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
-  const secret = Deno.env.get("YT_CLIENT_SECRET") ?? Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
+  const id = b.client_id || Deno.env.get("YT_CLIENT_ID") || Deno.env.get("GOOGLE_CLIENT_ID") || "";
+  const secret = b.client_secret || Deno.env.get("YT_CLIENT_SECRET") || Deno.env.get("GOOGLE_CLIENT_SECRET") || "";
   if (!id || !secret) return bad("Google Business is not configured yet.", 402);
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -858,13 +955,17 @@ serve(async (req: Request): Promise<Response> => {
 
   const authHeader = req.headers.get("Authorization") ?? "";
   if (!authHeader.toLowerCase().startsWith("bearer ")) return bad("Sign in first.", 401);
-  try {
-    const me = await fetch(`${supaUrl}/auth/v1/user`, {
-      headers: { Authorization: authHeader, apikey: anonKey },
-    });
-    if (!me.ok) return bad("Sign in first.", 401);
-  } catch {
-    return bad("Sign in first.", 401);
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const internal = !!serviceKey && authHeader === `Bearer ${serviceKey}`;
+  if (!internal) {
+    try {
+      const me = await fetch(`${supaUrl}/auth/v1/user`, {
+        headers: { Authorization: authHeader, apikey: anonKey },
+      });
+      if (!me.ok) return bad("Sign in first.", 401);
+    } catch {
+      return bad("Sign in first.", 401);
+    }
   }
 
   let body: Record<string, unknown>;
@@ -910,6 +1011,9 @@ async function exchange(provider: string, b: ExchangeBody): Promise<Response> {
       case "tiktok":
         if (!b.code || !b.redirect_uri) return bad("code and redirect_uri required.", 400);
         return await tiktok(b);
+      case "tiktok_business":
+        if (!b.code || !b.redirect_uri) return bad("code and redirect_uri required.", 400);
+        return await tiktokBusiness(b);
       case "instagram":
         if (!b.code || !b.redirect_uri) return bad("code and redirect_uri required.", 400);
         return await instagram(b);

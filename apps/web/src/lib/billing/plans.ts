@@ -78,7 +78,7 @@ export const GiB = 1024 ** 3;
 export const PLANS: Record<PlanKey, PlanDef> = {
   free: {
     key: 'free',
-    automate: ['Keyword auto-replies: 2 rules, 100 replies a day, sent after 5 minutes', MCP_LINE, IMPORT_LINE],
+    automate: ['Keyword auto-replies: 2 rules, 100 replies a day, sent after 30 seconds', MCP_LINE, IMPORT_LINE],
     label: 'Free',
     blurb: 'Plan, create and publish your first posts.',
     badge: 'For getting started',
@@ -297,8 +297,12 @@ export function limitsFor(plan: PlanKey): PlanLimits {
  *  working; only new connects are gated. */
 export const PAID_ONLY_PROVIDERS: string[] = ['x'];
 
+/** Providers limited to the lifetime Ultimate plan (TikTok Business API). */
+export const ULTIMATE_ONLY_PROVIDERS: string[] = ['tiktok_business'];
+
 /** Whether a plan may start a new connection to a provider. */
 export function canConnectProvider(plan: PlanKey, provider: string): boolean {
+  if (ULTIMATE_ONLY_PROVIDERS.includes(provider)) return plan === 'ultimate';
   if (plan !== 'free') return true;
   return !PAID_ONLY_PROVIDERS.includes(provider);
 }

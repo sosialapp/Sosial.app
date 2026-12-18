@@ -49,7 +49,7 @@ export function publicPageMetadata(data: PublicPage): Metadata {
   const ogTitle = share.title || form?.title.trim() || name;
   const ogDesc = share.desc || form?.subtitle.trim().slice(0, 160) || about;
   return {
-    // Absolute: the root layout's '%s · Sosial' template would add a second Sosial.
+    // Absolute: the root layout's '%s | Sosial' template would add a second Sosial.
     title: { absolute: `${name} | Sosial: All links in 1` },
     description: about || (form ? ogDesc || `${name}` : `${name}'s links`),
     alternates: { canonical: `${SITE_URL}${path}` },

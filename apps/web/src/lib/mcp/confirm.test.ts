@@ -80,6 +80,15 @@ describe('mcpConfirmGuard (MCP key, token mode)', () => {
     expect(second.required).toBe(false);
   });
 
+  it('executes when the second call carries confirm among its args (real MCP calls do)', async () => {
+    const db = fakeDb();
+    const guard = mcpConfirmGuard(db as never, WS, KEY);
+    const first = await guard.check('delete_post', { post_id: 'p1' }, () => 'Delete', true, undefined);
+    const args2 = { post_id: 'p1', confirm: first.token };
+    const second = await guard.check('delete_post', args2, () => 'Delete', true, first.token);
+    expect(second.required).toBe(false);
+  });
+
   it('rejects a reused (single-use) token', async () => {
     const db = fakeDb();
     const guard = mcpConfirmGuard(db as never, WS, KEY);

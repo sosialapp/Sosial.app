@@ -69,9 +69,10 @@ export default async function AnalyticsPage() {
     // publish, Sosial's own are already in post_stats. Empty before p120.
     sb
       .from('channel_posts')
-      .select('id, channel_id, provider, url, body, posted_at, likes, comments, shares, saves, clicks, views')
+      .select('id, channel_id, provider, url, body, thumbnail, posted_at, likes, comments, shares, saves, clicks, views')
       .eq('workspace_id', ctx.workspace.id)
       .is('post_target_id', null)
+      .is('deleted_at', null) // deleted on the network (p248)
       .order('posted_at', { ascending: false })
       .limit(3000)
       .then((r) => (r.error ? [] : (r.data ?? []))),

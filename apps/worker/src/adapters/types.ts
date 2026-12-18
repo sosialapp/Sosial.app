@@ -16,6 +16,8 @@ export interface Account {
   /** connected_channels.id */
   id: string;
   workspaceId: string;
+  /** True when the channel belongs to the hidden API PAYG workspace. */
+  payg?: boolean;
   provider: string;
   /** platform-scoped account id (threads user id, page id, DID, …) */
   externalId: string;
@@ -60,6 +62,10 @@ export interface NormalizedComment {
   isOwn?: boolean;
   /** Star rating 1-5 when the comment is a review (Google Business); absent otherwise. */
   rating?: number | null;
+  /** Platform id of the author, for DMing them later (p251). */
+  authorExternalId?: string | null;
+  /** Hidden on the platform (TikTok Business reports comment visibility). */
+  hidden?: boolean;
 }
 
 /**
@@ -102,6 +108,39 @@ export interface SendResult {
   sentAt: string;
 }
 
+/** A DM sent outside an existing thread (p251). `conversation` is filled
+ *  when the platform names the thread at send time; otherwise the next
+ *  inbox sweep finds it. */
+export interface DirectResult extends SendResult {
+  conversation?: {
+    externalId: string;
+    participantExternalId?: string | null;
+    participantName: string;
+    participantAvatar?: string | null;
+  } | null;
+}
+
+/** A post elsewhere that mentions or tags the account (p251). */
+export interface MentionItem extends NormalizedComment {
+  /** The post that carries the mention (its thread in the inbox). */
+  postId: string;
+  url?: string | null;
+}
+
+export interface MentionPage {
+  items: MentionItem[];
+  /** Newest id or time seen; the next read starts after it. */
+  newestId: string | null;
+}
+
+/** The comment a private reply answers. */
+export interface CommentRef {
+  externalId: string;
+  /** Platform id of the comment's author, when the sweep stored it. */
+  authorExternalId?: string | null;
+  authorName?: string | null;
+}
+
 export interface Capabilities {
   inbox: boolean;
   comments: boolean;
@@ -128,5 +167,23 @@ export interface InboxAdapter {
   /** Replies newer than `sinceId`, account-wide, in one read (X mentions).
    *  Replaces the per-thread reads where a platform bills every post read. */
   listNewReplies?(account: Account, sinceId: string | null): Promise<NewReplies>;
-  replyToComment(account: Account, commentId: string, content: { text: string }): Promise<SendResult>;
+  replyToComment(account: Account, commentId: string, content: { text: string }, postId?: string | null): Promise<SendResult>;
+  /** Hide or unhide a comment on the platform when the provider supports it. */
+  setCommentHidden?(account: Account, commentId: string, hide: boolean, postId?: string | null): Promise<void>;
+  /** Checks (and where it can, does) the platform-side setup before a sweep:
+   *  webhook registration, admin rights. Returns metadata to merge into the
+   *  channel row, or null. Throws SetupNeeded with a plain-language step. */
+  prepare?(account: Account, kind: 'inbox' | 'comments'): Promise<Record<string, unknown> | null>;
+  /** Set when the platform API cannot write replies (read-only comments). */
+  replyUnavailable?: string;
+  /** DM the person who wrote a comment (Meta calls it a private reply). */
+  messageCommenter?(account: Account, comment: CommentRef, content: { text: string }): Promise<DirectResult>;
+  /** Start a DM with someone by handle or platform id. */
+  startConversation?(account: Account, recipient: string, content: { text: string }): Promise<DirectResult>;
+  /** Plain reason when the platform lets a business answer DMs but never start one. */
+  startUnavailable?: string;
+  /** Posts that mention or tag the account, newer than `sinceId` (p251). */
+  listMentions?(account: Account, sinceId: string | null): Promise<MentionPage>;
+  /** Set when Sosial can show mentions but not answer them. */
+  mentionReplyUnavailable?: string;
 }

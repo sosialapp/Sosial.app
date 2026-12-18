@@ -36,10 +36,23 @@ describe('assertMediaAllowed', () => {
     ).rejects.toThrow(/10 MB/);
   });
 
-  it('rejects a video over 1 GB for non-YouTube providers', async () => {
+  it('uses the Zernio-style per-platform video ceilings', async () => {
+    const MB = 1024 * 1024;
     await expect(
-      assertMediaAllowed('x', [{ kind: 'video', byte_size: GB + 1 }], noHead),
-    ).rejects.toThrow(/1 GB/);
+      assertMediaAllowed('x', [{ kind: 'video', byte_size: 512 * MB + 1 }], noHead),
+    ).rejects.toThrow(/512 MB/);
+    await expect(
+      assertMediaAllowed('facebook', [{ kind: 'video', byte_size: 3 * GB }], noHead),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertMediaAllowed('facebook', [{ kind: 'video', byte_size: 4 * GB + 1 }], noHead),
+    ).rejects.toThrow(/4 GB/);
+    await expect(
+      assertMediaAllowed('instagram', [{ kind: 'video', byte_size: 301 * MB }], noHead),
+    ).rejects.toThrow(/300 MB/);
+    await expect(
+      assertMediaAllowed('linkedin', [{ kind: 'video', byte_size: 5 * GB }], noHead),
+    ).resolves.toBeUndefined();
   });
 
   it('allows a 5 GB video for youtube but not tiktok', async () => {

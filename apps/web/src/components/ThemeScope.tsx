@@ -37,7 +37,7 @@ export default function ThemeScope({
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    ref.current?.classList.toggle(THEME_CLASS, resolveTheme(defaultDark || undefined));
+    ref.current?.classList.toggle(THEME_CLASS, resolveTheme(defaultDark));
   }, [defaultDark]);
 
   return (

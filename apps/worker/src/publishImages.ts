@@ -25,6 +25,9 @@ export const IG_MAX_RATIO = 1.91;
 export const IG_MAX_WIDTH = 1080;
 /** 4:5 at 1080 wide is 1350 tall. */
 export const IG_MAX_HEIGHT = 1350;
+/** Instagram stories use a 9:16 frame, cap the long side at 1920. */
+export const IG_STORY_MAX_WIDTH = 1080;
+export const IG_STORY_MAX_HEIGHT = 1920;
 /** Instagram's hard floor, per its media specs. */
 export const IG_MIN_WIDTH = 320;
 /** Instagram feed images are capped at 8 MB. */
@@ -80,37 +83,31 @@ function orientedSize(meta: sharp.Metadata): { w: number; h: number } {
   return swap ? { w: h, h: w } : { w, h };
 }
 
-function isJpeg(image: PublishImage): boolean {
-  const mime = String(image.mime_type ?? '').toLowerCase();
-  if (mime === 'image/jpeg' || mime === 'image/jpg') return true;
-  if (mime) return false;
-  return /\.jpe?g(\?|$)/i.test(image.storage_path);
+/** Scale a story image to fit inside 1080x1920 without cropping. */
+export function instagramStoryTarget(w: number, h: number): { width: number; height: number } {
+  if (!w || !h) return { width: Math.max(1, w), height: Math.max(1, h) };
+  const scale = Math.min(1, IG_STORY_MAX_WIDTH / w, IG_STORY_MAX_HEIGHT / h);
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+  };
 }
 
-/**
- * A public URL Instagram will accept for one feed image. Returns the original
- * signed URL untouched when it already fits; otherwise crops, re-encodes and
- * uploads a scratch JPEG. Callers delete `scratchKey` after publishing.
- */
-export async function instagramFeedImage(image: PublishImage): Promise<HostedImage> {
+async function instagramJpeg(
+  image: PublishImage,
+  target: { width: number; height: number },
+  fit: 'cover' | 'inside',
+): Promise<HostedImage> {
   const original = await storageSign('post-media', image.storage_path, 3600);
   const buf = await storageDownload(original);
-  const meta = await sharp(buf, { failOn: 'none' }).metadata();
-  const { w, h } = orientedSize(meta);
-  if (!w || !h) return { url: original, converted: false };
-
-  const target = instagramTarget(w, h);
-  const smallEnough = buf.length <= IG_MAX_BYTES;
-  if (!target.changed && isJpeg(image) && smallEnough) {
-    return { url: original, converted: false };
-  }
   if (!r2Configured()) {
     throw new Error('Instagram image needs converting but the worker has no media store configured, reconnect storage and retry.');
   }
-
+  const meta = await sharp(buf, { failOn: 'none' }).metadata();
+  const { w, h } = orientedSize(meta);
   const jpg = await sharp(buf, { failOn: 'none' })
     .rotate()
-    .resize({ width: target.width, height: target.height, fit: 'cover', position: 'centre' })
+    .resize({ width: target.width, height: target.height, fit, position: 'centre', withoutEnlargement: true })
     .flatten({ background: '#ffffff' })
     .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer();
@@ -118,6 +115,32 @@ export async function instagramFeedImage(image: PublishImage): Promise<HostedIma
   await r2PutObject(objectKey, jpg, 'image/jpeg');
   info(`instagram: image ${w}x${h} -> ${target.width}x${target.height}, ${jpg.length}b`);
   return { url: await r2GetUrl(objectKey, 3600), scratchKey: objectKey, converted: true };
+}
+
+/**
+ * A public URL Instagram will accept for one feed image. Always re-encodes to
+ * a JPEG, because Instagram rejects PNG, WebP, HEIC, GIF and other formats
+ * with "image format is not supported". Callers delete `scratchKey` once the
+ * publish finishes.
+ */
+export async function instagramFeedImage(image: PublishImage): Promise<HostedImage> {
+  const original = await storageSign('post-media', image.storage_path, 3600);
+  const buf = await storageDownload(original);
+  const meta = await sharp(buf, { failOn: 'none' }).metadata();
+  const { w, h } = orientedSize(meta);
+  if (!w || !h) return { url: original, converted: false };
+  const target = instagramTarget(w, h);
+  return instagramJpeg(image, target, 'cover');
+}
+
+/** Same JPEG guarantee for story images; keeps the aspect ratio and only caps size. */
+export async function instagramStoryImage(image: PublishImage): Promise<HostedImage> {
+  const original = await storageSign('post-media', image.storage_path, 3600);
+  const buf = await storageDownload(original);
+  const meta = await sharp(buf, { failOn: 'none' }).metadata();
+  const { w, h } = orientedSize(meta);
+  if (!w || !h) return { url: original, converted: false };
+  return instagramJpeg(image, instagramStoryTarget(w, h), 'inside');
 }
 
 /** Best-effort cleanup of converted images after the network has them. */

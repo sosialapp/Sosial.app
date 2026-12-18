@@ -1,6 +1,8 @@
 import { readSecret } from './db';
 import { storageDownload, storageSign } from './rest';
 import { info } from './logger';
+import { planMentions, resolveVkMention, type FetchLike } from './mentions';
+import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 
 /**
  * VK publisher (community access key, wall.post as the community).
@@ -95,8 +97,8 @@ async function uploadWallPhoto(
   return `photo${photo.owner_id}_${photo.id}`;
 }
 
-export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
-  const b = bundle;
+export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
+  let b = bundle;
   const gid = groupId(b.channel.external_id);
   if (!b.secrets.access_secret_id) {
     throw new Error('VK access key is missing, reconnect the channel in Connect.');
@@ -104,6 +106,22 @@ export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: strin
   const token = await readSecret(b.secrets.access_secret_id);
   if (!token) {
     throw new Error('VK access key is missing, reconnect the channel in Connect.');
+  }
+
+  // Tagged people as `[idN|Name]` / `[clubN|Name]` (VK links those);
+  // names VK cannot find stay plain `@name` text.
+  let tagResult: TagResult | undefined;
+  const tags = tagsOf(b);
+  if (tags.length) {
+    const plan = planMentions('vk', tags);
+    const rendered: Record<string, string> = {};
+    for (const t of plan.tags) {
+      if (t.kind !== 'link') continue;
+      const m = await resolveVkMention(t.handle, token, fetch as unknown as FetchLike, V);
+      if (m) rendered[t.handle.toLowerCase()] = m;
+    }
+    b = withMentionText(b, plan, rendered);
+    tagResult = tagResultOf(plan, new Set(Object.keys(rendered)));
   }
 
   const text = (b.target.caption ?? b.post.body ?? '').trim();
@@ -133,7 +151,7 @@ export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: strin
   const postId = posted.response?.post_id;
   if (!postId) throw new Error('VK publish failed.');
   info('vk wall post published', { target: b.target.id, post: postId });
-  return { remoteId: String(postId), remoteUrl: `https://vk.com/wall-${gid}_${postId}` };
+  return { remoteId: String(postId), remoteUrl: `https://vk.com/wall-${gid}_${postId}`, tagResult };
 }
 
 /** Connect-time validation: groups.getById proves the key and names the community. */

@@ -7,9 +7,11 @@
  */
 import { leasedRefresh } from './tokenLease';
 import { readSecret, updateSecret } from './db';
-import { storageSign, storageDownload } from './rest';
+import { storageSign, storageDownload, storageStream, storageHeadSize } from './rest';
+import { VIDEO_PLATFORM_MAX_BYTES } from './mediaLimits';
 import { env } from './env';
 import { info } from './logger';
+import { byoOAuthApp } from './oauthApp';
 
 /**
  * Host for pins, boards, media and pin analytics. Apps on Pinterest's Trial
@@ -44,7 +46,7 @@ const MAX_IMAGES = 4;
 const MAX_TITLE = 100;
 const MAX_DESC = 800;
 const MAX_BYTES = 10 * 1024 * 1024; // images must stay under 10 MB
-const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BYTES = VIDEO_PLATFORM_MAX_BYTES.pinterest;
 /** Media poll ceiling: the Pin create happens once at the end, so a retry
  *  re-uploads but never double-posts. */
 const MEDIA_POLL_MS = 3 * 60 * 1000;
@@ -52,8 +54,8 @@ const MEDIA_POLL_MS = 3 * 60 * 1000;
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: any; status: string };
   post: { id: string; title: string; body: string };
-  media: { storage_path: string; kind: string; mime_type: string | null; position: number }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: any };
+  media: { storage_path: string; kind: string; mime_type: string | null; byte_size?: number | null; position: number }[];
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: any; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -69,8 +71,10 @@ function perr(j: any, status: number, fallback: string): string {
   return `${base} (${status})`;
 }
 
-/** Same Pinterest app credentials the app ships as EXPO_PUBLIC_PIN_*. */
-function clientCreds(): { id: string; secret: string } {
+/** Pinterest app credentials: BYO app when the channel has one, else Sosial's. */
+async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ id: string; secret: string }> {
+  const byo = await byoOAuthApp(channel.oauth_app_id);
+  if (byo) return { id: byo.id, secret: byo.secret };
   const id = env('PIN_CLIENT_ID') || env('PINTEREST_CLIENT_ID');
   const secret = env('PIN_CLIENT_SECRET') || env('PINTEREST_CLIENT_SECRET');
   if (!id || !secret) {
@@ -119,7 +123,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
     if (!refresh) throw new Error('Pinterest session expired, toggle cloud publishing off and on in Connect to refresh.');
-    const { id, secret } = clientCreds();
+    const { id, secret } = await clientCreds(b.channel);
     const r = await fetch(PIN_TOKEN_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -182,7 +186,7 @@ export function s3Reason(xml: string): string {
   return [code, msg].filter(Boolean).join(': ').slice(0, 160);
 }
 
-async function createImagePin(boardId: string, token: string, title: string, description: string, buf: Buffer, mime: string, tag: string): Promise<string> {
+async function createImagePin(boardId: string, token: string, title: string, description: string, buf: Buffer, mime: string, tag: string, link?: string): Promise<string> {
   if (buf.byteLength > MAX_BYTES) {
     throw new Error(`${tag}: over Pinterest’s 10 MB limit.`);
   }
@@ -191,6 +195,7 @@ async function createImagePin(boardId: string, token: string, title: string, des
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       board_id: boardId,
+      ...(link ? { link } : {}),
       title: fit(title, MAX_TITLE),
       description: fit(description, MAX_DESC),
       media_source: {
@@ -206,7 +211,20 @@ async function createImagePin(boardId: string, token: string, title: string, des
 }
 
 /** Exported for tests. */
-export async function createVideoPin(boardId: string, token: string, title: string, description: string, buf: Buffer, mime: string): Promise<string> {
+export async function createVideoPin(
+  boardId: string,
+  token: string,
+  title: string,
+  description: string,
+  buf: Buffer | null,
+  mime: string,
+  extras: { link?: string; coverImageUrl?: string; coverKeyFrameTime?: number } = {},
+  stream?: { open: () => Promise<ReadableStream<Uint8Array> | null>; byteSize: number },
+): Promise<string> {
+  if (stream && stream.byteSize > MAX_VIDEO_BYTES) {
+    throw new Error(`Video: over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB, trim or compress it.`);
+  }
+  if (!stream && !buf) throw new Error('Video: no bytes to upload.');
   const h = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   // 1. register the upload
   const reg: any = await (
@@ -224,12 +242,61 @@ export async function createVideoPin(boardId: string, token: string, title: stri
   }
   // 2. Upload the bytes. upload_url is an S3 POST policy: the signed
   // upload_parameters only validate as fields of a multipart POST (a PUT
-  // gets 400), and the file must be the last field.
-  const form = new FormData();
-  for (const [k, v] of Object.entries(params)) form.append(k, String(v));
+  // gets 400), and the file must be the last field. For stored videos build
+  // the multipart body as a stream so a multi-GB file never loads in memory.
   const ext = mime === 'video/quicktime' ? 'mov' : 'mp4';
-  form.append('file', new Blob([new Uint8Array(buf) as unknown as BlobPart], { type: mime }), `video.${ext}`);
-  const up = await fetch(uploadUrl, { method: 'POST', body: form });
+  let up: Response;
+  if (stream) {
+    const boundary = `----sosial${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+    const fields = Object.entries(params)
+      .map(([k, v]) => `--${boundary}\r\nContent-Disposition: form-data; name="${k.replace(/["\r\n]/g, '')}"\r\n\r\n${String(v)}\r\n`)
+      .join('');
+    const prefix = Buffer.from(
+      `${fields}--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="video.${ext}"\r\nContent-Type: ${mime}\r\n\r\n`,
+      'utf8',
+    );
+    const suffix = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+    const total = prefix.byteLength + stream.byteSize + suffix.byteLength;
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          controller.enqueue(prefix);
+          const reader = (await stream.open())?.getReader();
+          if (!reader) {
+            controller.error(new Error('Video vanished from storage mid-upload.'));
+            return;
+          }
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength) controller.enqueue(value);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          controller.enqueue(suffix);
+          controller.close();
+        } catch (e) {
+          controller.error(e);
+        }
+      },
+    });
+    up = await fetch(uploadUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': String(total),
+      },
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+  } else {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(params)) form.append(k, String(v));
+    form.append('file', new Blob([new Uint8Array(buf!) as unknown as BlobPart], { type: mime }), `video.${ext}`);
+    up = await fetch(uploadUrl, { method: 'POST', body: form });
+  }
   if (!up.ok) {
     const why = s3Reason(await up.text().catch(() => ''));
     throw new Error(`Video: bytes rejected (${up.status}${why ? `, ${why}` : ''}).`);
@@ -258,12 +325,19 @@ export async function createVideoPin(boardId: string, token: string, title: stri
     headers: h,
     body: JSON.stringify({
       board_id: boardId,
+      ...(extras.link ? { link: extras.link } : {}),
       title: fit(title, MAX_TITLE),
       description: fit(description, MAX_DESC),
       // Pinterest refuses a video Pin without a cover (400 "Please provide
-      // either cover_image_url or ... cover_image_key_frame_time"). Use an
-      // early frame of the video itself: no extra upload, never black frame 0.
-      media_source: { source_type: 'video_id', media_id: mediaId, cover_image_key_frame_time: 1 },
+      // either cover_image_url or ... cover_image_key_frame_time"). Use a
+      // caller-supplied cover when given, else an early frame of the video.
+      media_source: {
+        source_type: 'video_id',
+        media_id: mediaId,
+        ...(extras.coverImageUrl
+          ? { cover_image_url: extras.coverImageUrl }
+          : { cover_image_key_frame_time: extras.coverKeyFrameTime ?? 1 }),
+      },
     }),
   });
   const j: any = await r.json().catch(() => ({}));
@@ -289,12 +363,17 @@ export async function publishPinterestTarget(bundle: Bundle): Promise<{ remoteId
 
 async function publishPinterestTargetOnce(bundle: Bundle, force: boolean): Promise<{ remoteId: string; remoteUrl: string }> {
   const b = bundle as Bundle;
-  const boardId = String(b.channel.metadata?.pinBoardId ?? '').trim();
+  const o = (b.target.options ?? {}) as Record<string, unknown>;
+  const boardId = String(o.pinBoardId ?? b.channel.metadata?.pinBoardId ?? '').trim();
   if (!boardId) throw new Error('Pick a Pinterest board in Connect first.');
   const token = pinContentToken(await ensureToken(b, force));
 
   const caption = (b.target.caption ?? b.post.body ?? '').trim();
   const firstLine = caption.split('\n')[0];
+  const titleOverride = typeof o.pinTitle === 'string' ? o.pinTitle.trim() : '';
+  const link = typeof o.pinLink === 'string' && /^https?:\/\//i.test(o.pinLink.trim()) ? o.pinLink.trim() : undefined;
+  const coverImageUrl = typeof o.pinCoverImageUrl === 'string' && /^https?:\/\//i.test(o.pinCoverImageUrl.trim()) ? o.pinCoverImageUrl.trim() : undefined;
+  const coverFrame = typeof o.pinCoverKeyFrameTime === 'number' && Number.isFinite(o.pinCoverKeyFrameTime) ? Math.max(0, o.pinCoverKeyFrameTime) : undefined;
   const images = (b.media ?? [])
     .filter((m) => m.kind === 'image')
     .sort((a, z) => a.position - z.position)
@@ -307,26 +386,35 @@ async function publishPinterestTargetOnce(bundle: Bundle, force: boolean): Promi
   }
   const ids: string[] = [];
   if (video) {
-    let raw: Buffer;
-    try {
-      raw = await storageDownload(await storageSign('post-media', video.storage_path), MAX_VIDEO_BYTES);
-    } catch (e: any) {
-      throw new Error(`Video: download failed, ${e?.message ?? 'storage error'}`);
+    let byteSize = Number(video.byte_size ?? 0);
+    if (!byteSize) {
+      const head = await storageHeadSize('post-media', video.storage_path).catch(() => null);
+      if (!head) throw new Error('Video: could not read its size from storage.');
+      byteSize = head;
     }
-    ids.push(await createVideoPin(boardId, token, firstLine || 'Sosial video', caption, raw, videoMime(video.storage_path, video.mime_type)));
+    ids.push(await createVideoPin(
+      boardId, token, titleOverride || firstLine || 'Sosial video', caption, null,
+      videoMime(video.storage_path, video.mime_type),
+      { link, coverImageUrl, coverKeyFrameTime: coverFrame },
+      {
+        byteSize,
+        open: async () => (await storageStream('post-media', video.storage_path))?.body ?? null,
+      },
+    ));
   }
   for (let i = 0; i < images.length; i++) {
     const m = images[i];
-    const title = images.length > 1 && firstLine
-      ? `${firstLine} (${i + 1}/${images.length})`
-      : firstLine || 'Sosial Pin';
+    const baseTitle = titleOverride || firstLine;
+    const title = images.length > 1 && baseTitle
+      ? `${baseTitle} (${i + 1}/${images.length})`
+      : baseTitle || 'Sosial Pin';
     let raw: Buffer;
     try {
       raw = await storageDownload(await storageSign('post-media', m.storage_path));
     } catch (e: any) {
       throw new Error(`Photo ${i + 1}/${images.length}: download failed, ${e?.message ?? 'storage error'}`);
     }
-    ids.push(await createImagePin(boardId, token, title, caption, raw, imageMime(m.storage_path, m.mime_type), `Photo ${i + 1}/${images.length}`));
+    ids.push(await createImagePin(boardId, token, title, caption, raw, imageMime(m.storage_path, m.mime_type), `Photo ${i + 1}/${images.length}`, link));
   }
   const first = ids[0] ?? '';
   info(`pinterest target ${b.target.id}: PINS x${ids.length}`);

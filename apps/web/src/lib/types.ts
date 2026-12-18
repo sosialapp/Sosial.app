@@ -3,6 +3,7 @@ export type ProviderKey =
   | 'instagram'
   | 'threads'
   | 'tiktok'
+  | 'tiktok_business'
   | 'x'
   | 'bluesky'
   | 'linkedin'
@@ -36,7 +37,7 @@ export type TargetStatus =
   | 'failed'
   | 'skipped';
 
-export type ChannelStatus = 'connected' | 'expired' | 'revoked' | 'error';
+export type ChannelStatus = 'connected' | 'expired' | 'revoked' | 'error' | 'inactive';
 
 export interface ConnectedChannel {
   id: string;

@@ -35,15 +35,19 @@ serve(async (req: Request): Promise<Response> => {
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
     return Response.json({ error: "Sign in first." }, { status: 401, headers: CORS });
   }
-  try {
-    const me = await fetch(`${supaUrl}/auth/v1/user`, {
-      headers: { Authorization: authHeader, apikey: anonKey },
-    });
-    if (!me.ok) {
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const internal = !!serviceKey && authHeader === `Bearer ${serviceKey}`;
+  if (!internal) {
+    try {
+      const me = await fetch(`${supaUrl}/auth/v1/user`, {
+        headers: { Authorization: authHeader, apikey: anonKey },
+      });
+      if (!me.ok) {
+        return Response.json({ error: "Sign in first." }, { status: 401, headers: CORS });
+      }
+    } catch {
       return Response.json({ error: "Sign in first." }, { status: 401, headers: CORS });
     }
-  } catch {
-    return Response.json({ error: "Sign in first." }, { status: 401, headers: CORS });
   }
 
   const get = (k: string): string => Deno.env.get(k) ?? "";
@@ -52,6 +56,9 @@ serve(async (req: Request): Promise<Response> => {
     if (value) out[provider] = { ...(out[provider] ?? {}), [field]: value };
   };
   put("tiktok", "client_key", get("TT_CLIENT_KEY"));
+  put("tiktok_business", "client_id", get("TT_BUSINESS_CLIENT_ID"));
+  put("tiktok_business", "redirect_uri", get("TT_BUSINESS_REDIRECT_URI"));
+  put("tiktok_business", "auth_url", get("TT_BUSINESS_AUTH_URL").trim());
   put("instagram", "app_id", get("IG_APP_ID"));
   put("facebook", "app_id", get("META_APP_ID"));
   put("threads", "app_id", get("THREADS_APP_ID"));

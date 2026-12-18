@@ -13,6 +13,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   youtube: 'YouTube',
   gmb: 'Google Business Profile',
   tiktok: 'TikTok',
+  tiktok_business: 'TikTok Business',
   x: 'X',
   linkedin: 'LinkedIn',
   pinterest: 'Pinterest',

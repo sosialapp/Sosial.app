@@ -5,6 +5,7 @@ import LinkPageView from '@/components/LinkPageView';
 import { cleanProfile, isBigHeader } from '@/lib/linkProfile';
 import { resolveLook, type LinkBlock, type LinkPage } from '@/lib/linkPage';
 import { fieldMediaIds } from '@/lib/linkForms';
+import type { Sticker } from '@/lib/linkStickers';
 
 type PreviewPage = Pick<LinkPage, 'handle' | 'title' | 'bio' | 'avatar_media_id' | 'theme' | 'appearance' | 'show_branding' | 'show_latest_posts' | 'layout' | 'profile'>;
 
@@ -84,6 +85,8 @@ function liveImages({ page, blocks, media }: Draft): Record<string, string> {
 
 export default function LinkPreviewClient() {
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** The sticker showing its resize / rotate handle (dragged like on web). */
+  const [sticker, setSticker] = useState<number | null>(null);
 
   useEffect(() => {
     // Only the app's web view can feed this page (it injects the bridge);
@@ -94,11 +97,28 @@ export default function LinkPreviewClient() {
     }
     if (!window.ReactNativeWebView) return;
     window.__sosialPreview = (d) => setDraft(d);
-    // A link tapped in the preview: the app opens that block's editor, or
-    // the address itself when it isn't a block. Nothing navigates in here.
+    // A block tapped in the preview: the app opens that block's editor (any
+    // block, as clicking one does in the web editor). A tap on the header
+    // opens the profile settings; any other link opens outside the app.
+    // Nothing navigates in here.
     const onClick = (e: MouseEvent) => {
-      const a = (e.target as HTMLElement | null)?.closest('a');
-      if (!a) return;
+      const el = e.target as HTMLElement | null;
+      if (!el?.closest('.lp-sticker')) setSticker(null);
+      else return;
+      const a = el?.closest('a');
+      const block = el?.closest<HTMLElement>('[data-lp-block]');
+      if (block?.dataset.lpBlock) {
+        if (a) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        post({ type: 'block', id: block.dataset.lpBlock });
+        return;
+      }
+      if (!a) {
+        if (el?.closest('.lp-head')) post({ type: 'part', part: 'header' });
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       const href = a.getAttribute('href') ?? '';
@@ -127,6 +147,11 @@ export default function LinkPreviewClient() {
       blocks={draft.blocks}
       images={liveImages(draft)}
       hrefFor={(b) => `${BLOCK_HREF}${b.id}`}
+      wrapBlock={(b, node) => <div data-lp-block={b.id}>{node}</div>}
+      // Stickers drag, resize and turn under a finger, as with the cursor on web.
+      onStickerMove={(i: number, s: Sticker) => post({ type: 'sticker', i, s })}
+      selectedSticker={sticker}
+      onStickerSelect={setSticker}
     />
   );
 }

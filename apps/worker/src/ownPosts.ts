@@ -14,15 +14,23 @@
  * (cadence.ts) keep their last numbers. Never throws: a provider that
  * refuses just leaves the previous rows in place.
  *
- * X is left out on purpose: reading an account's own timeline is billed per
- * read on X's API. LinkedIn and Google Business have no per-post list here.
+ * X, LinkedIn Pages, Google Business, VK, WordPress, Ghost, Dev.to, Hashnode
+ * and Discord read through ownPostsMore.ts (p248). X only with the X inbox
+ * switch on, because reading an account's own timeline is billed per read.
+ *
+ * The same rows feed the Posts view (latest 50 per channel, delete on the
+ * network). A refresh from that view runs as a sync_channel_posts job.
  */
 import { rest } from './db';
 import { pinContentApi, pinContentToken } from './pinterest';
 import { info, warn } from './logger';
 import type { ChannelRow, TokenRow } from './avatars';
 import { statsDue } from './cadence';
+import { MORE_READERS } from './ownPostsMore';
+import { mastodonText } from './adapters/mastodon';
+import { igLoginToken } from './remoteDelete';
 import { budgetSpent, inBackoff } from './usage';
+import { businessScopesOf, listBusinessVideosPaged } from './tiktokBusiness';
 import {
   DIRECT_REPLY_COUNTS,
   FB_GRAPH,
@@ -41,12 +49,13 @@ import {
 
 /** How many recent posts one run reads per account. */
 const LIMIT = 50;
-/** Providers that need one extra call per post for numbers get fewer. */
+/** Providers that pay one extra call per post for numbers only read numbers
+ *  for this many; the rest of the 50 are listed with their last numbers. */
 const PER_POST_LIMIT = 20;
 /** Pinterest trial apps get ~1,000 calls a day; keep its share small. */
 const PIN_LIMIT = 10;
 
-interface OwnPost {
+export interface OwnPost {
   externalId: string;
   /** Other ids the same post goes by (a Facebook video post's video id). */
   aliases?: string[];
@@ -110,8 +119,27 @@ function carried(prev: Map<string, PrevRow>, id: string, postedAt: string | null
   };
 }
 
-const text =(v: unknown, max = 280): string | null => {
-  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+/** Over the per-post call cap: keep the last numbers, or zeros for a post
+ *  never read before (filled in on a later run). The old fetched time is kept,
+ *  so the row still reads as not fresh. */
+function lastKnown(prev: Map<string, PrevRow>, id: string): Pick<OwnPost, 'likes' | 'comments' | 'shares' | 'saves' | 'clicks' | 'views' | 'note' | 'fetchedAt'> {
+  const old = prev.get(id);
+  if (old) {
+    return {
+      likes: old.likes, comments: old.comments, shares: old.shares, saves: old.saves,
+      clicks: old.clicks, views: old.views, note: old.note, fetchedAt: old.fetched_at,
+    };
+  }
+  return { likes: 0, comments: 0, shares: 0, saves: 0, clicks: 0, views: null, note: 'Numbers come with the next refresh.', fetchedAt: new Date(0).toISOString() };
+}
+
+/** The post's whole text, line breaks kept (the cards fold it with Read
+ *  more). The cap only guards against a runaway field. */
+const text = (v: unknown, max = 10_000): string | null => {
+  const s =
+    typeof v === 'string'
+      ? v.replace(/\r\n?/g, '\n').replace(/[ \t\f\v]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+      : '';
   return s ? s.slice(0, max) : null;
 };
 const iso = (v: unknown): string | null => {
@@ -128,7 +156,6 @@ const kind = (v: unknown): string | null => {
   if (s.includes('image') || s.includes('photo')) return 'image';
   return 'text';
 };
-const plain = (html: unknown): string => String(html ?? '').replace(/<[^>]+>/g, ' ');
 
 /* ------------------------------ per provider ------------------------------ */
 
@@ -175,8 +202,30 @@ async function facebookPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
   });
 }
 
+/** Tell the Posts view (web, mobile, MCP) up front when this account's
+ *  posts can only be deleted in the network's app. Written only on change. */
+async function noteDeleteInApp(c: ChannelRow, inApp: boolean): Promise<void> {
+  if (!!c.metadata?.deleteInApp === inApp) return;
+  // Fresh copy: other jobs (mentions, inbox) write this column too.
+  const cur = await rest<{ metadata: Record<string, unknown> | null }[]>(
+    `/rest/v1/connected_channels?id=eq.${encodeURIComponent(c.id)}&select=metadata`,
+  ).catch(() => null);
+  if (!cur?.[0]) return;
+  const next: Record<string, unknown> = { ...(cur[0].metadata ?? {}) };
+  if (inApp) next.deleteInApp = true;
+  else delete next.deleteInApp;
+  await rest(`/rest/v1/connected_channels?id=eq.${encodeURIComponent(c.id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ metadata: next }),
+  }).catch((e: any) => warn(`own posts ${c.provider}/${c.external_id}: could not note deleteInApp (${String(e?.message ?? e).slice(0, 120)})`));
+  c.metadata = next;
+}
+
 async function instagramPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
-  const tok = encodeURIComponent(await accessToken(c, t));
+  const raw = await accessToken(c, t);
+  await noteDeleteInApp(c, igLoginToken(raw));
+  const tok = encodeURIComponent(raw);
   const fields = 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count';
   const j = await jget(`${IG_GRAPH}/me/media?fields=${fields}&limit=${LIMIT}&access_token=${tok}`);
   if (j?.error) throw new Error(j.error.message ?? 'instagram media read failed');
@@ -201,12 +250,16 @@ async function threadsPosts(c: ChannelRow, t: TokenRow, prev: Map<string, PrevRo
   const tok = await accessToken(c, t);
   const fields = 'id,text,permalink,timestamp,media_type,media_url,thumbnail_url';
   const j = await jget(
-    `${THREADS_API}/v1.0/me/threads?fields=${fields}&limit=${PER_POST_LIMIT}&access_token=${encodeURIComponent(tok)}`,
+    `${THREADS_API}/v1.0/me/threads?fields=${fields}&limit=${LIMIT}&access_token=${encodeURIComponent(tok)}`,
     { Authorization: `Bearer ${tok}` },
   );
   if (j?.error) throw new Error(j.error.message ?? 'threads posts read failed');
   const out: OwnPost[] = [];
+  let calls = 0;
   for (const p of Array.isArray(j?.data) ? j.data : []) {
+    // A repost of someone else's thread is listed here with no text or
+    // media of its own: it is not the account's post, so leave it out.
+    if (String(p?.media_type ?? '').toUpperCase() === 'REPOST_FACADE') continue;
     const base = {
       externalId: String(p.id),
       url: p?.permalink ?? null,
@@ -222,7 +275,11 @@ async function threadsPosts(c: ChannelRow, t: TokenRow, prev: Map<string, PrevRo
       out.push({ ...base, ...kept });
       continue;
     }
-    if (budgetSpent()) continue;
+    if (budgetSpent() || calls >= PER_POST_LIMIT) {
+      out.push({ ...base, ...lastKnown(prev, base.externalId) });
+      continue;
+    }
+    calls += 1;
     const s = await statsFor(c, t, String(p.id)).catch(() => null);
     out.push({
       ...base,
@@ -282,15 +339,21 @@ async function mastodonPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
     { Authorization: `Bearer ${token}` },
   );
   if (!Array.isArray(j)) throw new Error(j?.error ?? 'mastodon statuses read failed');
+  return mapMastodonStatuses(j);
+}
+
+/** The account's own statuses as posts. Direct-visibility statuses are DMs
+ *  (Sosial's own sends included), not posts, so they never show here. */
+export function mapMastodonStatuses(j: any[]): OwnPost[] {
   return j
-    .filter((s: any) => s?.id && !s?.reblog)
+    .filter((s: any) => s?.id && !s?.reblog && s?.visibility !== 'direct')
     .map((s: any): OwnPost => {
       const media = Array.isArray(s?.media_attachments) ? s.media_attachments : [];
       const first = media.find((m: any) => m?.preview_url || m?.url);
       return {
         externalId: String(s.id),
         url: s?.url ?? null,
-        body: text(plain(s?.content)),
+        body: text(mastodonText(String(s?.content ?? ''))),
         thumbnail: first?.preview_url ?? first?.url ?? null,
         mediaKind: first ? kind(first?.type) : 'text',
         postedAt: iso(s?.created_at),
@@ -391,9 +454,10 @@ async function tiktokPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
 
 async function pinterestPosts(c: ChannelRow, t: TokenRow, prev: Map<string, PrevRow>): Promise<OwnPost[]> {
   const token = pinContentToken(await accessToken(c, t));
-  const j = await jget(`${pinContentApi()}/pins?page_size=${PIN_LIMIT}`, { Authorization: `Bearer ${token}` });
+  const j = await jget(`${pinContentApi()}/pins?page_size=${LIMIT}`, { Authorization: `Bearer ${token}` });
   if (!Array.isArray(j?.items)) throw new Error(j?.message ?? 'pinterest pins read failed');
   const out: OwnPost[] = [];
+  let calls = 0;
   for (const p of j.items) {
     const images = p?.media?.images ?? {};
     const base = {
@@ -410,7 +474,11 @@ async function pinterestPosts(c: ChannelRow, t: TokenRow, prev: Map<string, Prev
       out.push({ ...base, ...kept });
       continue;
     }
-    if (budgetSpent()) continue;
+    if (budgetSpent() || calls >= PIN_LIMIT) {
+      out.push({ ...base, ...lastKnown(prev, base.externalId) });
+      continue;
+    }
+    calls += 1;
     // Same 30-day pin analytics read as stats.ts (saves, clicks, impressions).
     const s = await statsFor(c, t, String(p.id)).catch(() => null);
     out.push({
@@ -427,6 +495,35 @@ async function pinterestPosts(c: ChannelRow, t: TokenRow, prev: Map<string, Prev
   return out;
 }
 
+/** TikTok API for Business: the account video list carries counters and,
+ *  when video.insights is granted, saves, reach and click metrics. This
+ *  channel is inbox + analytics only, so the posts never match post_targets. */
+async function tiktokBusinessPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
+  const token = await accessToken(c, t);
+  const data = await listBusinessVideosPaged(token, c.external_id, businessScopesOf(c.metadata), LIMIT);
+  return (Array.isArray(data?.videos) ? data.videos : []).map((v: any): OwnPost => {
+    const clicks =
+      num(v?.website_clicks) + num(v?.email_clicks) + num(v?.phone_number_clicks) +
+      num(v?.address_clicks) + num(v?.app_download_clicks);
+    const created = Number(v?.create_time);
+    return {
+      externalId: String(v?.item_id ?? ''),
+      url: v?.share_url ? String(v.share_url) : null,
+      body: text(v?.caption),
+      thumbnail: v?.thumbnail_url ? String(v.thumbnail_url) : null,
+      mediaKind: String(v?.media_type ?? '').toUpperCase() === 'PHOTO' ? 'image' : 'video',
+      postedAt: iso(Number.isFinite(created) && created > 0 ? created : v?.create_time),
+      likes: num(v?.likes),
+      comments: num(v?.comments),
+      shares: num(v?.shares),
+      saves: num(v?.favorites),
+      clicks,
+      views: num(v?.video_views) || num(v?.reach) || null,
+      note: null,
+    };
+  }).filter((p) => p.externalId);
+}
+
 const READERS: Record<string, Reader> = {
   facebook: facebookPosts,
   instagram: instagramPosts,
@@ -435,8 +532,15 @@ const READERS: Record<string, Reader> = {
   mastodon: mastodonPosts,
   youtube: youtubePosts,
   tiktok: tiktokPosts,
+  tiktok_business: tiktokBusinessPosts,
   pinterest: pinterestPosts,
+  ...MORE_READERS,
 };
+
+/** Providers Sosial can list latest posts for. */
+export function canListPosts(provider: string): boolean {
+  return provider in READERS;
+}
 
 /* ------------------------------ the job ------------------------------ */
 
@@ -515,7 +619,55 @@ async function ownRepliesByPost(c: ChannelRow): Promise<Map<string, number>> {
   return out;
 }
 
-export async function snapshotOwnPosts(
+/** PostgREST in.(...) list with every value quoted (ids can hold , / : ). */
+export function quotedIn(ids: string[]): string {
+  return `(${ids.map((id) => `"${id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')})`;
+}
+
+/**
+ * A post that is no longer in the list, but is newer than the oldest post the
+ * list returned, was deleted on the network (in its app, or by Sosial). Mark
+ * it so the Posts view and analytics stop showing it. Older rows are left
+ * alone: they fell off the end of the list, they were not deleted.
+ */
+/** A post Sosial deleted that the network still lists, well after the delete,
+ *  did not really go: say so, so the Posts view shows a failure and the
+ *  user can try again or delete it in the app, instead of "Deleting" forever. */
+export const STILL_LISTED_ERROR =
+  'The network still shows this post, so the delete did not go through. Try again, or delete it in the network\'s own app.';
+const STILL_LISTED_AFTER_MS = 10 * 60_000;
+
+async function markStillListed(channelId: string, posts: OwnPost[]): Promise<void> {
+  const ids = posts.map((p) => p.externalId);
+  if (!ids.length) return;
+  const before = new Date(Date.now() - STILL_LISTED_AFTER_MS).toISOString();
+  await rest(
+    `/rest/v1/channel_posts?channel_id=eq.${encodeURIComponent(channelId)}&delete_outcome=not.is.null` +
+      `&delete_requested_at=lt.${encodeURIComponent(before)}&external_id=in.${encodeURIComponent(quotedIn(ids))}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ delete_outcome: null, delete_error: STILL_LISTED_ERROR }),
+    },
+  );
+}
+
+async function markGone(channelId: string, posts: OwnPost[]): Promise<void> {
+  const times = posts.map((p) => p.postedAt).filter((v): v is string => !!v).sort();
+  if (!times.length) return;
+  const ids = posts.map((p) => p.externalId);
+  await rest(
+    `/rest/v1/channel_posts?channel_id=eq.${encodeURIComponent(channelId)}&deleted_at=is.null` +
+      `&posted_at=gte.${encodeURIComponent(times[0])}&external_id=not.in.${encodeURIComponent(quotedIn(ids))}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ deleted_at: new Date().toISOString() }),
+    },
+  );
+}
+
+async function snapshotOwnPostsInner(
   channelId: string,
 ): Promise<{ saved: number; skipped: string | null; fresh: Set<string> }> {
   const fresh = new Set<string>();
@@ -563,8 +715,16 @@ export async function snapshotOwnPosts(
     await rest('/rest/v1/channel_posts?on_conflict=channel_id,external_id', {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(rows.map(({ post_id: _postId, carried: _carried, ...row }) => row)),
+      // deleted_at: null brings back a post that is listed again.
+      body: JSON.stringify(rows.map(({ post_id: _postId, carried: _carried, ...row }) => ({ ...row, deleted_at: null }))),
     });
+
+    await markStillListed(c.id, posts).catch((e: any) =>
+      warn(`own posts ${c.provider}/${c.external_id}: could not flag undeleted posts (${String(e?.message ?? e).slice(0, 120)})`),
+    );
+    await markGone(c.id, posts).catch((e: any) =>
+      warn(`own posts ${c.provider}/${c.external_id}: could not mark deleted posts (${String(e?.message ?? e).slice(0, 120)})`),
+    );
 
     // Posts Sosial published: this list reaches the latest 50 in one call,
     // while the per-post refresh only re-reads the 30 most recent targets. A
@@ -608,6 +768,23 @@ export async function snapshotOwnPosts(
     // Before migration p120 the table is missing; a provider may refuse. Either
     // way the regular per-post snapshot carries on.
     warn(`own posts ${channelId}: ${String(e?.message ?? e).slice(0, 160)}`);
-    return { saved: 0, skipped: 'failed', fresh };
+    return { saved: 0, skipped: `failed: ${String(e?.message ?? e).slice(0, 300)}`, fresh };
   }
+}
+
+/** Read the latest posts and note the outcome for the Posts view (p248:
+ *  channel_post_syncs), so a refused read shows its reason instead of an
+ *  empty list. Never throws. */
+export async function snapshotOwnPosts(
+  channelId: string,
+): Promise<{ saved: number; skipped: string | null; fresh: Set<string> }> {
+  const out = await snapshotOwnPostsInner(channelId);
+  if (out.skipped === 'channel gone') return out;
+  const error = out.skipped && out.skipped !== 'no posts' ? out.skipped.replace(/^failed: /, '') : null;
+  await rest('/rest/v1/channel_post_syncs?on_conflict=channel_id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ channel_id: channelId, synced_at: new Date().toISOString(), error, saved: out.saved }),
+  }).catch(() => undefined);
+  return out;
 }

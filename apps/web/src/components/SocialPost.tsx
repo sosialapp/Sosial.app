@@ -236,15 +236,19 @@ export default function SocialPost({
         ) : null}
         <div className={`flex gap-2 ${multi ? 'items-center' : 'items-start'}`}>
           {multi && !stackOwnRow ? stack : null}
-          <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 leading-tight">
-            <span className="truncate text-[15px] font-bold text-ink">{author.name}</span>
-            {author.handle ? <span className="truncate text-sm text-muted">{author.handle}</span> : null}
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+              <span className="truncate text-[15px] font-bold text-ink">{author.name}</span>
+              {author.handle ? <span className="truncate text-sm text-muted">{author.handle}</span> : null}
+            </p>
+            {/* Own line under the name: next to it, the date wrapped into the
+                handle and crowded the stats on narrow cards. */}
             {time ? (
-              <span className="shrink-0 text-sm text-muted" title={timeTitle}>
-                · {time}
-              </span>
+              <p className="mt-0.5 truncate text-xs text-muted" title={timeTitle ?? time}>
+                {timeTitle ? `${timeTitle} · ${time}` : time}
+              </p>
             ) : null}
-          </p>
+          </div>
           {badge ? <span className="flex shrink-0 items-center gap-1.5">{badge}</span> : null}
         </div>
 
@@ -284,7 +288,7 @@ export default function SocialPost({
               }}
               className="mt-0.5 text-sm font-bold text-sky hover:underline"
             >
-              {open ? 'Show less' : 'Show more'}
+              {open ? 'Show less' : 'Read more'}
             </button>
           ) : null}
           {notes ? <div className="mt-2 space-y-1">{notes}</div> : null}

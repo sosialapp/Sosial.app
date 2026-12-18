@@ -1,3 +1,5 @@
+import { SITE_URL } from '@/lib/instance';
+
 /**
  * Where "Go to Sosial" points.
  *
@@ -31,4 +33,9 @@ export function publicOrigin(req: Request): string {
   const site = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (site) return site.replace(/\/+$/, '');
   return url.origin;
+}
+
+/** Canonical origin of this instance (SITE_URL from lib/instance), for OAuth callbacks. */
+export function siteUrl(): string {
+  return SITE_URL;
 }

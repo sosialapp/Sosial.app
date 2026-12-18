@@ -18,10 +18,11 @@ export const dynamic = 'force-dynamic';
 const RULE_COLUMNS =
   'id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,' +
   'reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,' +
-  'first_reply_only,escalate_keywords,priority,created_at,updated_at';
+  'first_reply_only,comment_action,dm_text,dm_delay_seconds,dm_variants,reply_variants,escalate_keywords,priority,created_at,updated_at';
 
 const REPLY_PROVIDERS = [
-  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb', 'tiktok_business',
   ...(X_INBOX ? ['x'] : []),
 ];
 
@@ -73,9 +74,9 @@ export async function GET() {
       .from('connected_channels')
       .select('id,provider,handle,display_name,status')
       .eq('workspace_id', ctx.workspace.id)
-      // Revoked channels cannot reply; keep them out of the editor just like
-      // the mobile Auto-replies screen does.
-      .neq('status', 'revoked')
+      // Only active channels can reply; parked inactive ones are hidden from
+      // the editor just like revoked rows.
+      .eq('status', 'connected')
       .in('provider', REPLY_PROVIDERS)
       .order('provider'),
     getEntitlement(ctx.workspace.id),

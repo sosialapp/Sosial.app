@@ -26,6 +26,7 @@ import { ensureToken as ensureLinkedInToken } from './linkedin';
 import { ensureToken as ensurePinterestToken, pinContentApi, pinContentToken } from './pinterest';
 import { ensureToken as ensureYouTubeToken } from './youtube';
 import { ensureToken as ensureGmbToken } from './gmb';
+import { businessScopesOf, ensureToken as ensureTikTokBusinessToken, getBusinessProfile } from './tiktokBusiness';
 import { STATS_MAX_AGE, statsDue } from './cadence';
 import { budgetSpent, inBackoff, noteResponse } from './usage';
 export const FB_GRAPH = 'https://graph.facebook.com/v21.0';
@@ -84,7 +85,7 @@ function threadsMetrics(j: any): Record<string, number | undefined> {
 export async function getChannel(channelId: string): Promise<{ c: ChannelRow; t: TokenRow } | null> {
   const rows = await rest<ChannelRow[]>(
     `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}` +
-      `&select=id,workspace_id,provider,external_id,instance_url,metadata,status,api_backoff_until,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
+      `&select=id,workspace_id,provider,external_id,instance_url,metadata,oauth_app_id,status,api_backoff_until,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
       `&limit=1`,
   );
   const c = rows?.[0];
@@ -106,6 +107,8 @@ async function directToken(c: ChannelRow, t: TokenRow): Promise<string> {
 export async function accessToken(c: ChannelRow, t: TokenRow): Promise<string> {
   const b = bundleFor(c, t);
   switch (c.provider) {
+    case 'tiktok_business':
+      return ensureTikTokBusinessToken(b);
     case 'x':
       return ensureXToken(b);
     case 'linkedin':
@@ -202,6 +205,11 @@ async function followersFor(c: ChannelRow, t: TokenRow): Promise<{ followers: nu
       const data = u?.data?.user ?? u?.user;
       if (!data) throw new Error(u?.error?.message ?? 'tiktok profile read failed');
       return { followers: count(data.follower_count) };
+    }
+    case 'tiktok_business': {
+      const tok = await token();
+      const prof = await getBusinessProfile(tok, c.external_id, businessScopesOf(c.metadata));
+      return { followers: count(prof?.followers_count) };
     }
     case 'x': {
       const tok = await token();
@@ -823,6 +831,10 @@ export async function snapshotChannel(
     // TikTok has no post-read API, skip with a clean no-op (mobile shows zeros).
     return { updated: 0, failed: 0, skipped: 'tiktok has no post stats API' };
   }
+  if (c.provider === 'tiktok_business') {
+    // Business posts are synced through ownPosts (channel_posts), not post_targets.
+    return { updated: 0, failed: 0, skipped: 'tiktok_business reads posts through the account timeline' };
+  }
 
   const now = Date.now();
   const since = new Date(now - STATS_MAX_AGE).toISOString();
@@ -846,6 +858,13 @@ export async function snapshotChannel(
   // then weekly (cadence.ts). This used to re-read the 30 newest posts on
   // every tick, however old.
   const due = targets.filter((tg) => !fresh.has(tg.id) && statsDue(tg.sent_at, lastFetched(tg), now));
+  // Posts deleted on the network through Sosial stay in post_targets as
+  // history but their stats endpoint is gone. Skip them instead of failing
+  // every snapshot job on a deleted post.
+  const deletedRows = await rest<{ external_id: string }[]>(
+    `/rest/v1/channel_posts?channel_id=eq.${encodeURIComponent(c.id)}&deleted_at=not.is.null&select=external_id`,
+  ).catch(() => [] as { external_id: string }[]);
+  const deletedRemoteIds = new Set((deletedRows ?? []).map((r) => String(r.external_id)));
   // X and YouTube: one batched lookup (100 / 50 ids) instead of a read per
   // post. Per-post X reads tripped the per-endpoint rate limit.
   const batch =
@@ -857,7 +876,7 @@ export async function snapshotChannel(
     // A usage header said the window is nearly full: stop spending calls.
     if (!batch && budgetSpent()) break;
     const remoteId = String(target.remote_id ?? '').split(',')[0].trim();
-    if (!remoteId) continue;
+    if (!remoteId || deletedRemoteIds.has(remoteId)) continue;
     try {
       const s = batch ? batch.get(remoteId) : await statsFor(c, t, remoteId);
       if (!s) throw new Error(batch?.problem ?? 'Could not read post.');

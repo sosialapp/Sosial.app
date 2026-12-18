@@ -19,7 +19,7 @@ import { SITE_URL } from '@/lib/instance';
 
 export { SITE_URL };
 
-const SUFFIX = ' · Sosial';
+const SUFFIX = ' | Sosial';
 const TITLE_MAX = 60;
 const DESC_MAX = 160;
 
@@ -94,7 +94,7 @@ export interface SeoInput {
   type?: 'website' | 'article';
   publishedTime?: string;
   modifiedTime?: string;
-  /** Brand suffix for the <title>; the docs use " · Sosial Docs". */
+  /** Brand suffix for the <title>; the docs use " | Sosial Docs". */
   suffix?: string;
   siteName?: string;
   noindex?: boolean;

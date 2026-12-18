@@ -40,6 +40,7 @@ import { channelAvatar } from '@/lib/channelAvatar';
 import {
   AUTO_REPLY_LIMITS,
   FREE_AUTO_REPLY,
+  MAX_EXTRA_RESPONSES,
   autoReplyTier,
   channelLabel,
   matchesKeywords,
@@ -49,11 +50,11 @@ import {
   validateRuleInput,
   DEFAULT_RULE,
   MATCH_MODES,
-  SCOPES,
   type AutoReplyChannel,
   type AutoReplyEventRow,
   type AutoReplyRule,
   type AutoReplyScope,
+  type CommentAction,
   type MatchMode,
   type AutoReplySettings,
   type RuleInput,
@@ -65,6 +66,8 @@ import { automationMessages } from '@/lib/i18n/automations';
 
 interface Props {
   plan: string;
+  /** Effective team-wide daily cap, with any admin Custom limits applied. null = unlimited. */
+  autoReplyDailyCap?: number | null;
   canEdit: boolean;
   initialSettings: AutoReplySettings;
   initialRules: AutoReplyRule[];
@@ -77,6 +80,15 @@ type Draft = Omit<RuleValues, 'keywords' | 'escalate_keywords'> & {
   escalateText: string;
 };
 
+/** The only three jobs a rule can do: answer DMs, answer comments in public,
+ *  or answer a comment in public and then DM the commenter. */
+type RuleTarget = 'messages' | 'comments' | 'comments_dm';
+
+function targetOf(rule: { scope?: AutoReplyScope | null; comment_action?: CommentAction | null }): RuleTarget {
+  if (rule.scope === 'messages') return 'messages';
+  return rule.comment_action === 'both' ? 'comments_dm' : 'comments';
+}
+
 function splitList(value: string): string[] {
   return value
     .split(',')
@@ -87,8 +99,11 @@ function splitList(value: string): string[] {
 function toDraft(rule: AutoReplyRule | null): Draft {
   const source = rule ?? { ...DEFAULT_RULE, keywords: [], escalate_keywords: [] };
   const { keywords, escalate_keywords, ...rest } = source as RuleValues;
+  const target = targetOf(rest);
   return {
     ...rest,
+    scope: target === 'messages' ? 'messages' : 'comments',
+    comment_action: target === 'comments_dm' ? 'both' : 'reply',
     keywordsText: (keywords ?? []).join(', '),
     escalateText: (escalate_keywords ?? []).join(', '),
   };
@@ -113,6 +128,7 @@ function stamp(value: string | null): string {
 
 export default function AutomationsManager({
   plan,
+  autoReplyDailyCap,
   canEdit,
   initialSettings,
   initialRules,
@@ -123,6 +139,7 @@ export default function AutomationsManager({
   const paid = plan !== 'free';
   const limits = AUTO_REPLY_LIMITS[autoReplyTier(plan)];
   const minDelay = limits.minDelaySeconds;
+  const dailyReplies = autoReplyDailyCap === undefined ? limits.dailyReplies : autoReplyDailyCap;
 
   const [settings, setSettings] = useState(initialSettings);
   const [rules, setRules] = useState(initialRules);
@@ -144,17 +161,18 @@ export default function AutomationsManager({
 
   const current = selected === 'new' ? null : rules.find((r) => r.id === selected) ?? null;
 
-  const scopeKinds = (sc: AutoReplyScope): ('comment' | 'message')[] =>
-    sc === 'both' ? ['comment', 'message'] : [sc === 'comments' ? 'comment' : 'message'];
-
+  const target = targetOf(draft);
   const scopeChannels = useMemo(
     () =>
-      initialChannels.filter(
-        (ch) =>
-          ch.status !== 'revoked' &&
-          scopeKinds(draft.scope).some((k) => providerCanReply(k, ch.provider)),
-      ),
-    [initialChannels, draft.scope],
+      initialChannels.filter((ch) => {
+        if (ch.status !== 'connected') return false;
+        // Comment + DM needs a channel that can both reply to the comment and
+        // send a private message to the commenter.
+        if (target === 'messages') return providerCanReply('message', ch.provider);
+        if (!providerCanReply('comment', ch.provider)) return false;
+        return target !== 'comments_dm' || providerCanReply('message', ch.provider);
+      }),
+    [initialChannels, target],
   );
 
   const draftProviders = useMemo(() => {
@@ -166,10 +184,10 @@ export default function AutomationsManager({
   }, [draft.channel_id, scopeChannels]);
 
   const responseLimit = Math.min(
-    ...draftProviders.flatMap((p) =>
-      scopeKinds(draft.scope).filter((k) => providerCanReply(k, p)).map((k) => replyLimit(k, p)),
-    ),
+    ...draftProviders.map((p) => replyLimit(target === 'messages' ? 'message' : 'comment', p)),
   );
+
+  const dmLimit = Math.min(2000, ...draftProviders.map((p) => replyLimit('message', p)));
 
   const keywordList = splitList(draft.keywordsText);
   const escalateList = splitList(draft.escalateText);
@@ -236,12 +254,20 @@ export default function AutomationsManager({
   };
 
   const save = useCallback(async () => {
+    // Every rule belongs to one channel now; legacy All-channels rules must pick one before saving.
+    if (!draft.channel_id || !scopeChannels.some((ch) => ch.id === draft.channel_id)) {
+      setErr(scopeChannels.length ? 'Pick a channel for this rule.' : 'Connect a channel that supports this first.');
+      return;
+    }
     const parsed = validateRuleInput(draftInput(draft));
     if (!parsed.ok) {
       setErr(parsed.error);
       return;
     }
     parsed.value.delay_seconds = Math.max(parsed.value.delay_seconds, minDelay);
+    if (parsed.value.dm_delay_seconds != null) {
+      parsed.value.dm_delay_seconds = Math.max(parsed.value.dm_delay_seconds, minDelay);
+    }
     setBusy(true);
     setErr(null);
     setNotice(null);
@@ -272,7 +298,7 @@ export default function AutomationsManager({
     } finally {
       setBusy(false);
     }
-  }, [draft, selected, t, minDelay]);
+  }, [draft, selected, t, minDelay, scopeChannels]);
 
   const toggle = async (rule: AutoReplyRule, key: 'enabled' | 'dry_run') => {
     setBusy(true);
@@ -366,7 +392,7 @@ export default function AutomationsManager({
 
   const ruleName = (id: string | null) => rules.find((r) => r.id === id)?.name ?? t('deletedRule');
   const channelById = (id: string | null) =>
-    initialChannels.find((c) => c.status !== 'revoked' && c.id === id) ?? null;
+    initialChannels.find((c) => c.status === 'connected' && c.id === id) ?? null;
 
   /** Newest sent reply per rule, from the recent activity already loaded. */
   const lastSent = useMemo(() => {
@@ -408,10 +434,12 @@ export default function AutomationsManager({
     setSheetOpen(true);
   };
 
-  const insertVariable = (token: string) => {
-    const text = draft.reply_text;
-    patch('reply_text', `${text}${text && !/\s$/.test(text) ? ' ' : ''}${token}`);
+  const insertVariable = (token: string, field: 'reply_text' | 'dm_text' = 'reply_text') => {
+    const text = draft[field] ?? '';
+    patch(field, `${text}${text && !/\s$/.test(text) ? ' ' : ''}${token}`);
   };
+  // Comment + DM: a public reply and a separate DM, each with its own timing.
+  const splitDm = target === 'comments_dm';
 
   /**
    * The rule editor opens in place, under the rule's own row (or at the top of
@@ -445,45 +473,53 @@ export default function AutomationsManager({
                   ariaLabel={t('where')}
                   className="w-fit"
                   trackClassName="!h-8"
-                  value={draft.scope}
+                  value={target}
                   onChange={(v) => {
                     if (!canEdit) return;
-                    setDraft((d) => ({ ...d, scope: v as AutoReplyScope, channel_id: null }));
+                    const next = v as RuleTarget;
+                    setDraft((d) => {
+                      const scope: AutoReplyScope = next === 'messages' ? 'messages' : 'comments';
+                      const comment_action: CommentAction = next === 'comments_dm' ? 'both' : 'reply';
+                      const ch = initialChannels.find((c) => c.id === d.channel_id);
+                      const keep =
+                        !!ch &&
+                        ch.status === 'connected' &&
+                        (next === 'messages'
+                          ? providerCanReply('message', ch.provider)
+                          : providerCanReply('comment', ch.provider) &&
+                            (next !== 'comments_dm' || providerCanReply('message', ch.provider)));
+                      return { ...d, scope, comment_action, channel_id: keep ? d.channel_id : null };
+                    });
                     setDirty(true);
                     setNotice(null);
                   }}
-                  options={SCOPES.map((s) => ({
-                    value: s.value,
+                  options={(['messages', 'comments', 'comments_dm'] as RuleTarget[]).map((kind) => ({
+                    value: kind,
                     disabled: !canEdit,
                     label: (
                       <span className="flex items-center gap-1.5">
-                        {s.value === 'messages' ? <Mail className="h-3.5 w-3.5" /> : <MessageCircle className="h-3.5 w-3.5" />}
-                        {s.value === 'comments' ? t('scopeComments') : s.value === 'both' ? t('scopeBoth') : t('scopeMessages')}
+                        {kind === 'messages' ? <Mail className="h-3.5 w-3.5" /> : <MessageCircle className="h-3.5 w-3.5" />}
+                        {kind === 'comments' ? t('scopeComments') : kind === 'comments_dm' ? t('scopeCommentsDm') : t('scopeMessages')}
                       </span>
                     ),
                   }))}
                 />
                 <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label={t('channel')}>
-                  <ChannelChip active={!draft.channel_id} disabled={!canEdit} onClick={() => patch('channel_id', null)}>
-                    <span className="flex -space-x-1">
-                      {Array.from(new Set(scopeChannels.map((c) => c.provider)))
-                        .slice(0, 4)
-                        .map((p) => (
-                          <BrandIcon key={p} provider={p as BrandProvider} className="h-4 w-4 rounded-full ring-2 ring-card" />
-                        ))}
-                    </span>
-                    {t('allChannels')}
-                  </ChannelChip>
                   {scopeChannels.map((ch) => (
                     <ChannelChip key={ch.id} active={draft.channel_id === ch.id} disabled={!canEdit} onClick={() => patch('channel_id', ch.id)}>
-                      <ChannelAvatar provider={ch.provider} avatar={channelAvatar(ch.metadata)} size={20} />
-                      {channelLabel(ch)}
+                      <ChannelAvatar provider={ch.provider} avatar={channelAvatar(ch.metadata)} size={26} />
+                      <span className="flex min-w-0 flex-col items-start text-left leading-tight">
+                        <span className="max-w-[180px] truncate text-xs font-semibold">{ch.display_name || ch.handle || channelLabel(ch)}</span>
+                        {ch.display_name && ch.handle ? (
+                          <span className="max-w-[180px] truncate text-[10px] font-medium opacity-70">{ch.handle}</span>
+                        ) : null}
+                      </span>
                     </ChannelChip>
                   ))}
                 </div>
                 {scopeChannels.length === 0 ? (
                   <p className="mt-2 text-xs text-muted">
-                    {draft.scope === 'comments' ? t('noChannelsComments') : t('noChannelsDms')}{' '}
+                    {target === 'messages' ? t('noChannelsDms') : target === 'comments_dm' ? t('noChannelsCommentsDm') : t('noChannelsComments')}{' '}
                     <Link href="/channels" className="font-bold underline">{t('connectOne')}</Link>
                   </p>
                 ) : null}
@@ -534,38 +570,40 @@ export default function AutomationsManager({
 
               {/* 3 · reply */}
               <Field label={t('step3')} hint={t('step3Hint')}>
-                <div className="rounded-2xl border border-line bg-paper focus-within:border-ink">
-                  <textarea
-                    className="block min-h-[110px] w-full resize-y rounded-t-2xl bg-transparent px-4 py-3 text-sm outline-none"
-                    value={draft.reply_text}
-                    disabled={!canEdit}
-                    aria-label={t('reply')}
-                    placeholder={t('replyPh')}
-                    onChange={(e) => patch('reply_text', e.target.value)}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3 py-2">
-                    <div className="flex flex-wrap gap-1">
-                      {VARIABLES.map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          disabled={!canEdit}
-                          onClick={() => insertVariable(v)}
-                          className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] text-soft transition hover:bg-line disabled:opacity-50"
-                        >
-                          {v}
-                        </button>
-                      ))}
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold tabular-nums ${
-                        draft.reply_text.length > responseLimit ? 'text-[#9F2F2D] dark:text-[#f2a8a8]' : 'text-muted'
-                      }`}
-                    >
-                      {draft.reply_text.length} / {responseLimit}
-                    </span>
+                {splitDm && (
+                  <div className="mb-3">
+                    <p className="mb-1.5 text-xs font-bold">{t('publicReplyLabel')}</p>
+                    <p className="text-[11px] text-muted">{t('commentsDmHint')}</p>
                   </div>
+                )}
+                <div className="space-y-2">
+                  {[draft.reply_text, ...(draft.reply_variants ?? [])].map((text, i) => (
+                    <ResponseEditor
+                      key={i}
+                      label={String(i + 1)}
+                      value={text}
+                      disabled={!canEdit}
+                      placeholder={t('responsePh')}
+                      limit={responseLimit}
+                      onChange={(value) => {
+                        if (i === 0) patch('reply_text', value);
+                        else patch('reply_variants', (draft.reply_variants ?? []).map((r, j) => (j === i - 1 ? value : r)));
+                      }}
+                      {...(i > 0 && canEdit ? { onRemove: () => patch('reply_variants', (draft.reply_variants ?? []).filter((_, j) => j !== i - 1)) } : {})}
+                    />
+                  ))}
                 </div>
+                {canEdit && (draft.reply_variants ?? []).length < MAX_EXTRA_RESPONSES && (
+                  <button
+                    type="button"
+                    onClick={() => patch('reply_variants', [...(draft.reply_variants ?? []), ''])}
+                    className="mt-2 inline-flex items-center gap-1 rounded-full border border-line px-3 py-1 text-xs font-bold transition hover:border-ink"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('addResponse')}
+                  </button>
+                )}
+                <p className="mt-1.5 text-[11px] text-muted">{t('responsesHint')}</p>
                 <label className="mt-3 flex w-fit items-center gap-2 text-xs text-muted">
                   <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                   {t('waitPre')}
@@ -580,6 +618,40 @@ export default function AutomationsManager({
                   />
                   {t('waitPost')}
                 </label>
+                {splitDm && (
+                  <div className="mt-5">
+                    <p className="mb-1.5 text-xs font-bold">{t('dmLabel')}</p>
+                    <div className="space-y-2">
+                      {[draft.dm_text ?? '', ...(draft.dm_variants ?? [])].map((text, i) => (
+                        <ResponseEditor
+                          key={i}
+                          label={String(i + 1)}
+                          value={text}
+                          disabled={!canEdit}
+                          placeholder={t('dmPh')}
+                          limit={dmLimit}
+                          onChange={(value) => {
+                            if (i === 0) patch('dm_text', value);
+                            else patch('dm_variants', (draft.dm_variants ?? []).map((r, j) => (j === i - 1 ? value : r)));
+                          }}
+                          {...(i > 0 && canEdit ? { onRemove: () => patch('dm_variants', (draft.dm_variants ?? []).filter((_, j) => j !== i - 1)) } : {})}
+                        />
+                      ))}
+                    </div>
+                    {canEdit && (draft.dm_variants ?? []).length < MAX_EXTRA_RESPONSES && (
+                      <button
+                        type="button"
+                        onClick={() => patch('dm_variants', [...(draft.dm_variants ?? []), ''])}
+                        className="mt-2 inline-flex items-center gap-1 rounded-full border border-line px-3 py-1 text-xs font-bold transition hover:border-ink"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t('addResponse')}
+                      </button>
+                    )}
+                    <p className="mt-1.5 text-[11px] text-muted">{t('responsesHint')}</p>
+                    <p className="mt-3 text-[11px] text-muted">{t('dmSameWaitHint')}</p>
+                  </div>
+                )}
                 {!paid ? (
                   <p className="mt-1.5 text-[11px] text-muted">
                     {t('freeDelayNote')}{' '}
@@ -754,7 +826,7 @@ export default function AutomationsManager({
           <p className="pb-3 text-xs text-muted">
             {fill(t('freeNote'), {
               rules: FREE_AUTO_REPLY.rules,
-              day: FREE_AUTO_REPLY.dailyReplies,
+              day: dailyReplies === null ? 'unlimited' : dailyReplies.toLocaleString(),
               min: FREE_AUTO_REPLY.minDelaySeconds / 60,
               paidDay: AUTO_REPLY_LIMITS.paid.dailyReplies.toLocaleString(),
             })}{' '}
@@ -778,7 +850,13 @@ export default function AutomationsManager({
               <tbody className="divide-y divide-line-soft">
                 {rules.map((rule) => {
                   const ch = channelById(rule.channel_id);
-                  const where = `${rule.scope === 'comments' ? t('scopeComments') : rule.scope === 'both' ? `${t('scopeComments')} + ${t('scopeDms')}` : t('scopeDms')} · ${ch ? channelLabel(ch) : t('allChannels')}`;
+                  const kindLabel =
+                    rule.scope === 'messages'
+                      ? t('scopeMessages')
+                      : targetOf(rule) === 'comments_dm'
+                        ? t('scopeCommentsDm')
+                        : t('scopeComments');
+                  const where = `${kindLabel} · ${ch ? channelLabel(ch) : t('allChannels')}`;
                   const last = lastSent.get(rule.id);
                   const active = sheetOpen && selected === rule.id;
                   return (
@@ -1007,6 +1085,83 @@ function Field({
       </div>
       {children}
     </section>
+  );
+}
+
+/** One response box: its own textarea, variable tags inserted at the cursor. */
+function ResponseEditor({
+  label, value, onChange, disabled, placeholder, limit, onRemove,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  placeholder: string;
+  limit: number;
+  onRemove?: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const insert = (token: string) => {
+    const el = ref.current;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? value.length;
+    onChange(value.slice(0, start) + token + value.slice(end));
+    requestAnimationFrame(() => {
+      const node = ref.current;
+      if (!node) return;
+      node.focus();
+      const at = start + token.length;
+      node.setSelectionRange(at, at);
+    });
+  };
+  const over = value.length > limit;
+  return (
+    <div className="flex items-start gap-2">
+      <span className="mt-2.5 w-5 shrink-0 text-right text-[11px] font-bold tabular-nums text-muted">{label}</span>
+      <div className="min-w-0 flex-1 rounded-2xl border border-line bg-paper focus-within:border-ink">
+        <textarea
+          ref={ref}
+          className="block min-h-[84px] w-full resize-y rounded-t-2xl bg-transparent px-4 py-3 text-sm outline-none disabled:opacity-60"
+          value={value}
+          disabled={disabled}
+          aria-label={'Response ' + label}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3 py-2">
+          <div className="flex flex-wrap gap-1">
+            {VARIABLES.map((v) => (
+              <button
+                key={v}
+                type="button"
+                disabled={disabled}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insert(v)}
+                className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] text-soft transition hover:bg-line disabled:opacity-50"
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+          <span className={over ? 'text-[11px] font-semibold tabular-nums text-[#9F2F2D] dark:text-[#f2a8a8]' : 'text-[11px] font-semibold tabular-nums text-muted'}>
+            {value.length} / {limit}
+          </span>
+        </div>
+      </div>
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label="Remove response"
+          title="Remove response"
+          onClick={onRemove}
+          className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted transition hover:bg-surface hover:text-ink"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      ) : (
+        <span className="w-8 shrink-0" />
+      )}
+    </div>
   );
 }
 

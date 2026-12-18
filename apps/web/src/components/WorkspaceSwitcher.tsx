@@ -48,23 +48,29 @@ function TeamDot({ path, name, size }: { path?: string | null; name: string; siz
 
 /**
  * Masthead workspace switcher. The dropdown lists every team the user
- * belongs to; "+ Create team" hands off to the team page (plan limits are
- * enforced by the DB's WORKSPACE_LIMIT trigger and surfaced there).
- * Switching sticks the sosial_ws cookie server-side, then refreshes the
- * whole tree.
+ * belongs to and, when the owner's effective plan still has room, offers
+ * "+ Create team" inline. Switching and creation stick the sosial_ws cookie
+ * server-side, then refresh the whole tree. The database WORKSPACE_LIMIT
+ * trigger stays the final backstop.
  */
 export default function WorkspaceSwitcher({
   current,
   workspaces,
+  canCreateTeam = false,
 }: {
   current: WorkspaceOption;
   workspaces: WorkspaceOption[];
+  /** True when the owner's effective plan still has room for another team. */
+  canCreateTeam?: boolean;
 }) {
   const router = useRouter();
   const { refresh, cancel } = useSwitchTransition();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [err, setErr] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
   // Once the server confirms the new team, the label is authoritative again —
@@ -83,7 +89,11 @@ export default function WorkspaceSwitcher({
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      if (box.current && !box.current.contains(e.target as Node)) {
+        setOpen(false);
+        setCreating(false);
+        setErr(null);
+      }
     };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
@@ -112,6 +122,33 @@ export default function WorkspaceSwitcher({
       cancel();
       setBusy(false);
       setPending(null);
+    }
+  };
+
+  const create = async () => {
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch('/api/workspace/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErr(data.error ?? 'Could not create the team.');
+        return;
+      }
+      setOpen(false);
+      setCreating(false);
+      setErr(null);
+      setName('');
+      refresh();
+    } catch {
+      setErr('Network error, try again.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -156,6 +193,58 @@ export default function WorkspaceSwitcher({
               </button>
             </li>
           ))}
+          {canCreateTeam ? (
+            <li className="border-t border-line-soft">
+              {creating ? (
+                <div className="space-y-2 p-3">
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void create();
+                      if (e.key === 'Escape') {
+                        setCreating(false);
+                        setErr(null);
+                      }
+                    }}
+                    autoFocus
+                    placeholder="Team name"
+                    className="field !py-1.5 text-sm"
+                    aria-label="New team name"
+                  />
+                  {err ? <p className="text-[11px] font-semibold text-[#9F2F2D] dark:text-[#f2a8a8]">{err}</p> : null}
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void create()}
+                      disabled={busy || !name.trim()}
+                      className="flex-1 rounded-lg bg-ink px-2 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
+                    >
+                      {busy ? 'Creating...' : 'Create'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreating(false);
+                        setErr(null);
+                      }}
+                      className="rounded-lg bg-paper px-2 py-1.5 text-xs font-bold text-muted"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className="w-full px-4 py-2.5 text-left text-sm font-bold text-soft transition hover:bg-paper"
+                >
+                  + Create team
+                </button>
+              )}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

@@ -12,6 +12,7 @@ import { restPatch } from './rest';
 import { required } from './env';
 import { info, warn } from './logger';
 import { ensureToken as ensureTikTokToken } from './tiktok';
+import { businessScopesOf, ensureToken as ensureTikTokBusinessToken, getBusinessProfile } from './tiktokBusiness';
 import { ensureToken as ensureXToken } from './x';
 import { ensureToken as ensureLinkedInToken } from './linkedin';
 import { ensureToken as ensurePinterestToken } from './pinterest';
@@ -41,6 +42,7 @@ export interface ChannelRow {
   external_id: string;
   instance_url: string | null;
   metadata: Record<string, any> | null;
+  oauth_app_id?: string | null;
   status?: string;
   /** Background reads wait until then (usage.ts). */
   api_backoff_until?: string | null;
@@ -81,6 +83,7 @@ export function bundleFor(c: ChannelRow, t: TokenRow): any {
       external_id: c.external_id,
       instance_url: c.instance_url,
       metadata: c.metadata ?? {},
+      oauth_app_id: c.oauth_app_id ?? null,
     },
     secrets: {
       access_secret_id: t.access_token_secret_id,
@@ -105,6 +108,8 @@ export async function accessToken(c: ChannelRow, t: TokenRow): Promise<string> {
   switch (c.provider) {
     case 'tiktok':
       return ensureTikTokToken(b);
+    case 'tiktok_business':
+      return ensureTikTokBusinessToken(b);
     case 'x':
       return ensureXToken(b);
     case 'linkedin':
@@ -161,6 +166,10 @@ async function avatarUrl(c: ChannelRow, token: string): Promise<string> {
     case 'tiktok': {
       const j = await getJson(`${TT_API}/user/info/?fields=open_id,avatar_url`, token);
       return firstString(j?.data?.user?.avatar_url);
+    }
+    case 'tiktok_business': {
+      const prof = await getBusinessProfile(token, ext, businessScopesOf(c.metadata));
+      return firstString(prof?.profile_image);
     }
     case 'discord': {
       // Guild icon is public CDN, no token needed in the URL itself.
@@ -301,8 +310,8 @@ async function avatarUrl(c: ChannelRow, token: string): Promise<string> {
 
 export async function listChannels(): Promise<ChannelRow[]> {
   const url =
-    `${base()}/rest/v1/connected_channels?status=eq.connected` +
-    `&select=id,workspace_id,provider,external_id,instance_url,metadata,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
+    `${base()}/rest/v1/connected_channels?status=in.(connected,inactive)` +
+    `&select=id,workspace_id,provider,external_id,instance_url,metadata,oauth_app_id,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
     `&limit=1000`;
   const r = await fetch(url, {
     headers: { apikey: key(), Authorization: `Bearer ${key()}` },

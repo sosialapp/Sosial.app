@@ -3,6 +3,14 @@ import type Stripe from 'stripe';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { stripe, stripeConfigured, ultimatePriceId } from '@/lib/billing/stripe';
 import { syncSubscription } from '@/lib/billing/stripeSync';
+import {
+  completeApiTopup,
+  completeAutoTopupIntent,
+  failApiTopup,
+  failAutoTopupIntent,
+  reverseApiTopup,
+  stripeId,
+} from '@/lib/apiPaygTopup';
 
 export const runtime = 'nodejs';
 
@@ -133,6 +141,10 @@ export async function POST(req: Request) {
           await completeHandle(session);
           break;
         }
+        if (session.metadata?.kind === 'api_topup') {
+          await completeApiTopup(session);
+          break;
+        }
         if (event.type !== 'checkout.session.completed') break;
         const subId =
           typeof session.subscription === 'string'
@@ -158,6 +170,9 @@ export async function POST(req: Request) {
       case 'checkout.session.async_payment_failed': {
         const session = event.data.object;
         if (session.metadata?.kind === 'handle') await supabaseAdmin().rpc('premium_handle_release', { p_session: session.id });
+        if (session.metadata?.kind === 'api_topup') {
+          await failApiTopup(session, 'failed');
+        }
         break;
       }
       case 'customer.subscription.created':
@@ -184,6 +199,24 @@ export async function POST(req: Request) {
           const sub = await retrieveSubscription(subId);
           if (sub) await syncSubscription(sub, null);
         }
+        break;
+      }
+      case 'payment_intent.succeeded': {
+        await completeAutoTopupIntent(event.data.object as Stripe.PaymentIntent);
+        break;
+      }
+      case 'payment_intent.payment_failed': {
+        await failAutoTopupIntent(event.data.object as Stripe.PaymentIntent);
+        break;
+      }
+      case 'charge.refunded': {
+        const charge = event.data.object as Stripe.Charge;
+        await reverseApiTopup(stripeId(charge.payment_intent), 'refunded');
+        break;
+      }
+      case 'charge.dispute.created': {
+        const dispute = event.data.object as Stripe.Dispute;
+        await reverseApiTopup(stripeId(dispute.payment_intent), 'disputed');
         break;
       }
       default:

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import { ChromeIcon, VERIFIED_SEAL } from '@/components/studio/blocks';
 import { providerMeta } from '@/lib/providers';
+import TaggablePhoto, { type PhotoTagging } from '@/components/studio/TaggablePhoto';
 
 /**
  * Pure single-card post preview in each network's own post style, no
@@ -57,12 +58,23 @@ function Body({ text, hashtagColor }: { text: string; hashtagColor?: string }) {
   );
 }
 
-function Media({ imageUrl, videoUrl, provider }: { imageUrl?: string; videoUrl?: string; provider: string }) {
+function Media({
+  imageUrl,
+  videoUrl,
+  provider,
+  tagging,
+}: {
+  imageUrl?: string;
+  videoUrl?: string;
+  provider: string;
+  tagging?: PhotoTagging;
+}) {
   const url = imageUrl ?? videoUrl;
   const kind = imageUrl ? 'image' : 'video';
   const natural = useNaturalSize(url, kind);
   if (!url) return null;
   const ratio = frameRatio(provider, kind, natural);
+  if (imageUrl && tagging) return <TaggablePhoto imageUrl={imageUrl} ratio={ratio} tagging={tagging} />;
   if (imageUrl) {
     // eslint-disable-next-line @next/next/no-img-element
     return (
@@ -172,6 +184,7 @@ export default function PostPreview({
   imageUrl,
   videoUrl,
   verified,
+  tagging,
 }: {
   provider: string;
   handle: string;
@@ -186,6 +199,8 @@ export default function PostPreview({
    * account itself, tighten per-account once connect flows record status.
    */
   verified?: boolean;
+  /** Instagram only: tap the photo to place photo tags. */
+  tagging?: PhotoTagging;
 }) {
   const meta = providerMeta(provider);
   if (!PREVIEWABLE.includes(provider)) {
@@ -206,7 +221,7 @@ export default function PostPreview({
           <span className="text-base leading-none font-bold text-[#111111] dark:text-[#F2F2F2]">···</span>
         </div>
           <Body text={body} />
-          <Media imageUrl={imageUrl} videoUrl={videoUrl} provider={provider} />
+          <Media imageUrl={imageUrl} videoUrl={videoUrl} provider={provider} tagging={tagging} />
           <div className="flex items-center gap-3.5 pt-0.5 text-[#111111] dark:text-[#F2F2F2]">
             <ChromeIcon name="ig-heart" size={22} color="currentColor" />
             <ChromeIcon name="ig-comment" size={21} color="currentColor" />

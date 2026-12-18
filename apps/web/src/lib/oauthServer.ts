@@ -1,6 +1,6 @@
 /**
  * Server-only OAuth plumbing for the /api/oauth/* routes: flow cookies
- * (httpOnly, 10-minute) carrying the provider + workspace + PKCE verifier
+ * (httpOnly; the flow 30 minutes, the page pick 10) carrying the provider + workspace + PKCE verifier
  * across the provider round-trip. The `state` query param echoes the nonce
  * so a forged return URL can't be replayed into another flow.
  */
@@ -18,6 +18,8 @@ export interface FlowState {
    *  /channels. Absent for plain same-tab links. */
   popup?: boolean;
   verifier?: string;
+  /** TikTok Business only: exact registered redirect URL used for exchange. */
+  redirectUri?: string;
   /** Mastodon only: instance + per-instance app credentials. */
   instance?: string;
   clientId?: string;
@@ -67,7 +69,7 @@ export function b64d<T>(s: string | undefined | null): T | null {
   }
 }
 
-export function cookieOpts(origin: string): {
+export function cookieOpts(origin: string, maxAge = 600): {
   httpOnly: boolean;
   sameSite: 'lax';
   secure: boolean;
@@ -79,6 +81,6 @@ export function cookieOpts(origin: string): {
     sameSite: 'lax',
     secure: origin.startsWith('https://'),
     path: '/',
-    maxAge: 600,
+    maxAge,
   };
 }

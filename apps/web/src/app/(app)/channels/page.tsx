@@ -23,6 +23,36 @@ export default async function ChannelsPage({
   const sb = await createClient();
   const channels = await fetchChannels(sb, ctx.workspace.id);
   const entitlement = await getEntitlement(ctx.workspace.id);
+  let channelPool: {
+    cap: number | null;
+    used: number;
+    active_cap?: number | null;
+    active_used?: number;
+    switch_enabled?: boolean;
+  } | null = null;
+  try {
+    const { data } = await sb.rpc('channel_pool', { p_workspace_id: ctx.workspace.id });
+    if (data && typeof data === 'object') {
+      const p = data as {
+        cap?: unknown;
+        used?: unknown;
+        active_cap?: unknown;
+        active_used?: unknown;
+        switch_enabled?: unknown;
+      };
+      if (typeof p.used === 'number') {
+        channelPool = {
+          cap: typeof p.cap === 'number' ? p.cap : null,
+          used: p.used,
+          active_cap: typeof p.active_cap === 'number' ? p.active_cap : null,
+          active_used: typeof p.active_used === 'number' ? p.active_used : undefined,
+          switch_enabled: p.switch_enabled === true,
+        };
+      }
+    }
+  } catch {
+    channelPool = null;
+  }
   const params = await searchParams;
 
   // Facebook Page pick pending from the OAuth callback (httpOnly cookie).
@@ -101,6 +131,7 @@ export default async function ChannelsPage({
           status={{ connected: params.connected, already: params.already, error: params.error }}
           canManage={ctx.workspace.role === 'owner' || ctx.workspace.role === 'admin'}
           plan={entitlement.plan}
+          channelPool={channelPool}
           setup={(params.setup ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 30)}
         />
       </div>

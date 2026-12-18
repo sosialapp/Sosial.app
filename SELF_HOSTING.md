@@ -164,6 +164,7 @@ https://social.example.com/auth.html
 | Instagram (Instagram Login) | developers.facebook.com | `IG_APP_ID`, `IG_APP_SECRET` |
 | Threads | developers.facebook.com | `THREADS_APP_ID`, `THREADS_APP_SECRET` |
 | TikTok | developers.tiktok.com | `TT_CLIENT_KEY`, `TT_CLIENT_SECRET` (photo posts also need `TT_PHOTO_HOST`) |
+| TikTok Business (comments, DMs, analytics) | business-api.tiktok.com | `TT_BUSINESS_CLIENT_ID`, `TT_BUSINESS_CLIENT_SECRET` (redirect URL: `https://<your domain>/api/oauth/tiktok-business/`) |
 | YouTube, Google Business Profile | console.cloud.google.com | `YT_CLIENT_ID`, `YT_CLIENT_SECRET` |
 | LinkedIn | linkedin.com/developers | `LI_CLIENT_ID`, `LI_CLIENT_SECRET` |
 | Pinterest | developers.pinterest.com | `PIN_CLIENT_ID`, `PIN_CLIENT_SECRET` |

@@ -26,6 +26,7 @@ import {
   type TokenRow,
 } from './avatars';
 import { ensureToken as ensureTikTokToken } from './tiktok';
+import { ensureToken as ensureTikTokBusinessToken } from './tiktokBusiness';
 import { ensureToken as ensureXToken } from './x';
 import { ensureToken as ensureLinkedInToken } from './linkedin';
 import { ensureToken as ensurePinterestToken } from './pinterest';
@@ -42,6 +43,7 @@ import { ensureToken as ensureGmbToken } from './gmb';
  *  it alive. */
 export const REFRESHABLE_PROVIDERS = [
   'tiktok',
+  'tiktok_business',
   'x',
   'linkedin',
   'pinterest',
@@ -57,7 +59,7 @@ export const REFRESHABLE_PROVIDERS = [
 async function getChannel(channelId: string): Promise<ChannelRow | null> {
   const rows = await rest<ChannelRow[]>(
     `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}` +
-      `&select=id,workspace_id,provider,external_id,instance_url,metadata,status,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
+      `&select=id,workspace_id,provider,external_id,instance_url,metadata,oauth_app_id,status,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
       `&limit=1`,
   );
   return rows?.[0] ?? null;
@@ -134,7 +136,10 @@ export async function refreshChannelToken(
   // Expired channels are retried too: Sync doubles as a repair button, and a
   // credential that was only marked dead by an earlier failed check (or a
   // transient provider outage) can come back valid.
-  if (!c || (c.status !== 'connected' && c.status !== 'expired')) return 'skipped';
+  if (
+    !c ||
+    (c.status !== 'connected' && c.status !== 'expired' && c.status !== 'inactive')
+  ) return 'skipped';
   if (!(REFRESHABLE_PROVIDERS as readonly string[]).includes(c.provider)) return 'skipped';
 
   /** Bell-notify owner+admins that this channel's auth is dead (p62). The DB
@@ -177,7 +182,7 @@ export async function refreshChannelToken(
     ) {
       await pingChannel(c, t);
       await restPatch('connected_channels', c.id, {
-        status: 'connected',
+        status: c.status === 'inactive' ? 'inactive' : 'connected',
         last_error: null,
         updated_at: new Date().toISOString(),
       });
@@ -187,6 +192,9 @@ export async function refreshChannelToken(
     switch (c.provider) {
       case 'tiktok':
         await ensureTikTokToken(b);
+        break;
+      case 'tiktok_business':
+        await ensureTikTokBusinessToken(b);
         break;
       case 'x':
         await ensureXToken(b);
@@ -216,7 +224,7 @@ export async function refreshChannelToken(
     // persisted any rotated secrets + expires_at. A pass clears an earlier
     // expired verdict, that is the health check actually repairing a channel.
     await restPatch('connected_channels', c.id, {
-      status: 'connected',
+      status: c.status === 'inactive' ? 'inactive' : 'connected',
       last_error: null,
       updated_at: new Date().toISOString(),
     });

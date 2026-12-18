@@ -33,6 +33,10 @@ import { createClient } from '@/lib/supabase/client';
 import { edgeErrorMessage } from '@/lib/functions';
 import { providerMeta } from '@/lib/providers';
 import { usePostgresChanges } from '@/lib/realtime';
+import { createPortal } from 'react-dom';
+import {
+  DM_COMMENTER_PROVIDERS, ONE_PRIVATE_REPLY, dmErrorText, privateReplyExpired, privateReplyState,
+} from '@/lib/directMessages';
 import type { ConnectedChannel } from '@/lib/types';
 
 interface CommentRow {
@@ -48,8 +52,14 @@ interface CommentRow {
   created_at: string;
   status: string;
   is_own: boolean;
+  /** 'mention' (p251): a post elsewhere that mentions or tags the account. */
+  kind?: string | null;
   /** Stars (1-5) when it is a Google review (p227); null for comments. */
   rating?: number | null;
+  /** DM to the commenter (p251). */
+  private_reply_requested_at?: string | null;
+  private_reply_at?: string | null;
+  private_reply_error?: string | null;
   /** Optimistic row: sent from this page, not yet confirmed by the worker. */
   pending?: boolean;
 }
@@ -66,16 +76,21 @@ function Stars({ value }: { value: number }) {
 }
 
 /** Providers the sync engine can reply on. */
-const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin', ...(X_INBOX ? ['x'] : [])]);
+const REPLY_PROVIDERS = new Set([
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb', 'tiktok_business',
+  ...(X_INBOX ? ['x'] : []),
+]);
 /** Providers that let the account hide a comment from the public. */
-const HIDE_PROVIDERS = new Set(['facebook', 'instagram']);
+const HIDE_PROVIDERS = new Set(['facebook', 'instagram', 'tiktok_business']);
 const NO_REPLY_TEXT: Record<string, string> = {
   tiktok: 'Replies for TikTok are planned.',
   pinterest: 'Replies are not exposed by the Pinterest API.',
+  devto: 'DEV has no API for writing comments, so answer this one on dev.to.',
 };
 
 const SELECT =
-  'id,channel_id,platform,external_post_id,parent_external_id,external_id,author_name,author_avatar,body,created_at,status,is_own';
+  'id,channel_id,platform,external_post_id,parent_external_id,external_id,author_name,author_avatar,body,created_at,status,is_own,rating,private_reply_requested_at,private_reply_at,private_reply_error,kind';
 
 /** The post a conversation hangs off (p101), cached by the comment sweep. */
 interface PostContext {
@@ -151,7 +166,7 @@ export default function CommentsFeed({
   const [posts, setPosts] = useState<Record<string, PostContext>>({});
   const [chan, setChan] = useState<string>('all');
   const [order, setOrder] = useState<'new' | 'old'>('new');
-  const [show, setShow] = useState<'all' | 'open'>('all');
+  const [show, setShow] = useState<'all' | 'open' | 'mentions'>('all');
   /** Open post (group key). */
   const [sel, setSel] = useState<string | null>(null);
   /** group key -> draft text */
@@ -163,11 +178,24 @@ export default function CommentsFeed({
   const [note, setNote] = useState<string | null>(null);
   /** A hide / unhide write is in flight. */
   const [stateBusy, setStateBusy] = useState(false);
+  /** p251: the comment whose author is being messaged privately. */
+  const [dmFor, setDmFor] = useState<CommentRow | null>(null);
+  const [dmText, setDmText] = useState('');
+  const [dmBusy, setDmBusy] = useState(false);
+  const [dmErr, setDmErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const convoScroll = useRef<HTMLDivElement | null>(null);
 
   const channelById = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
+  // A step the user has to take on the platform before comments can sync
+  // (Telegram bot admin, VK key rights...), written by the worker (p249).
+  const setupNote = useMemo(() => {
+    const lines = channels
+      .filter((c) => typeof c.metadata?.['commentsSetup'] === 'string' && c.metadata['commentsSetup'])
+      .map((c) => `${c.display_name || providerMeta(c.provider).label}: ${String(c.metadata?.['commentsSetup'])}`);
+    return lines.length ? lines.join('\n') : null;
+  }, [channels]);
   const { seen, markSeen, ready: seenReady } = useSeen(workspaceId, 'comments');
 
   /** Keep optimistic rows until the worker's copy of them shows up. */
@@ -424,6 +452,34 @@ export default function CommentsFeed({
     [load, stateBusy],
   );
 
+  /** p251: queue a private DM to the comment's author; the worker sends it. */
+  const sendDm = async () => {
+    const c = dmFor;
+    const text = dmText.trim();
+    if (!c || !text || dmBusy) return;
+    setDmBusy(true);
+    setDmErr(null);
+    try {
+      const { error } = await createClient().rpc('request_private_reply', { p_comment: c.id, p_text: text });
+      if (error) throw new Error(dmErrorText(error.message));
+      const at = new Date().toISOString();
+      setRows((prev) => (prev ?? []).map((r) => (r.id === c.id ? { ...r, private_reply_requested_at: at, private_reply_error: null } : r)));
+      setDmFor(null);
+      setNote(`Sending a private message to ${commenterName(c.author_name, c.platform)}.`);
+      // The worker answers within seconds; pick up sent / failed.
+      for (const wait of [4000, 8000, 15000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        const next = await load();
+        const row = next.find((r) => r.id === c.id);
+        if (row && privateReplyState(row) !== 'sending') break;
+      }
+    } catch (e) {
+      setDmErr(e instanceof Error ? e.message : 'Could not send the message.');
+    } finally {
+      setDmBusy(false);
+    }
+  };
+
   const channelsWithRows = useMemo(() => {
     const ids = new Set((rows ?? []).map((r) => r.channel_id));
     return channels.filter((c) => ids.has(c.id));
@@ -494,6 +550,7 @@ export default function CommentsFeed({
   const filteredGroups = useMemo(() => {
     const hit = found ? groups.filter((g) => g.comments.some((c) => found.hits.has(c.id))) : groups;
     if (show === 'open') return hit.filter((g) => g.open.length > 0);
+    if (show === 'mentions') return hit.filter((g) => g.comments.some((c) => c.kind === 'mention'));
     return hit;
   }, [groups, show, found]);
   useEffect(() => {
@@ -503,6 +560,7 @@ export default function CommentsFeed({
   const shown = useMemo(() => filteredGroups.slice(0, listLimit), [filteredGroups, listLimit]);
   const moreInList = filteredGroups.length - shown.length;
   const openCount = useMemo(() => groups.reduce((n, g) => n + g.open.length, 0), [groups]);
+  const mentionCount = useMemo(() => groups.filter((g) => g.comments.some((c) => c.kind === 'mention')).length, [groups]);
 
   // Desktop shows both panes, so open the first post instead of an empty
   // right side; a phone stays on the list until a post is tapped.
@@ -569,7 +627,7 @@ export default function CommentsFeed({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
               <span className={`min-w-0 flex-1 truncate text-sm ${g.unread ? 'font-extrabold text-ink' : 'font-bold text-soft'}`}>
-                {caption || (g.platform === 'gmb' ? 'Google reviews' : g.externalPostId ? `${meta} post` : `${meta} comments`)}
+                {caption || g.comments.find((c) => c.kind === 'mention')?.body || (g.platform === 'gmb' ? 'Google reviews' : g.externalPostId ? `${meta} post` : `${meta} comments`)}
               </span>
               <span className="shrink-0 text-[11px] text-faint">{when(g.last)}</span>
             </span>
@@ -615,6 +673,9 @@ export default function CommentsFeed({
     <>
       <div className="space-y-2.5 border-b border-line px-4 pt-3.5 pb-3" data-tour="community-filters">
         <ChannelStrip channels={channelsWithRows} value={chan} onChange={setChan} />
+        {setupNote ? (
+          <p className="whitespace-pre-line rounded-xl bg-surface px-3 py-2 text-[11px] leading-relaxed text-muted">{setupNote}</p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
             label="Show"
@@ -623,6 +684,7 @@ export default function CommentsFeed({
             options={[
               { value: 'all', label: 'All posts' },
               { value: 'open', label: openCount ? `To answer · ${openCount}` : 'To answer' },
+              { value: 'mentions', label: mentionCount ? `Mentions · ${mentionCount}` : 'Mentions' },
             ]}
           />
           <Segmented
@@ -703,7 +765,9 @@ export default function CommentsFeed({
         const meta = providerMeta(g.platform).label;
         const caption = (post?.body ?? '').trim();
         const byExternal = new Map(g.comments.map((c) => [c.external_id, c]));
-        const canReply = REPLY_PROVIDERS.has(g.platform);
+        // p251: a mention is someone else's post; Instagram won't let apps answer there.
+        const isMention = g.comments.some((c) => c.kind === 'mention');
+        const canReply = REPLY_PROVIDERS.has(g.platform) && !(isMention && g.platform === 'instagram');
         // Next reply goes to the picked comment, else the newest one still
         // waiting for an answer, else the newest comment from someone else.
         const pickedId = targets[g.key];
@@ -730,10 +794,10 @@ export default function CommentsFeed({
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-faint">
                   <ChannelAvatar provider={g.platform} avatar={ch ? channelAvatar(ch.metadata) : undefined} size={16} />
-                  {g.platform === 'gmb' ? 'Google reviews' : `${meta} post`}{ch?.display_name ? ` · ${ch.display_name}` : ''}
+                  {isMention ? `Mentioned you on ${meta}` : g.platform === 'gmb' ? 'Google reviews' : `${meta} post`}{ch?.display_name ? ` · ${ch.display_name}` : ''}
                   {post?.posted_at ? ` · ${when(post.posted_at)}` : ''}
                 </p>
-                <p className="truncate text-[13px] font-bold text-soft">{caption || (g.platform === 'gmb' ? 'Google reviews' : `A ${meta} post`)}</p>
+                <p className="truncate text-[13px] font-bold text-soft">{caption || g.comments.find((c) => c.kind === 'mention')?.body || (g.platform === 'gmb' ? 'Google reviews' : `A ${meta} post`)}</p>
               </div>
               <span className="hidden shrink-0 text-[11px] font-bold text-muted sm:block">
                 {g.comments.filter((c) => !c.is_own).length} {g.platform === 'gmb' ? 'reviews' : 'comments'}
@@ -867,7 +931,11 @@ export default function CommentsFeed({
                                     Reply
                                   </button>
                                 ) : null}
-                                {HIDE_PROVIDERS.has(c.platform) ? (
+                                {DM_COMMENTER_PROVIDERS.has(c.platform) && !c.is_own && !c.pending &&
+                                !(c.kind === 'mention' && HIDE_PROVIDERS.has(c.platform)) ? (
+                                  <PrivateReplyAction c={c} onOpen={() => { setDmFor(c); setDmText(''); setDmErr(null); }} />
+                                ) : null}
+                                {HIDE_PROVIDERS.has(c.platform) && c.kind !== 'mention' ? (
                                   <button
                                     type="button"
                                     onClick={() => void moderate(c, true)}
@@ -898,7 +966,9 @@ export default function CommentsFeed({
 
             {!canReply ? (
               <p className="border-t border-line px-4 py-3 text-center text-xs text-faint">
-                {NO_REPLY_TEXT[g.platform] ?? 'Replies not available on this platform.'}
+                {isMention && g.platform === 'instagram'
+                  ? 'Instagram does not let apps comment on other people\u2019s posts. Open it in Instagram to answer.'
+                  : NO_REPLY_TEXT[g.platform] ?? 'Replies not available on this platform.'}
               </p>
             ) : target ? (
               <form
@@ -965,6 +1035,94 @@ export default function CommentsFeed({
     <div className="space-y-3">
       {err && !current ? <p className={errorBox}>{err}</p> : null}
       <InboxShell list={list} detail={detail} detailOpen={!!current} />
+      {dmFor && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="dm-commenter-title"
+              onClick={(e) => { if (e.target === e.currentTarget && !dmBusy) setDmFor(null); }}
+              onKeyDown={(e) => { if (e.key === 'Escape' && !dmBusy) setDmFor(null); }}
+            >
+              <div className="w-full max-w-md rounded-2xl border border-line bg-card p-5 shadow-xl">
+                <h2 id="dm-commenter-title" className="text-base font-bold text-ink">
+                  Message {commenterName(dmFor.author_name, dmFor.platform)} privately
+                </h2>
+                <p className="mt-1 text-xs text-muted">
+                  A direct message on {providerMeta(dmFor.platform).label}, only they see it.
+                  {ONE_PRIVATE_REPLY.has(dmFor.platform) ? ' The network allows one per comment, within 7 days.' : ''}
+                  {dmFor.platform === 'telegram' ? ' It only arrives if they have started your bot.' : ''}
+                  {dmFor.platform === 'vk' ? ' It only arrives if they allow messages from your community.' : ''}
+                </p>
+                <blockquote className="mt-3 line-clamp-3 rounded-xl bg-surface px-3 py-2 text-xs text-soft">{dmFor.body}</blockquote>
+                <textarea
+                  autoFocus
+                  className="field mt-3 min-h-[110px] w-full resize-y"
+                  value={dmText}
+                  maxLength={2000}
+                  aria-label="Private message"
+                  placeholder="Hi! Thanks for your comment..."
+                  onChange={(e) => setDmText(e.target.value)}
+                />
+                {dmErr ? <p className={`${errorBox} mt-2`}>{dmErr}</p> : null}
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <span className="mr-auto text-[11px] tabular-nums text-muted">{dmText.length} / 2000</span>
+                  <button type="button" className="btn-ghost" disabled={dmBusy} onClick={() => setDmFor(null)}>Cancel</button>
+                  <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={dmBusy || !dmText.trim()} onClick={() => void sendDm()}>
+                    {dmBusy ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+                    Send privately
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
+  );
+}
+
+/** "Message privately" on a comment, or where the DM to its author stands (p251). */
+function PrivateReplyAction({ c, onOpen }: { c: CommentRow; onOpen: () => void }) {
+  const state = privateReplyState(c);
+  if (state === 'sending') {
+    return (
+      <span className="inline-flex items-center gap-0.5 font-bold text-muted">
+        <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" /> Sending DM
+      </span>
+    );
+  }
+  if (state === 'sent' && ONE_PRIVATE_REPLY.has(c.platform)) {
+    return (
+      <span className="inline-flex items-center gap-0.5 font-bold text-[#346538] dark:text-[#8fd0a0]">
+        <Check className="h-3 w-3" aria-hidden="true" /> DM sent
+      </span>
+    );
+  }
+  const expired = privateReplyExpired(c.platform, c.created_at);
+  return (
+    <>
+      {state === 'sent' ? (
+        <span className="inline-flex items-center gap-0.5 font-bold text-[#346538] dark:text-[#8fd0a0]">
+          <Check className="h-3 w-3" aria-hidden="true" /> DM sent
+        </span>
+      ) : null}
+      {state === 'failed' ? (
+        <span className="font-bold text-[#9F2F2D] dark:text-[#f2a8a8]" title={c.private_reply_error ?? undefined}>
+          DM failed: {c.private_reply_error}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        onClick={onOpen}
+        disabled={expired}
+        title={expired ? 'The network only allows a private reply within 7 days of the comment.' : 'Send them a direct message'}
+        className="inline-flex items-center gap-0.5 font-bold text-muted transition hover:text-ink disabled:opacity-50"
+      >
+        <Send className="h-3 w-3" aria-hidden="true" />
+        {state === 'failed' ? 'Try the DM again' : 'Message privately'}
+      </button>
+    </>
   );
 }

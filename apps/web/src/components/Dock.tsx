@@ -23,6 +23,7 @@ import {
   Send,
   Settings,
   ShoppingBag,
+  Zap,
 } from '@/components/icons';
 import type { AppMode } from '@/lib/appMode';
 import { useAppMode } from './useAppMode';
@@ -70,6 +71,36 @@ function useCommunityUnseen(workspaceId: string) {
   return count;
 }
 
+/** Zap proposals waiting for a person (beta workspaces only). */
+function useZapWaiting(workspaceId: string, on: boolean) {
+  const [count, setCount] = useState(0);
+  const fetchWaiting = useCallback(async () => {
+    const { count: n, error } = await createClient()
+      .from('zap_actions')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId)
+      .eq('status', 'proposed')
+      .in('kind', ['reply', 'dm', 'handover', 'post', 'rule']);
+    if (!error) setCount(n ?? 0);
+  }, [workspaceId]);
+  useEffect(() => {
+    if (!on) return;
+    void fetchWaiting();
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchWaiting();
+    }, 60_000);
+    const onChange = () => void fetchWaiting();
+    window.addEventListener('focus', onChange);
+    window.addEventListener('sosial:zap-changed', onChange);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('focus', onChange);
+      window.removeEventListener('sosial:zap-changed', onChange);
+    };
+  }, [on, fetchWaiting]);
+  return on ? count : 0;
+}
+
 /** The grid menu: the Post hub's other sections, each at its own URL. */
 const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-bank'];
 
@@ -81,13 +112,18 @@ const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-ban
  * (lib/appMode): opening the link page is Profile link mode, and that rail's
  * Social media tile goes back to Home.
  */
-export default function Dock({ workspaceId, initialMode = 'social' }: {
+export default function Dock({ workspaceId, initialMode = 'social', zap = false, zapPreview = false }: {
   workspaceId: string;
   /** The last mode used (cookie), for pages both modes share. */
   initialMode?: AppMode;
+  /** Workspace is on the Zap beta (p264): show the Zap item. */
+  zap?: boolean;
+  /** The Zap preview (p304): the item shows, with no waiting badge. */
+  zapPreview?: boolean;
 }) {
   const t = useMessages();
   const unseen = useCommunityUnseen(workspaceId);
+  const zapWaiting = useZapWaiting(workspaceId, zap);
   const pathname = usePathname();
   const search = useSearchParams();
   const { mode } = useAppMode(initialMode);
@@ -121,10 +157,20 @@ export default function Dock({ workspaceId, initialMode = 'social' }: {
     {
       href: '/community/automations',
       label: t('dockAuto'),
-      match: (p) => p.startsWith('/community/automations') || p.startsWith('/community/api'),
+      match: (p) => p.startsWith('/community/automations') || p.startsWith('/community/api') || p.startsWith('/community/payg'),
       tint: '#E6B422',
       icon: <Bot className="h-6 w-6" aria-hidden="true" />,
     },
+    ...(zap || zapPreview
+      ? [{
+          href: '/zap',
+          label: zapWaiting > 0 ? `Zap, ${zapWaiting} waiting` : 'Zap',
+          match: (p: string) => p === '/zap' || p.startsWith('/zap/'),
+          tint: '#F5B700',
+          badge: zapWaiting,
+          icon: <Zap className="h-6 w-6" aria-hidden="true" />,
+        } satisfies DockItem]
+      : []),
     {
       label: t('dockMenu'),
       match: (p) => MENU_PATHS.includes(p),
@@ -135,7 +181,7 @@ export default function Dock({ workspaceId, initialMode = 'social' }: {
     {
       href: '/community',
       label: unseen > 0 ? `${t('dockCommunity')}, ${unseen} new` : t('dockCommunity'),
-      match: (p) => p === '/community' || (p.startsWith('/community/') && !p.startsWith('/community/automations') && !p.startsWith('/community/api')),
+      match: (p) => p === '/community' || (p.startsWith('/community/') && !p.startsWith('/community/automations') && !p.startsWith('/community/api') && !p.startsWith('/community/payg')),
       tint: '#3FB8C9',
       tour: 'community-badge',
       badge: unseen,

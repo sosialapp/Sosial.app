@@ -190,7 +190,7 @@ function BlockInner({ block, width, font, zoom = 1, cell = 1, boxPad = 0 }: { bl
       <div>
         {heading}
         {(block.items ?? []).map((line, i) => (
-          <p key={i} style={{ ...ff(font), fontSize: sz(11, 0.038), color: tc, lineHeight: 1.36, margin: 0 }}>{line}</p>
+          <p key={i} style={{ ...ff(font), fontSize: sz(11, 0.038), color: tc, lineHeight: 1.36, margin: 0 }}>{line || '\u00A0'}</p>
         ))}
       </div>
     );

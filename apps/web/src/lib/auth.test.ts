@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { callbackUrl, oauthErrorMessage, safeNextPath } from './auth';
+import {
+  callbackUrl,
+  normalizeSignupSource,
+  oauthErrorMessage,
+  safeNextPath,
+  signupSourceForOrigin,
+} from './auth';
 
 afterEach(() => {
   delete process.env.NEXT_PUBLIC_SITE_URL;
@@ -23,6 +29,11 @@ describe('callbackUrl', () => {
   it('ignores a blank site URL', () => {
     process.env.NEXT_PUBLIC_SITE_URL = '   ';
     expect(callbackUrl('http://localhost:3000')).toBe('http://localhost:3000/auth/callback');
+  });
+
+  it('keeps the callback on the API host', () => {
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://social.example.com';
+    expect(callbackUrl('https://api.social.example.com')).toBe('https://api.social.example.com/auth/callback');
   });
 });
 
@@ -70,5 +81,20 @@ describe('safeNextPath', () => {
 
   it('defaults post-login landing to the dashboard', () => {
     expect(safeNextPath(null)).toBe('/dashboard');
+  });
+});
+
+describe('signup source', () => {
+  it('normalizes explicit app and api sources only', () => {
+    expect(normalizeSignupSource('api')).toBe('api');
+    expect(normalizeSignupSource(' APP ')).toBe('app');
+    expect(normalizeSignupSource('other')).toBeNull();
+    expect(normalizeSignupSource(null)).toBeNull();
+  });
+
+  it('infers the API portal from the callback origin', () => {
+    expect(signupSourceForOrigin('https://api.social.example.com')).toBe('api');
+    expect(signupSourceForOrigin('https://api.localhost:3000')).toBe('api');
+    expect(signupSourceForOrigin('https://social.example.com')).toBe('app');
   });
 });

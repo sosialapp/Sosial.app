@@ -23,7 +23,8 @@ export function fail(
     | 'scheduled_in_past'
     | 'confirmation_required'
     | 'rate_limited'
-    | 'internal_error',
+    | 'internal_error'
+    | 'payg_not_available',
   message: string,
   extra?: Json,
 ): Json {

@@ -2,11 +2,14 @@
 import { readSecret } from './db';
 import { storageDownload, storageSign, storageHeadSize } from './rest';
 import { assertMediaAllowed } from './mediaLimits';
-import { instagramFeedImage, removeScratch } from './publishImages';
+import { instagramFeedImage, instagramStoryImage, removeScratch } from './publishImages';
+import { publishErrorKind } from './publishErrors';
+import { applyMentionText, handleFits, instagramUserTags, planMentions, type MentionPlan, type PostTag } from './mentions';
+import { tagResultOf, tagsOf, type TagResult } from './tags';
 
 const FB_GRAPH = 'https://graph.facebook.com/v21.0';
 const IG_GRAPH = 'https://graph.instagram.com';
-const IG_WAIT_MS = 90_000;
+const IG_WAIT_MS = 180_000;
 
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: any; format: string | null };
@@ -112,14 +115,22 @@ async function fbStory(b: Bundle, pageId: string, tokenValue: string): Promise<s
   const image = media(b, 'image')[0];
   if (!image) throw new Error('Facebook stories need a photo or video.');
   const url = await storageSign('post-media', image.storage_path, 3600);
+  // Page photo stories do not accept image_url. Upload an unpublished photo
+  // first, then publish the story with its photo_id.
+  const upQuery = new URLSearchParams({ url, published: 'false', access_token: tokenValue });
+  const upRes = await fetch(`${FB_GRAPH}/${pageId}/photos`, { method: 'POST', body: upQuery });
+  const upJ = await json(upRes);
+  if (!upRes.ok || upJ.error || !upJ.id) {
+    throw new Error(errorText(upJ, 'Facebook story photo upload failed.'));
+  }
   const r = await fetch(`${FB_GRAPH}/${pageId}/photo_stories`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image_url: url, access_token: tokenValue }),
+    body: JSON.stringify({ photo_id: String(upJ.id), access_token: tokenValue }),
   });
   const j = await json(r);
-  if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Facebook story failed.'));
-  return String(j.id);
+  if (!r.ok || j.error || (!j.post_id && !j.id)) throw new Error(errorText(j, 'Facebook story failed.'));
+  return String(j.post_id ?? j.id);
 }
 
 export async function publishFacebookTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
@@ -167,7 +178,7 @@ export async function publishFacebookTarget(bundle: Bundle): Promise<{ remoteId:
   }
   if (images.length > 1) {
     const ids: string[] = [];
-    for (const image of images.slice(0, 10)) {
+    for (const image of images.slice(0, 20)) {
       const bytes = await storageDownload(await storageSign('post-media', image.storage_path));
       ids.push(await fbForm(`/${pageId}/photos`, tokenValue, { published: 'false' }, {
         name: 'sosial.jpg', mime: image.mime_type || 'image/jpeg', bytes,
@@ -213,28 +224,123 @@ async function igCreate(id: string, accessToken: string, params: Record<string, 
   return String(j.id);
 }
 
-async function igStory(b: Bundle, igId: string, accessToken: string): Promise<string> {
-  const caption = b.target.caption ?? b.post.body ?? '';
-  const video = media(b, 'video')[0];
-  const image = media(b, 'image')[0];
-  let creationId: string;
-  if (video) {
-    const url = await storageSign('post-media', video.storage_path, 3600);
-    creationId = await igCreate(igId, accessToken, { media_type: 'STORIES', video_url: url, caption });
-  } else if (image) {
-    const url = await storageSign('post-media', image.storage_path, 3600);
-    creationId = await igCreate(igId, accessToken, { media_type: 'STORIES', image_url: url, caption });
-  } else {
-    throw new Error('Instagram stories need a photo or video.');
-  }
-  await waitInstagram(creationId, accessToken);
-  const r = await fetch(`${IG_GRAPH}/${igId}/media_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
-  const j = await json(r);
-  if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram story publish failed.'));
-  return String(j.id);
+/**
+ * Photo tags for one publish (feed or story). Instagram refuses a whole
+ * container when it dislikes a tag (unknown or private account, tags on a
+ * surface that takes none), so a refused tagged container is retried once
+ * without `user_tags`, with the tags as @mentions in the caption instead
+ * (Instagram links those itself). `mode` records which one went out.
+ */
+interface IgTagState {
+  tags: PostTag[];
+  /** The caption with the tags written as @mentions (the fallback). */
+  textCaption: string;
+  mode?: 'tagged' | 'text';
+  note?: string;
 }
 
-export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
+export function igTagState(tags: PostTag[], caption: string): IgTagState {
+  const fit = tags.filter((t) => handleFits('instagram', t.handle));
+  const plan: MentionPlan = {
+    provider: 'instagram',
+    behaviour: 'link',
+    tags: fit.map((t) => ({ handle: t.handle, kind: 'link', text: `@${t.handle}` })),
+  };
+  return { tags: fit, textCaption: applyMentionText(caption, plan), mode: fit.length ? 'tagged' : undefined };
+}
+
+/**
+ * igCreate with photo tags. `build(caption)` makes the params; `withPosition`
+ * is false for reels and stories (Instagram takes usernames only there).
+ * Once a container refused the tags, later ones in the same publish (the
+ * other carousel slides) skip them too.
+ */
+export async function igCreateTagged(
+  create: (params: Record<string, string>) => Promise<string>,
+  build: (caption: string | null) => Record<string, string>,
+  state: IgTagState,
+  withPosition: boolean,
+): Promise<string> {
+  if (state.mode !== 'tagged') return create(build(state.mode === 'text' ? state.textCaption : null));
+  const userTags = instagramUserTags(state.tags, withPosition);
+  try {
+    return await create({ ...build(null), user_tags: JSON.stringify(userTags) });
+  } catch (e: any) {
+    const message = String(e?.message ?? e ?? '');
+    // Throttling is not about the tags; let the dispatcher wait it out.
+    if (publishErrorKind(message) === 'rate') throw e;
+    state.mode = 'text';
+    state.note = message.slice(0, 200);
+    return create(build(state.textCaption));
+  }
+}
+
+async function igStory(b: Bundle, igId: string, accessToken: string): Promise<{ id: string; tags: IgTagState }> {
+  const caption = b.target.caption ?? b.post.body ?? '';
+  const tags = igTagState(tagsOf(b), caption);
+  const create = (params: Record<string, string>) => igCreate(igId, accessToken, params);
+  const video = media(b, 'video')[0];
+  const image = media(b, 'image')[0];
+  let scratch: string | undefined;
+  try {
+    let creationId: string;
+    if (video) {
+      const url = await storageSign('post-media', video.storage_path, 3600);
+      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', video_url: url, caption: c ?? caption }), tags, false);
+    } else if (image) {
+      const hosted = await instagramStoryImage(image);
+      scratch = hosted.scratchKey;
+      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', image_url: hosted.url, caption: c ?? caption }), tags, false);
+    } else {
+      throw new Error('Instagram stories need a photo or video.');
+    }
+    await waitInstagram(creationId, accessToken);
+    const r = await fetch(`${IG_GRAPH}/${igId}/media_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
+    const j = await json(r);
+    if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram story publish failed.'));
+    return { id: String(j.id), tags };
+  } finally {
+    await removeScratch([scratch]);
+  }
+}
+
+/** The target's tag outcome across its story and feed publishes. */
+function igTagResult(all: PostTag[], story: IgTagState | null, feed: IgTagState | null): TagResult | undefined {
+  if (!all.length) return undefined;
+  const result = tagResultOf(planMentions('instagram', all));
+  if (story?.mode) result.story = story.mode;
+  if (feed?.mode) result.feed = feed.mode;
+  const note = feed?.note ?? story?.note;
+  if (note) result.note = note;
+  // Photo tags that never held went out as caption @mentions (links).
+  const held = story?.mode !== 'text' && feed?.mode !== 'text';
+  if (!held && result.photo.length) {
+    result.linked = result.photo;
+    result.photo = [];
+  }
+  return result;
+}
+
+/**
+ * The post's real Instagram address. Links use a short code, not the media
+ * id, so /p/<media id>/ goes nowhere; ask Graph for the permalink. Empty when
+ * it can't be read (like stories), which the app shows as no link.
+ */
+export async function igPermalink(mediaId: string, accessToken: string): Promise<string> {
+  try {
+    const r = await fetch(
+      `${IG_GRAPH}/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+    const j = await json(r);
+    const link = typeof j?.permalink === 'string' ? j.permalink : '';
+    return /^https:\/\/(www\.)?instagram\.com\//.test(link) ? link : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
   const b = bundle as Bundle;
   const accessToken = await token(b);
   const igId = b.channel.external_id;
@@ -252,8 +358,12 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
   });
   // Story first: a story failure leaves nothing else posted, so a retry
   // cannot duplicate the feed post.
-  const storyId = wantStory ? await igStory(b, igId, accessToken) : '';
-  if (!feed) return { remoteId: storyId, remoteUrl: '' };
+  const allTags = tagsOf(b);
+  const story = wantStory ? await igStory(b, igId, accessToken) : null;
+  const storyId = story?.id ?? '';
+  if (!feed) return { remoteId: storyId, remoteUrl: '', tagResult: igTagResult(allTags, story?.tags ?? null, null) };
+  const tags = igTagState(allTags, caption);
+  const create = (params: Record<string, string>) => igCreate(igId, accessToken, params);
 
   // Feed images are normalized to Instagram's allowed ratio (4:5 … 1.91:1)
   // before the container is created: a template canvas authored for stories
@@ -276,25 +386,35 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
         }
       }
       if (!coverUrl) coverUrl = String(b.target.options?.cover_url ?? '');
-      creationId = await igCreate(igId, accessToken, {
-        media_type: 'REELS',
-        video_url: url,
-        caption,
-        share_to_feed: 'true',
-        ...(coverUrl ? { cover_url: coverUrl } : {}),
-      });
+      creationId = await igCreateTagged(
+        create,
+        (c) => ({
+          media_type: 'REELS',
+          video_url: url,
+          caption: c ?? caption,
+          share_to_feed: b.target.options?.igShareToFeed === false ? 'false' : 'true',
+          ...(coverUrl ? { cover_url: coverUrl } : {}),
+        }),
+        tags,
+        false,
+      );
     } else if (images.length === 1) {
       const hosted = await instagramFeedImage(images[0]);
       scratch.push(hosted.scratchKey);
-      creationId = await igCreate(igId, accessToken, { image_url: hosted.url, caption });
+      creationId = await igCreateTagged(create, (c) => ({ image_url: hosted.url, caption: c ?? caption }), tags, true);
     } else if (images.length > 1) {
       const children: string[] = [];
-      for (const image of images.slice(0, 10)) {
+      for (const image of images.slice(0, 20)) {
         const hosted = await instagramFeedImage(image);
         scratch.push(hosted.scratchKey);
-        children.push(await igCreate(igId, accessToken, { image_url: hosted.url, is_carousel_item: 'true' }));
+        // Every slide carries the photo tags; the carousel itself takes none.
+        children.push(await igCreateTagged(create, () => ({ image_url: hosted.url, is_carousel_item: 'true' }), tags, true));
       }
-      creationId = await igCreate(igId, accessToken, { media_type: 'CAROUSEL', children: children.join(','), caption });
+      creationId = await igCreate(igId, accessToken, {
+        media_type: 'CAROUSEL',
+        children: children.join(','),
+        caption: tags.mode === 'text' ? tags.textCaption : caption,
+      });
     } else {
       throw new Error('Instagram needs a photo or video.');
     }
@@ -303,7 +423,11 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
     const j = await json(r);
     if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram publish failed.'));
     const remoteId = String(j.id);
-    return { remoteId, remoteUrl: `https://www.instagram.com/p/${remoteId}/` };
+    return {
+      remoteId,
+      remoteUrl: await igPermalink(remoteId, accessToken),
+      tagResult: igTagResult(allTags, story?.tags ?? null, tags),
+    };
   } finally {
     await removeScratch(scratch);
   }

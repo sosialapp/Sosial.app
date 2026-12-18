@@ -35,6 +35,7 @@ interface ChRow {
   external_id: string;
   workspace_id: string;
   metadata: Record<string, unknown> | null;
+  oauth_app_id?: string | null;
 }
 
 interface CreatorInfo {
@@ -110,7 +111,7 @@ serve(async (req: Request): Promise<Response> => {
 
   let q = admin
     .from("connected_channels")
-    .select("id, external_id, workspace_id, metadata")
+    .select("id, external_id, workspace_id, metadata, oauth_app_id")
     .eq("workspace_id", workspace_id)
     .eq("provider", "tiktok");
   if (wanted.length) q = q.in("id", wanted);
@@ -119,8 +120,8 @@ serve(async (req: Request): Promise<Response> => {
   const channels = (rows ?? []) as unknown as ChRow[];
   if (!channels.length) return bad("Connect TikTok first.", 404);
 
-  const key = Deno.env.get("TT_CLIENT_KEY") ?? "";
-  const secret = Deno.env.get("TT_CLIENT_SECRET") ?? "";
+  const envKey = Deno.env.get("TT_CLIENT_KEY") ?? "";
+  const envSecret = Deno.env.get("TT_CLIENT_SECRET") ?? "";
 
   const readSecret = async (id: string | null | undefined): Promise<string> => {
     if (!id) return "";
@@ -134,6 +135,20 @@ serve(async (req: Request): Promise<Response> => {
     tk: { access_token_secret_id: string; refresh_token_secret_id: string | null },
     current: string,
   ): Promise<string> => {
+    let key = envKey;
+    let secret = envSecret;
+    if (row.oauth_app_id) {
+      const { data: appData } = await admin
+        .from("api_oauth_apps")
+        .select("client_id, client_secret_secret_id")
+        .eq("id", row.oauth_app_id)
+        .maybeSingle();
+      const app = appData as { client_id?: string; client_secret_secret_id?: string | null } | null;
+      const byoSecret = await readSecret(app?.client_secret_secret_id);
+      if (!app?.client_id || !byoSecret) return current;
+      key = app.client_id;
+      secret = byoSecret;
+    }
     if (!key || !secret || !tk.refresh_token_secret_id) return current;
     // Same lease as the worker and tiktok-token: two refreshes of a single-use
     // token would sign one side out.

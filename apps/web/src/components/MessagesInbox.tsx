@@ -27,10 +27,11 @@ import { createClient } from '@/lib/supabase/client';
 import { edgeErrorMessage } from '@/lib/functions';
 import { providerMeta } from '@/lib/providers';
 import { usePostgresChanges } from '@/lib/realtime';
+import NewMessageDialog from '@/components/NewMessageDialog';
 import type { ConnectedChannel } from '@/lib/types';
 
 /** Phase-1 unified DM providers (capabilities.inbox). */
-const DM_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky', ...(X_INBOX ? ['x'] : [])]);
+const DM_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk', 'tiktok_business', ...(X_INBOX ? ['x'] : [])]);
 
 interface ConversationRow {
   id: string;
@@ -83,6 +84,8 @@ export default function MessagesInbox({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** p251: the "New message" dialog. */
+  const [composeNew, setComposeNew] = useState(false);
   const scroller = useRef<HTMLDivElement | null>(null);
   const input = useRef<HTMLTextAreaElement | null>(null);
   /** Id of the open conversation, read by the change handlers so that opening
@@ -105,13 +108,27 @@ export default function MessagesInbox({
   }, [convs, found, chan, order]);
   // Channels whose provider refused DM reads (paid tier / scope). The worker
   // backs off, so say it here instead of showing a permanently empty inbox.
+  // p249: a step the user has to take on the platform (inboxSetup, written
+  // by the worker), and the Telegram rule that bots only hear from people
+  // who started them.
   const blockedNote = useMemo(() => {
+    const lines: string[] = [];
+    const nameOf = (c: ConnectedChannel) => c.display_name || providerMeta(c.provider).label;
     const blocked = dmChannels.filter((c) => c.metadata?.['dmBlocked'] === true);
-    if (!blocked.length) return null;
-    const names = blocked.map((c) => c.display_name || providerMeta(c.provider).label).join(', ');
-    const why = blocked.map((c) => c.last_error).find(Boolean) ??
-      'that account has not granted message access yet.';
-    return `${names}: messages can't sync yet: ${why}`;
+    if (blocked.length) {
+      const why = blocked.map((c) => c.last_error).find(Boolean) ??
+        'that account has not granted message access yet.';
+      lines.push(`${blocked.map(nameOf).join(', ')}: messages can't sync yet: ${why}`);
+    }
+    for (const c of dmChannels) {
+      const step = c.metadata?.['inboxSetup'];
+      if (typeof step === 'string' && step) lines.push(`${nameOf(c)}: ${step}`);
+    }
+    const tg = dmChannels.filter((c) => c.provider === 'telegram' && !c.metadata?.['inboxSetup']);
+    if (tg.length) {
+      lines.push(`${tg.map(nameOf).join(', ')}: people show up here once they open your bot and press Start. Telegram bots cannot message anyone first.`);
+    }
+    return lines.length ? lines.join('\n') : null;
   }, [dmChannels]);
 
   const loadConvs = useCallback(async () => {
@@ -403,6 +420,16 @@ export default function MessagesInbox({
           <p className="text-[11px] font-bold uppercase tracking-wide text-faint">
             {convs ? `${visibleConvs.length} conversation${visibleConvs.length === 1 ? '' : 's'}${found ? ' found' : ''}` : 'Inbox'}
           </p>
+          {paid ? (
+            <button
+              type="button"
+              onClick={() => setComposeNew(true)}
+              className="ml-auto inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-soft transition hover:border-ink hover:text-ink"
+            >
+              <Send className="h-3 w-3" aria-hidden="true" />
+              New message
+            </button>
+          ) : null}
           <Segmented
             label="Sort conversations"
             value={order}
@@ -414,7 +441,7 @@ export default function MessagesInbox({
           />
         </div>
         {blockedNote ? (
-          <p className="rounded-xl bg-surface px-3 py-2 text-[11px] leading-relaxed text-muted">{blockedNote}</p>
+          <p className="whitespace-pre-line rounded-xl bg-surface px-3 py-2 text-[11px] leading-relaxed text-muted">{blockedNote}</p>
         ) : null}
       </div>
       {convs === null || (query && found?.term !== query) ? (
@@ -640,6 +667,24 @@ export default function MessagesInbox({
     <div className="space-y-3">
       {err && !open ? <p className={errorBox}>{err}</p> : null}
       <InboxShell list={list} detail={chat} detailOpen={!!open} />
+      {composeNew ? (
+        <NewMessageDialog
+          channels={channels}
+          onClose={() => setComposeNew(false)}
+          onSent={async (conversationId) => {
+            setComposeNew(false);
+            await loadConvs();
+            if (!conversationId) return;
+            const { data } = await createClient()
+              .from('conversations')
+              .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
+              .eq('id', conversationId)
+              .maybeSingle();
+            // openConv also loads the thread; setOpen alone left a spinner.
+            if (data) await openConv(data as ConversationRow);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

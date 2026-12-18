@@ -20,7 +20,7 @@ function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
 }
 
-const SUPPORTED = new Set(["facebook", "instagram"]);
+const SUPPORTED = new Set(["facebook", "instagram", "tiktok_business"]);
 
 serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -78,7 +78,7 @@ serve(async (req: Request): Promise<Response> => {
   if (!ch) return bad("The channel that owns this comment is gone.", 404);
   if ((ch as any).status !== "connected") return bad("That channel is disconnected, reconnect it in Connect.");
   const provider = String((ch as any).provider);
-  if (!SUPPORTED.has(provider)) return bad("Hiding comments works on Facebook and Instagram only.");
+  if (!SUPPORTED.has(provider)) return bad("Hiding comments works on Facebook, Instagram and TikTok Business only.");
 
   const { error: qErr } = await admin.rpc("enqueue_moderate_comment", {
     p_channel: (ch as any).id,

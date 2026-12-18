@@ -8,6 +8,7 @@ import { readSecret, updateSecret, callRpc, rest } from './db';
 import { storageSign, storageDownload, storageChunks, storageHeadSize } from './rest';
 import { assertMediaAllowed } from './mediaLimits';
 import { info } from './logger';
+import { byoOAuthApp } from './oauthApp';
 
 const X_TOKEN_ENDPOINT = 'https://api.x.com/2/oauth2/token';
 const X_API = 'https://api.x.com/2';
@@ -28,7 +29,7 @@ interface Bundle {
     byte_size: number | null;
     duration_ms: number | null;
   }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: any };
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: any; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -166,20 +167,23 @@ async function refreshUnderLease(b: Bundle, force: boolean): Promise<string> {
 
 async function refreshWith(b: Bundle, s: TokenState): Promise<string> {
   if (!s.refresh_token_secret_id) throw new Error(EXPIRED_MSG);
-  const clientId = String(b.channel.metadata?.xClientId ?? '');
+  const byo = await byoOAuthApp(b.channel.oauth_app_id);
+  const clientId = byo?.id || String(b.channel.metadata?.xClientId ?? '');
   if (!clientId) {
     throw new Error('X channel imported before client-id metadata, toggle cloud publishing off and on in Connect to refresh.');
   }
   const refresh = await readSecret(s.refresh_token_secret_id);
   if (!refresh) throw new Error(EXPIRED_MSG);
   const body = new URLSearchParams({
-    client_id: clientId,
+    ...(byo?.secret ? {} : { client_id: clientId }),
     grant_type: 'refresh_token',
     refresh_token: refresh,
   });
+  const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  if (byo?.secret) headers.Authorization = `Basic ${Buffer.from(`${clientId}:${byo.secret}`).toString('base64')}`;
   const r = await fetch(X_TOKEN_ENDPOINT, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers,
     body: body.toString(),
   });
   const j: any = await r.json().catch(() => ({}));

@@ -25,8 +25,12 @@ const TOKEN_TTL_MS = 5 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Fingerprint of a call. `confirm` is left out: the second call carries the
+ *  approval id itself, and the approval is for the action, not for that field. */
 function argsHash(workspaceId: string, keyId: string, tool: string, args: unknown): string {
-  return createHash('sha256').update(JSON.stringify({ workspaceId, keyId, tool, args })).digest('hex');
+  const rest = args && typeof args === 'object' ? { ...(args as Record<string, unknown>) } : args;
+  if (rest && typeof rest === 'object') delete (rest as Record<string, unknown>).confirm;
+  return createHash('sha256').update(JSON.stringify({ workspaceId, keyId, tool, args: rest })).digest('hex');
 }
 
 type Row = {

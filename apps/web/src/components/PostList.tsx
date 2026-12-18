@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import React, { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Check,
@@ -29,6 +29,7 @@ import { createClient } from '@/lib/supabase/client';
 import {
   approvePost,
   deletePost,
+  deletePostKeepRemote,
   requestChanges,
   retryFailedTargets,
   signAssetUrls,
@@ -43,6 +44,55 @@ import SocialPost from '@/components/SocialPost';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
+import { CHANNEL_POST_COLUMNS, DELETE_PROVIDERS, deleteInApp, type ChannelPostRow } from '@/lib/channelPosts';
+
+/** Where a sent post came from: Sosial, or posted straight on the network
+ *  (channel_posts rows with no post_target_id, read by the worker). */
+type Source = 'all' | 'sosial' | 'direct';
+const SOURCE_KEY: Record<Source, string> = { all: 'fSrcAll', sosial: 'fSrcSosial', direct: 'fSrcDirect' };
+
+/** One card in the list: a Sosial post (or chain), or a direct post. */
+type Group = { key: string; parts: PostWithTargets[]; date: string; direct?: ChannelPostRow };
+const NO_DIRECT: ChannelPostRow[] = [];
+
+/** The status line's link to the post on its network (opens in a new tab). */
+function NetLink({ href, children }: { href: string | null | undefined; children: React.ReactNode }) {
+  if (!href) return <>{children}</>;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="font-bold text-accent-ink underline-offset-2 hover:underline"
+    >
+      {children}
+    </a>
+  );
+}
+
+/** Sent copies that are live on a network (they have a remote id). */
+function liveTargets(parts: PostWithTargets[]) {
+  return parts.flatMap((p) => p.post_targets).filter((tg) => tg.remote_id && tg.status === 'sent');
+}
+
+/** Card waiting on the delete choice: a Sosial post (or chain) or a direct post. */
+type DelAsk = {
+  key: string;
+  ids: string[];
+  parts?: PostWithTargets[];
+  direct?: ChannelPostRow;
+  /** Picked "delete from the networks": one more confirm before it runs. */
+  sure?: boolean;
+};
+
+/** channel_posts.media_kind → the list's media filter buckets. */
+function directKind(k: string | null): 'text' | 'image' | 'video' {
+  const v = (k ?? '').toLowerCase();
+  if (!v || v === 'text') return 'text';
+  if (v.includes('video') || v.includes('reel') || v.includes('short')) return 'video';
+  return 'image';
+}
 
 export type Tab = 'all' | 'queue' | 'drafts' | 'approvals' | 'sent' | 'failed';
 
@@ -522,7 +572,88 @@ export default function PostList({
   const [monthSel, setMonthSel] = useState('');
   const [mediaSel, setMediaSel] = useState<'all' | 'text' | 'image' | 'video'>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [srcSel, setSrcSel] = useState<Source>('all');
+  const [direct, setDirect] = useState<ChannelPostRow[]>([]);
+  const [delAsk, setDelAsk] = useState<DelAsk | null>(null);
   const [, startTransition] = useTransition();
+
+  /** Filtered to exactly one network: the status line links to the post
+   *  there. With several networks (or none picked) there is no one right
+   *  link, so none is shown. */
+  const oneNet = chanSel.length === 1 ? chanSel[0] : null;
+  const withNetLink = (
+    ctx: ReturnType<typeof statusContext>,
+    parts: PostWithTargets[],
+  ): { icon: React.ReactNode; text: React.ReactNode; tone?: 'muted' | 'danger' | 'accent' } => {
+    if (!oneNet) return ctx;
+    const tg = parts.flatMap((p) => p.post_targets).find((x) => x.provider === oneNet && x.remote_url);
+    if (!tg) return ctx;
+    return {
+      ...ctx,
+      text: (
+        <>
+          {ctx.text} ·{' '}
+          <NetLink href={tg.remote_url}>{fill(t('viewOnNet'), { p: providerMeta(oneNet).label })}</NetLink>
+        </>
+      ),
+    };
+  };
+
+  /** Networks a delete can reach vs. the ones only their own app can. */
+  const splitNets = (targets: { provider: string; channel_id: string }[]) => {
+    const can = new Set<string>();
+    const inApp = new Set<string>();
+    for (const tg of targets) {
+      const ch = channelById.get(tg.channel_id);
+      if (!DELETE_PROVIDERS.has(tg.provider) || deleteInApp({ provider: tg.provider, metadata: ch?.metadata })) {
+        inApp.add(tg.provider);
+      } else can.add(tg.provider);
+    }
+    const names = (s: Set<string>) => [...s].map((p) => providerMeta(p).label).join(', ');
+    return { can: names(can), inApp: names(inApp), canCount: can.size };
+  };
+
+  async function confirmDelete(mode: 'sosial' | 'network') {
+    const ask = delAsk;
+    if (!ask) return;
+    setDelAsk(null);
+    if (ask.direct) {
+      const d = ask.direct;
+      setBusyId(ask.key);
+      setErr(null);
+      const { error } = await createClient().rpc('request_channel_post_delete', { p_post: d.id });
+      setBusyId(null);
+      if (error) setErr(/forbidden/.test(error.message) ? t('delOwnersOnly') : error.message);
+      else setDirect((prev) => prev.filter((x) => x.id !== d.id));
+      return;
+    }
+    await runMany(ask.key, ask.ids, (sb, id) => (mode === 'sosial' ? deletePostKeepRemote(sb, id) : deletePost(sb, id)));
+  }
+
+  // Sent and All also list what was posted straight on the network.
+  const showsDirect = tab === 'sent' || tab === 'all';
+  useEffect(() => {
+    if (!showsDirect || !workspaceId) return;
+    let live = true;
+    void createClient()
+      .from('channel_posts')
+      .select(CHANNEL_POST_COLUMNS)
+      .eq('workspace_id', workspaceId)
+      .is('post_target_id', null)
+      .is('deleted_at', null)
+      .not('posted_at', 'is', null)
+      // Nothing to show (a Threads repost has no text or picture of its own).
+      .or('thumbnail.not.is.null,body.neq.')
+      .order('posted_at', { ascending: false })
+      .limit(500)
+      .then(({ data }) => {
+        if (live && data) setDirect(data as unknown as ChannelPostRow[]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [showsDirect, workspaceId]);
+  const directShown = showsDirect ? direct : NO_DIRECT;
 
   const channelById = useMemo(() => {
     const m = new Map<string, ConnectedChannel>();
@@ -558,8 +689,9 @@ export default function PostList({
   const providersPresent = useMemo(() => {
     const set = new Set<string>();
     for (const p of posts) for (const t of p.post_targets) set.add(t.provider);
+    for (const d of directShown) set.add(d.provider);
     return [...set].sort((a, b) => providerMeta(a).label.localeCompare(providerMeta(b).label));
-  }, [posts]);
+  }, [posts, directShown]);
 
   /** YYYY-MM buckets actually present (for the month filter, newest first). */
   const monthsPresent = useMemo(() => {
@@ -568,8 +700,9 @@ export default function PostList({
       const d = dateOf(p);
       if (d.length >= 7) set.add(d.slice(0, 7));
     }
+    for (const d of directShown) if (d.posted_at) set.add(d.posted_at.slice(0, 7));
     return [...set].sort().reverse();
-  }, [posts]);
+  }, [posts, directShown]);
 
   const monthLabel = (ym: string) => {
     const [y, m] = ym.split('-').map(Number);
@@ -585,13 +718,18 @@ export default function PostList({
   };
 
   const activeFilterCount =
-    (query.trim() ? 1 : 0) + chanSel.length + (monthSel ? 1 : 0) + (mediaSel !== 'all' ? 1 : 0);
+    (query.trim() ? 1 : 0) +
+    chanSel.length +
+    (monthSel ? 1 : 0) +
+    (mediaSel !== 'all' ? 1 : 0) +
+    (showsDirect && srcSel !== 'all' ? 1 : 0);
 
   const clearFilters = () => {
     setQuery('');
     setChanSel([]);
     setMonthSel('');
     setMediaSel('all');
+    setSrcSel('all');
   };
 
   /** Chain parts render as ONE card, a thread draft is a single post. */
@@ -607,9 +745,10 @@ export default function PostList({
         const c = dateOf(a).localeCompare(dateOf(b));
         return sortNewest ? -c : c;
       });
-    const out: { key: string; parts: PostWithTargets[] }[] = [];
+    const out: Group[] = [];
     const seen = new Set<string>();
-    for (const p of filtered) {
+    const src: Source = showsDirect ? srcSel : 'all';
+    for (const p of src === 'direct' ? [] : filtered) {
       if (p.chain_id) {
         if (seen.has(p.chain_id)) continue;
         seen.add(p.chain_id);
@@ -619,21 +758,34 @@ export default function PostList({
         if (chanSel.length && !parts.some((x) => x.post_targets.some((t) => chanSel.includes(t.provider)))) continue;
         if (monthSel && !dateOf(parts[0]).startsWith(monthSel)) continue;
         if (mediaSel !== 'all' && groupMediaKind(parts) !== mediaSel) continue;
-        out.push({ key: `chain:${p.chain_id}`, parts });
+        out.push({ key: `chain:${p.chain_id}`, parts, date: dateOf(parts[0]) });
       } else {
         if (chanSel.length && !p.post_targets.some((t) => chanSel.includes(t.provider))) continue;
         if (monthSel && !dateOf(p).startsWith(monthSel)) continue;
         if (mediaSel !== 'all' && groupMediaKind([p]) !== mediaSel) continue;
-        out.push({ key: `post:${p.id}`, parts: [p] });
+        out.push({ key: `post:${p.id}`, parts: [p], date: dateOf(p) });
       }
     }
-    return out;
-  }, [posts, tab, sortNewest, query, chanSel, monthSel, mediaSel]);
+    if (src === 'sosial' || directShown.length === 0) return out;
+    for (const d of directShown) {
+      const date = d.posted_at ?? '';
+      if (q && !(d.body ?? '').toLowerCase().includes(q)) continue;
+      if (chanSel.length && !chanSel.includes(d.provider)) continue;
+      if (monthSel && !date.startsWith(monthSel)) continue;
+      if (mediaSel !== 'all' && directKind(d.media_kind) !== mediaSel) continue;
+      out.push({ key: `direct:${d.id}`, parts: [], date, direct: d });
+    }
+    // Interleave by time: a direct post sits where it went out.
+    return out.sort((a, b) => {
+      const c = a.date.localeCompare(b.date);
+      return sortNewest ? -c : c;
+    });
+  }, [posts, tab, sortNewest, query, chanSel, monthSel, mediaSel, srcSel, showsDirect, directShown]);
 
   // Pagination: 15 rows per page by default, page resets on filter/sort/data.
   useEffect(() => {
     setPage(1);
-  }, [tab, sortNewest, perPage, posts.length, query, chanSel, monthSel, mediaSel]);
+  }, [tab, sortNewest, perPage, posts.length, query, chanSel, monthSel, mediaSel, srcSel]);
   const totalPages = Math.max(1, Math.ceil(groups.length / perPage));
   const safePage = Math.min(page, totalPages);
   const pageGroups = groups.slice((safePage - 1) * perPage, safePage * perPage);
@@ -824,6 +976,21 @@ export default function PostList({
                 options={(['all', 'text', 'image', 'video'] as const).map((m) => ({ value: m, label: t(MEDIA_KEY[m]) }))}
               />
             </div>
+
+            {showsDirect ? (
+              <div className="mt-3">
+                <p className="text-[11px] font-bold text-muted">{t('fSource')}</p>
+                <SegmentedPills
+                  ariaLabel={t('fSource')}
+                  className="mt-1.5"
+                  trackClassName="flex-wrap overflow-visible rounded-2xl"
+                  buttonClassName="flex-1"
+                  value={srcSel}
+                  onChange={setSrcSel}
+                  options={(['all', 'sosial', 'direct'] as const).map((s) => ({ value: s, label: t(SOURCE_KEY[s]) }))}
+                />
+              </div>
+            ) : null}
           </aside>
         </div>
         <div className="min-w-0 space-y-4">
@@ -860,6 +1027,45 @@ export default function PostList({
         </div>
         {groups.length === 0 && <p className="text-sm text-muted">{t('nothingHere')}</p>}
         {pageGroups.map((g) => {
+          if (g.direct) {
+            const d = g.direct;
+            const net = providerMeta(d.provider).label;
+            const author = authorOf(d.channel_id, d.provider);
+            return (
+              <article key={g.key} className="rounded-3xl border border-line bg-card px-4 pt-3 pb-3.5 sm:px-5">
+                <SocialPost
+                  author={{ name: author.name, handle: author.handle, provider: d.provider, avatar: avatars[d.channel_id] }}
+                  channels={[{ provider: d.provider, avatar: avatars[d.channel_id], label: net }]}
+                  time={relTime(d.posted_at, t('unscheduled'))}
+                  timeTitle={d.posted_at ? formatDateTime(d.posted_at) : undefined}
+                  context={{
+                    icon: <ExternalLink />,
+                    text: <NetLink href={d.url}>{fill(t('directOn'), { p: net })}</NetLink>,
+                    tone: 'muted',
+                  }}
+                  body={d.body ?? ''}
+                  emptyLabel={t('noTextMedia')}
+                  media={d.thumbnail ? [{ id: d.id, kind: 'image', src: d.thumbnail }] : []}
+                  metrics={{ likes: d.likes, comments: d.comments, reposts: d.shares, views: d.views }}
+                  onOpen={d.url ? () => window.open(d.url!, '_blank', 'noopener,noreferrer') : undefined}
+                  footer={
+                    canApprove ? (
+                      <>
+                        <span className="flex-1" />
+                        <CardAction
+                          icon={Trash2}
+                          label={t('deleteLbl')}
+                          danger
+                          disabled={busyId === g.key}
+                          onClick={() => setDelAsk({ key: g.key, ids: [], direct: d })}
+                        />
+                      </>
+                    ) : null
+                  }
+                />
+              </article>
+            );
+          }
           const head = g.parts[0];
           const isChain = g.parts.length > 1;
           const meta = statusMeta(head.status, t);
@@ -908,7 +1114,7 @@ export default function PostList({
                   }))}
                   time={relTime(when, t('unscheduled'))}
                   timeTitle={when ? formatDateTime(when) : undefined}
-                  context={statusContext(head, t)}
+                  context={withNetLink(statusContext(head, t), g.parts)}
                   badge={
                     <>
                       {isChain ? (
@@ -1005,7 +1211,13 @@ export default function PostList({
                         label={isChain ? fill(t('deleteN'), { n: ids.length }) : t('deleteLbl')}
                         danger
                         disabled={busy}
-                        onClick={() => runMany(g.key, ids, (sb, id) => deletePost(sb, id))}
+                        onClick={() =>
+                          // Live somewhere: ask whether it goes from the networks too.
+                          // Never sent: nothing out there, delete as before.
+                          liveTargets(g.parts).length
+                            ? setDelAsk({ key: g.key, ids, parts: g.parts })
+                            : runMany(g.key, ids, (sb, id) => deletePost(sb, id))
+                        }
                       />
                     </>
                   }
@@ -1083,6 +1295,80 @@ export default function PostList({
         ) : null}
         </div>
       </div>
+
+      {delAsk ? (() => {
+        // A direct post lives on one network only; a Sosial post may be live on several.
+        const targets = delAsk.direct
+          ? [{ provider: delAsk.direct.provider, channel_id: delAsk.direct.channel_id }]
+          : [...new Map(liveTargets(delAsk.parts ?? []).map((tg) => [tg.channel_id, { provider: tg.provider, channel_id: tg.channel_id }])).values()];
+        const { can, inApp, canCount } = splitNets(targets);
+        const choice = (onClick: () => void, title: string, sub: string, danger?: boolean) => (
+          <button
+            type="button"
+            onClick={onClick}
+            className="w-full rounded-2xl border border-line bg-paper px-4 py-3 text-left transition hover:bg-bone"
+          >
+            <span className={`block text-sm font-bold ${danger ? 'text-[#9F2F2D] dark:text-[#f2a8a8]' : 'text-ink'}`}>{title}</span>
+            <span className="mt-0.5 block text-xs text-muted">{sub}</span>
+          </button>
+        );
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('delTitle')}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
+            onClick={() => setDelAsk(null)}
+          >
+            {delAsk.sure ? (
+              // Second step: deleting on the network can't be undone, so say it once more.
+              <div className="w-full max-w-sm rounded-3xl border border-line bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <p className="font-display text-lg font-extrabold tracking-tight">{fill(t('delSureTitle'), { n: can })}</p>
+                <p className="mt-2 text-sm text-soft">{fill(t('delSureB'), { n: can })}</p>
+                <button
+                  type="button"
+                  onClick={() => void confirmDelete('network')}
+                  className="mt-4 w-full rounded-full bg-[#9F2F2D] px-4 py-2.5 text-sm font-bold text-white transition hover:opacity-90"
+                >
+                  {fill(t('delSureYes'), { n: can })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDelAsk({ ...delAsk, sure: false })}
+                  className="mt-2 w-full rounded-full px-4 py-2 text-sm font-bold text-soft transition hover:bg-bone"
+                >
+                  {t('delBack')}
+                </button>
+              </div>
+            ) : (
+            <div className="w-full max-w-sm rounded-3xl border border-line bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <p className="font-display text-lg font-extrabold tracking-tight">{t('delTitle')}</p>
+              <div className="mt-4 space-y-2">
+                {!delAsk.direct
+                  ? choice(() => void confirmDelete('sosial'), t('delSosialOnly'), fill(t('delSosialOnlyB'), { n: [can, inApp].filter(Boolean).join(', ') }))
+                  : null}
+                {canCount > 0
+                  ? choice(
+                      () => setDelAsk({ ...delAsk, sure: true }),
+                      fill(t('delFromNets'), { n: can }),
+                      delAsk.direct ? t('delDirectB') : fill(t('delFromNetsB'), { n: can }),
+                      true,
+                    )
+                  : null}
+              </div>
+              {inApp ? <p className="mt-3 rounded-xl bg-surface px-3 py-2 text-xs text-muted">{fill(t('delInApp'), { n: inApp })}</p> : null}
+              <button
+                type="button"
+                onClick={() => setDelAsk(null)}
+                className="mt-4 w-full rounded-full px-4 py-2 text-sm font-bold text-soft transition hover:bg-bone"
+              >
+                {t('cancel')}
+              </button>
+            </div>
+            )}
+          </div>
+        );
+      })() : null}
     </div>
   );
 }

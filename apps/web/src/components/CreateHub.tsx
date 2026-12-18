@@ -38,6 +38,7 @@ import {
 import type { ConnectedChannel, MediaAssetRow, PostWithTargets, WorkspaceInfo } from '@/lib/types';
 import { gridThumb } from '@/lib/media';
 import { fetchPosts, signAssetUrls } from '@/lib/posts';
+import { parseTags } from '@/lib/mentions';
 import { createClient } from '@/lib/supabase/client';
 import {
   pushLibraryItem, tombstoneLibraryItem, pullLibraryRows,
@@ -382,6 +383,10 @@ export default function CreateHub({
     channelIds: string[];
     whenIso: string | null;
     threadsTopic: string;
+    /** Tagged people saved on the draft's targets (options.tags). */
+    tags: string[];
+    /** Their Instagram photo positions, by handle. */
+    tagSpots: Record<string, { x: number; y: number }>;
     /** Per-provider format picked last time ("post+story" and so on). */
     formats: Record<string, string>;
     /** Existing assets per part: id kept for the save, url only for preview. */
@@ -775,6 +780,12 @@ export default function CreateHub({
         .flatMap(targetsOf)
         .find((t) => t.provider === 'threads')?.options?.threadsTopic ?? '',
     );
+    const savedTags = parseTags(
+      parts.flatMap(targetsOf).find((t) => Array.isArray((t.options as { tags?: unknown } | null)?.tags))?.options?.tags,
+    );
+    const tags = savedTags.map((x) => x.handle);
+    const tagSpots: Record<string, { x: number; y: number }> = {};
+    for (const x of savedTags) if (x.x !== undefined && x.y !== undefined) tagSpots[x.handle] = { x: x.x, y: x.y };
     const formats: Record<string, string> = {};
     for (const t of parts.flatMap(targetsOf)) {
       const list = Array.isArray((t.options as { formats?: unknown } | null)?.formats)
@@ -792,6 +803,8 @@ export default function CreateHub({
       channelIds,
       whenIso: head.scheduled_at,
       threadsTopic,
+      tags,
+      tagSpots,
       formats,
       mediaParts,
     });
@@ -991,6 +1004,8 @@ export default function CreateHub({
             initialWhenIso={draftEdit?.whenIso ?? (draftEdit ? null : composeAt)}
             initialScheduled={!draftEdit && !!composeAt}
             initialThreadsTopic={draftEdit?.threadsTopic}
+            initialTags={draftEdit?.tags}
+            initialTagSpots={draftEdit?.tagSpots}
             initialMediaParts={draftEdit?.mediaParts}
             initialFormats={draftEdit?.formats}
             editingIds={draftEdit?.retired ? undefined : draftEdit?.postIds}

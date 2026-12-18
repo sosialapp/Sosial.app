@@ -7,6 +7,7 @@ import { fail } from '@/lib/mcp/respond';
 import { wwwAuthenticate } from '@/lib/mcpOauth';
 import { publicOrigin } from '@/lib/site';
 import { allowedTeams, type TeamRef } from '@/lib/teamAccess';
+import { attachRateLimitHeaders } from '@/lib/apiRateLimit';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
       headers: { 'WWW-Authenticate': wwwAuthenticate(publicOrigin(req)) },
     });
   }
+  if (ctx.rateLimited) return ctx.rateLimited;
 
   // The acting user: the key's creator (fall back to the workspace owner).
   const admin = supabaseAdmin();
@@ -70,15 +72,6 @@ export async function POST(req: Request) {
     .maybeSingle();
   const role = (mem as { role?: string } | null)?.role ?? 'member';
 
-  // OAuth connections (the Claude/ChatGPT connector) ask the signed-in user to
-  // approve each gated action in Sosial. A pasted MCP key keeps the token
-  // round-trip so headless automations still work.
-  const { data: grant } = await admin
-    .from('oauth_grants')
-    .select('id')
-    .eq('key_id', ctx.keyId)
-    .maybeSingle();
-  const approvalMode = Boolean(grant);
 
   // p173: other teams this key may work on (tools take an optional team_id).
   // Old keys with no creator stay on their own team.
@@ -102,7 +95,8 @@ export async function POST(req: Request) {
     role,
     scopes,
     teams,
-    approvalMode,
+    // p257: Auto, Approve first or Drafts only, set per key / connection.
+    postingMode: ctx.postingMode,
     origin: publicOrigin(req),
   });
 
@@ -148,7 +142,7 @@ export async function POST(req: Request) {
   if (!handled) {
     return Response.json(fail('internal_error', 'MCP produced no response.'), { status: 500 });
   }
-  return handled;
+  return attachRateLimitHeaders(handled, ctx);
 }
 
 /** GET: MCP clients probe reachability here (no auth required for the ping). */

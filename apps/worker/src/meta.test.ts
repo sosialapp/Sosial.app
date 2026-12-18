@@ -34,3 +34,23 @@ describe('target formats', () => {
     expect(feedOf(['story'])).toBeNull();
   });
 });
+
+describe('igPermalink', () => {
+  it('uses the permalink Graph returns, never /p/<media id>/', async () => {
+    const { igPermalink } = await import('./meta.js');
+    const real = globalThis.fetch;
+    let asked = '';
+    globalThis.fetch = (async (url: any) => {
+      asked = String(url);
+      return new Response(JSON.stringify({ permalink: 'https://www.instagram.com/p/Dg6NpIAH0VK/', id: '179' }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      expect(await igPermalink('179', 'tok')).toBe('https://www.instagram.com/p/Dg6NpIAH0VK/');
+      expect(asked).toContain('/179?fields=permalink');
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'x' } }), { status: 400 })) as typeof fetch;
+      expect(await igPermalink('179', 'tok')).toBe('');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

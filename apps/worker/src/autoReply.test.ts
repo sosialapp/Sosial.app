@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { pickResponse, responsesOf } from './autoReply';
 import {
   FREE_MIN_DELAY_SECONDS,
   FREE_RULE_LIMIT,
+  commentAuthorKey,
   effectiveDelaySeconds,
+  isGenericAuthorName,
   usableRules,
   matchesKeyword,
   matchesKeywords,
@@ -97,6 +100,22 @@ describe('renderTemplate', () => {
     expect(renderTemplate('Hi {{name}} 💛\n\nPrice list: /shop', { name: 'Ana' })).toBe(
       'Hi Ana 💛\n\nPrice list: /shop',
     );
+  });
+});
+
+describe('comment author identity', () => {
+  it('prefers the platform author id for cooldowns', () => {
+    expect(
+      commentAuthorKey({ id: 'c1', platform: 'instagram', authorName: '@ana', authorExternalId: '123' }),
+    ).toBe('ext:instagram:123');
+  });
+
+  it('never collapses placeholder author names across different comments', () => {
+    expect(isGenericAuthorName('Instagram user')).toBe(true);
+    expect(isGenericAuthorName('@ana')).toBe(false);
+    expect(commentAuthorKey({ id: 'c1', platform: 'instagram', authorName: 'Instagram user' })).toBe('comment:c1');
+    expect(commentAuthorKey({ id: 'c2', platform: 'instagram', authorName: 'Instagram user' })).toBe('comment:c2');
+    expect(commentAuthorKey({ id: 'c3', platform: 'instagram', authorName: '@ana' })).toBe('name:@ana');
   });
 });
 
@@ -196,15 +215,35 @@ describe('guardrails: loop guard and hourly cap', () => {
     expect(replyTier('business')).toBe('paid');
     expect(replyTier('ultimate')).toBe('ultimate');
   });
+
+  it('applies admin Custom limits to the team-wide caps', async () => {
+    const { TIER_LIMITS, replyTeamCaps } = await import('./autoReply.js');
+    expect(replyTeamCaps('free', {})).toEqual({
+      dailyCap: TIER_LIMITS.free.dailyCap,
+      hourlyCap: TIER_LIMITS.free.hourlyCap,
+    });
+    expect(replyTeamCaps('free', { autoReplyDailyCap: 450, autoReplyHourlyCap: 90 })).toEqual({
+      dailyCap: 450,
+      hourlyCap: 90,
+    });
+    expect(replyTeamCaps('solo', { autoReplyDailyCap: null, autoReplyHourlyCap: null })).toEqual({
+      dailyCap: null,
+      hourlyCap: null,
+    });
+    expect(replyTeamCaps('business', { autoReplyDailyCap: 12000 })).toEqual({
+      dailyCap: 12000,
+      hourlyCap: TIER_LIMITS.paid.hourlyCap,
+    });
+  });
 });
 
 describe('free plan limits', () => {
   const rule = (id: string, delay = 0, cap = 50) =>
     ({ id, delay_seconds: delay, daily_cap: cap }) as unknown as AutoReplyRule;
 
-  it('forces 5 minutes on free and 10 seconds on every other plan', () => {
+  it('forces 30 seconds on free and 10 seconds on every other plan', () => {
     expect(effectiveDelaySeconds(rule('a', 0), 'free')).toBe(FREE_MIN_DELAY_SECONDS);
-    expect(effectiveDelaySeconds(rule('a', 60), null)).toBe(FREE_MIN_DELAY_SECONDS);
+    expect(effectiveDelaySeconds(rule('a', 10), null)).toBe(FREE_MIN_DELAY_SECONDS);
     expect(effectiveDelaySeconds(rule('a', 900), 'free')).toBe(900);
     expect(effectiveDelaySeconds(rule('a', 0), 'pro')).toBe(10);
     expect(effectiveDelaySeconds(rule('a', 3), 'ultimate')).toBe(10);
@@ -215,5 +254,36 @@ describe('free plan limits', () => {
     const all = [rule('1'), rule('2'), rule('3'), rule('4')];
     expect(usableRules(all, 'free').map((r) => r.id)).toEqual(['1', '2'].slice(0, FREE_RULE_LIMIT));
     expect(usableRules(all, 'pro')).toHaveLength(4);
+  });
+});
+
+describe('pickResponse (p262)', () => {
+  const R = ['Just DMed {{first_name}}', 'Done', 'Check your inbox', 'Check your message', 'Open DM'];
+
+  it('returns the only response when there is one', () => {
+    expect(pickResponse(['Hi'], ['Hi'])).toBe('Hi');
+  });
+
+  it('prefers responses not used recently', () => {
+    const recent = ['Done', 'Check your inbox', 'Just DMed Alex', 'Open DM'];
+    expect(pickResponse(R, recent, () => 0)).toBe('Check your message');
+  });
+
+  it('spreads picks fairly over many replies', () => {
+    const recent: string[] = [];
+    const counts = new Map<string, number>();
+    let seed = 7;
+    const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+    for (let i = 0; i < 50; i++) {
+      const p = pickResponse(R, recent.slice(0, 10), rand);
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+      recent.unshift(p.replace('{{first_name}}', 'Sam'));
+    }
+    expect(counts.size).toBe(5);
+    for (const n of counts.values()) expect(Math.abs(n - 10)).toBeLessThanOrEqual(2);
+  });
+
+  it('responsesOf drops blanks and duplicates, max 5', () => {
+    expect(responsesOf({ reply_text: 'A', reply_variants: ['', 'B', 'A', 'C', 'D', 'E', 'F'] })).toEqual(['A', 'B', 'C', 'D', 'E']);
   });
 });

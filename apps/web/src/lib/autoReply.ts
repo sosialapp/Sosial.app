@@ -19,6 +19,8 @@ export interface AutoReplySettings {
   dry_run: boolean;
 }
 
+export type CommentAction = 'reply' | 'dm' | 'both';
+
 export interface AutoReplyRule {
   id: string;
   workspace_id: string;
@@ -37,6 +39,16 @@ export interface AutoReplyRule {
   per_post_cap: number;
   cooldown_minutes: number;
   first_reply_only: boolean;
+  /** Comments only (p251): answer in public, by DM to the commenter, or both. */
+  comment_action: CommentAction;
+  /** p261: the DM sent to the commenter when comment_action is 'both' (null: reply_text). */
+  dm_text: string | null;
+  /** p261: seconds before that DM (null: delay_seconds). */
+  dm_delay_seconds: number | null;
+  /** p263: up to 4 extra DM responses; the worker rotates them with dm_text. */
+  dm_variants?: string[];
+  /** p262: up to 4 extra responses; the worker rotates them with reply_text. */
+  reply_variants: string[];
   escalate_keywords: string[];
   priority: number;
   created_at?: string;
@@ -75,8 +87,14 @@ export interface AutoReplyChannel {
 
 const COMMENT_PROVIDERS = new Set([
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  // p249. DEV is read only (no comment write API), so it is not here.
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb',
+  // p293: TikTok API for Business Accounts comments.
+  'tiktok_business',
 ]);
-const MESSAGE_PROVIDERS = new Set(['facebook', 'instagram', 'mastodon', 'bluesky']);
+const MESSAGE_PROVIDERS = new Set([
+  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk', 'tiktok_business',
+]);
 // X replies and DMs only with the X inbox switch on (self-hosted; lib/xInbox.ts).
 if (X_INBOX) { COMMENT_PROVIDERS.add('x'); MESSAGE_PROVIDERS.add('x'); }
 
@@ -89,6 +107,12 @@ const REPLY_LIMITS: Record<string, { comment: number; message: number }> = {
   mastodon: { comment: 500, message: 500 },
   youtube: { comment: 10000, message: 10000 },
   linkedin: { comment: 1250, message: 1250 },
+  telegram: { comment: 4096, message: 4096 },
+  vk: { comment: 4096, message: 4096 },
+  wordpress: { comment: 5000, message: 5000 },
+  hashnode: { comment: 5000, message: 5000 },
+  gmb: { comment: 4096, message: 4096 },
+  tiktok_business: { comment: 2000, message: 6000 },
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -100,6 +124,12 @@ const PLATFORM_LABELS: Record<string, string> = {
   mastodon: 'Mastodon',
   youtube: 'YouTube',
   linkedin: 'LinkedIn',
+  telegram: 'Telegram',
+  vk: 'VK',
+  wordpress: 'WordPress',
+  hashnode: 'Hashnode',
+  gmb: 'Google Business',
+  tiktok_business: 'TikTok Business',
 };
 
 export const MATCH_MODES: { value: MatchMode; label: string; hint: string }[] = [
@@ -209,6 +239,11 @@ export interface RuleInput {
   per_post_cap?: unknown;
   cooldown_minutes?: unknown;
   first_reply_only?: unknown;
+  comment_action?: unknown;
+  dm_text?: unknown;
+  dm_delay_seconds?: unknown;
+  dm_variants?: unknown;
+  reply_variants?: unknown;
   escalate_keywords?: unknown;
   priority?: unknown;
 }
@@ -273,6 +308,34 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
 
   const channel_id = text(input.channel_id) || null;
 
+  // p261: 'both' sends a public reply and a separate DM, each with its own text.
+  const comment_action: CommentAction =
+    input.comment_action === 'dm' || input.comment_action === 'both' ? input.comment_action : 'reply';
+  const dm_text = text(input.dm_text) || null;
+  if (comment_action === 'both' && scope !== 'messages' && !dm_text) {
+    return { ok: false, error: 'Write the DM to send to the person who commented.' };
+  }
+  if (dm_text && dm_text.length > 5000) return { ok: false, error: 'DMs are limited to 5,000 characters.' };
+  // p263: extra DM responses (5 in all with dm_text), blanks and repeats dropped.
+  const dm_variants = (Array.isArray(input.dm_variants) ? input.dm_variants : [])
+    .map(text)
+    .filter((r, i, all) => r && r !== dm_text && all.indexOf(r) === i)
+    .slice(0, MAX_EXTRA_RESPONSES);
+  if (dm_variants.some((r) => r.length > 5000)) return { ok: false, error: 'DMs are limited to 5,000 characters.' };
+  // p262: extra responses (5 in all with reply_text), blanks and repeats dropped.
+  const reply_variants = (Array.isArray(input.reply_variants) ? input.reply_variants : [])
+    .map(text)
+    .filter((r, i, all) => r && r !== reply_text && all.indexOf(r) === i)
+    .slice(0, MAX_EXTRA_RESPONSES);
+  if (reply_variants.some((r) => r.length > 5000)) return { ok: false, error: "Replies are limited to 5,000 characters." };
+  const delay_seconds = int(input.delay_seconds, 60, AUTO_REPLY_LIMITS.paid.minDelaySeconds, 3600);
+  const dm_delay_seconds =
+    comment_action === 'both'
+      ? null
+      : input.dm_delay_seconds == null || input.dm_delay_seconds === ''
+        ? null
+        : int(input.dm_delay_seconds, delay_seconds, AUTO_REPLY_LIMITS.paid.minDelaySeconds, 3600);
+
   return {
     ok: true,
     value: {
@@ -285,12 +348,17 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
       keywords,
       keyword_mode,
       reply_text,
-      delay_seconds: int(input.delay_seconds, 60, AUTO_REPLY_LIMITS.paid.minDelaySeconds, 3600),
+      delay_seconds,
       max_age_minutes: int(input.max_age_minutes, 60, 1, 10080),
       daily_cap: int(input.daily_cap, 50, 1, 1000),
       per_post_cap: int(input.per_post_cap, 20, 1, 500),
       cooldown_minutes: int(input.cooldown_minutes, 1440, 0, 43200),
       first_reply_only: bool(input.first_reply_only, false),
+      comment_action,
+      dm_text,
+      dm_delay_seconds,
+      dm_variants,
+      reply_variants,
       escalate_keywords,
       priority: int(input.priority, 0, -100, 100),
     },
@@ -300,10 +368,10 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
 /**
  * Plan envelope. Mirrored by the worker (TIER_LIMITS in apps/worker/src/autoReply.ts)
  * and the DB rule-count trigger. null = unlimited. Every plan waits at least
- * 10 seconds before replying; free waits 5 minutes.
+ * 10 seconds before replying; free waits 30 seconds.
  */
 export const AUTO_REPLY_LIMITS = {
-  free: { rules: 2, dailyReplies: 100, hourlyReplies: 60, minDelaySeconds: 300 },
+  free: { rules: 2, dailyReplies: 100, hourlyReplies: 60, minDelaySeconds: 30 },
   paid: { rules: null, dailyReplies: 5000, hourlyReplies: 500, minDelaySeconds: 10 },
   ultimate: { rules: null, dailyReplies: null, hourlyReplies: null, minDelaySeconds: 10 },
 } as const;
@@ -314,6 +382,9 @@ export function autoReplyTier(plan: string | null | undefined): AutoReplyTier {
   if (!plan || plan === 'free') return 'free';
   return plan === 'ultimate' ? 'ultimate' : 'paid';
 }
+
+/** p262: responses a rule may rotate besides reply_text (5 in all). */
+export const MAX_EXTRA_RESPONSES = 4;
 
 export const FREE_AUTO_REPLY = AUTO_REPLY_LIMITS.free;
 
@@ -333,6 +404,11 @@ export const DEFAULT_RULE: RuleValues = {
   per_post_cap: 20,
   cooldown_minutes: 1440,
   first_reply_only: false,
+  comment_action: 'reply',
+  dm_text: null,
+  dm_delay_seconds: null,
+  dm_variants: [],
+  reply_variants: [],
   escalate_keywords: [],
   priority: 0,
 };

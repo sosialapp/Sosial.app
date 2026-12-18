@@ -1,8 +1,9 @@
 import 'server-only';
 import type Stripe from 'stripe';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { resolveFromPriceId, primaryPriceId, subscriptionPeriod } from '@/lib/billing/stripe';
+import { resolveFromPriceId, primaryPriceId, subscriptionPeriod, stripe } from '@/lib/billing/stripe';
 import { isPlanKey, isBillingInterval, type BillingInterval, type PlanKey } from '@/lib/billing/plans';
+import { claimOwnerTrial } from '@/lib/billing/trial';
 
 /**
  * Writes a workspace's subscriptions row from a live Stripe subscription.
@@ -58,18 +59,42 @@ export async function syncSubscription(sub: Stripe.Subscription, fallbackWorkspa
   const interval: BillingInterval | null =
     resolved?.interval ?? (isBillingInterval(metaInterval) ? metaInterval : null);
 
-  const inactive = TERMINAL.has(sub.status) || sub.status === 'incomplete';
+  const periodEnded = !!period.currentPeriodEnd && new Date(period.currentPeriodEnd).getTime() <= Date.now();
+  const expiredTrial = sub.status === 'trialing' && periodEnded;
+  const inactive = TERMINAL.has(sub.status) || sub.status === 'incomplete' || expiredTrial;
 
-  // Keep the first trial's start on the row: it survives the trial ending, so
-  // the checkout can refuse a second free trial for the same owner.
+  // Keep the first trial's start on the row and permanently on the owner's
+  // history record: it survives the trial ending, cancellation and subscription
+  // replacement, so a second free trial is refused forever.
   const trialStarted = typeof sub.trial_start === 'number' ? new Date(sub.trial_start * 1000).toISOString() : null;
+  if (trialStarted) {
+    const claimed = await claimOwnerTrial(workspaceId, plan, 'stripe');
+    if (!claimed && sub.status === 'trialing') {
+      const { data: existing } = await admin
+        .from('subscriptions')
+        .select('stripe_subscription_id')
+        .eq('workspace_id', workspaceId)
+        .maybeSingle();
+      const existingSubId = (existing as { stripe_subscription_id?: string | null } | null)?.stripe_subscription_id ?? null;
+      if (existingSubId && existingSubId !== sub.id) {
+        // Another subscription already owns this owner's one trial. Cancel the
+        // duplicate so two concurrent checkouts cannot both run free trials.
+        try {
+          await stripe().subscriptions.cancel(sub.id);
+        } catch (e) {
+          console.error('[trial] duplicate trial cancel failed:', e instanceof Error ? e.message : e);
+        }
+        return;
+      }
+    }
+  }
 
   await admin.from('subscriptions').upsert(
     {
       workspace_id: workspaceId,
       plan: inactive ? 'free' : plan,
       billing_interval: inactive ? null : interval,
-      status: sub.status,
+      status: expiredTrial ? 'canceled' : sub.status,
       stripe_customer_id: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,
       stripe_subscription_id: sub.id,
       stripe_price_id: inactive ? null : priceId,

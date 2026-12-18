@@ -6,28 +6,37 @@ import {
   createPost,
   publishPostNow,
   friendlyLimit,
+  mediaBlock as checkMediaFit,
   type ComposeArgs,
+  type MediaInput,
 } from '@/lib/posts';
+import { ingestRemoteMedia, REMOTE_INGEST_BUDGET_MS } from '@/lib/apiPaygMediaIngest';
+import { PAYG_VIDEO_MAX_BYTES, paygVideoCapBytes } from '@/lib/apiPaygMediaLimits';
 import type { PostWithTargets, ProviderKey } from '@/lib/types';
 import { CAPABILITIES } from '@/lib/compat';
-import { SITE_URL } from '@/lib/instance';
-import { providerMeta } from '@/lib/providers';
+import { isPublishableProvider, providerMeta } from '@/lib/providers';
 import { apiClientId, isValidIdempotencyKey } from '@/lib/apiKeys';
 import { mcpConfirmGuard } from './confirm';
+import { extraTools } from './moreTools';
+import type { PostingMode } from '@/lib/postingMode';
 import { mcpRate } from './ratelimit';
 import { ok, fail } from './respond';
 import { logTool } from './log';
-import { applyGenResult, normalizeResult, type GenPage } from '@/lib/studio/ai';
 import {
-  applyCardOptions,
-  buildDesign,
-  DESIGN_TEMPLATE_IDS,
-  DESIGN_TEMPLATES,
-  type DesignBrand,
-  type DesignTemplateId,
-} from '@/lib/studio/designApi';
-import { ALL_SOCIALS, blankProject, POST_SIZES, type SocialPlatform, type StudioProject } from '@/lib/studio/model';
-import { renderProject, withPlanWatermark } from '@/lib/studio/serverRender';
+  checkChannelPostDelete,
+  checkMessageReply,
+  findComment,
+  findDmChannel,
+  getDmRequest,
+  queuePrivateReply,
+  queueStartConversation,
+  listChannelPosts,
+  listConversations,
+  listMessages,
+  queueChannelPostDelete,
+  queueMessageReply,
+  type ApiResult,
+} from '@/lib/inboxApi';
 import { addBankNote, BankError, exportBank, listBanksSummary, searchBank } from '@/lib/bankService';
 import { BANK_ITEM_LIMITS } from '@/lib/contentBank';
 import { getEntitlement } from '@/lib/billing/entitlement';
@@ -53,10 +62,24 @@ import {
 
 /* ------------------------------- schemas ------------------------------- */
 
-/** Same field on every gated tool: it is the user's approval, not the agent's. */
+/** Tools that always need a confirmation (token, or a tap in Sosial in
+ *  Approve mode): permanent deletes. */
+const CONFIRM_TOOLS = new Set(['delete_post', 'delete_channel_post']);
+
+/** Actions that make something public or change what goes out. Approve mode
+ *  asks for a tap in Sosial; Drafts-only mode refuses them. New posts
+ *  (create_post) are handled in the tools: Approvals queue or
+ *  draft. update_post only counts when the post is not a draft. */
+const PUBLIC_TOOLS = new Set([
+  'update_post', 'schedule_post', 'unschedule_post',
+  'reply_to_comment', 'hide_comment', 'reply_to_message', 'dm_commenter', 'start_conversation',
+  'publish_link_page',
+]);
+
+/** The field on gated tools (deletes). */
 const CONFIRM_DESC =
-  'From a prior confirmation_required response: the approval_id after the user taps Approve in Sosial ' +
-  '(OAuth connections), or the confirmation_token for an MCP key. Never send this unless the user explicitly approved this exact action.';
+  'From a prior confirmation_required response for this exact call: the confirmation_token, or the approval_id ' +
+  'once the user tapped Approve in Sosial (connections set to Approve first).';
 
 const SearchBankShape = z.object({
   query: z.string().min(1).max(500).describe('What you are writing about, e.g. "shipping to Singapore" or "summer sale".'),
@@ -96,24 +119,11 @@ function bankFail(e: unknown) {
 const CreatePostShape = z.object({
   content: z.string().min(1).max(40000).describe('Post body text (plain text).'),
   title: z.string().max(200).optional().describe('Optional internal title.'),
-  media_ids: z.array(z.string().uuid()).max(10).optional().describe('media_assets ids to attach.'),
+  media_ids: z.array(z.string().uuid()).max(10).optional().describe('Photos or videos from the media library (ids from get_media), in order.'),
+  media_urls: z.array(z.string().url()).max(5).optional().describe('Public https links to photos or videos to attach (images up to 10 MB; videos up to per-platform limits, max 5 GB), e.g. from the content bank.'),
   channel_ids: z.array(z.string().uuid()).min(1).max(100).describe('Connected channel ids to target.'),
   scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
-  timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
-  idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
-  confirm: z.string().optional().describe(CONFIRM_DESC),
-});
-
-const RenderDesignShape = z.object({
-  design_id: z.string().min(1).max(80).describe('A design from create_design (design_id) or list_design_templates (saved_designs[].id).'),
-});
-
-const PostDesignShape = z.object({
-  design_id: z.string().min(1).max(80).describe('A design from create_design (design_id) or list_design_templates (saved_designs[].id).'),
-  channel_ids: z.array(z.string().uuid()).min(1).max(100).describe('Connected channel ids to target (get_channels).'),
-  content: z.string().max(40000).optional().describe('Post caption. Default: the caption saved with the design.'),
-  title: z.string().max(200).optional().describe('Optional internal title.'),
-  scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
+  publish_now: z.boolean().optional().describe('true posts right away (instead of a draft or scheduled_at). Follows the connection posting mode.'),
   timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
   confirm: z.string().optional().describe(CONFIRM_DESC),
@@ -144,64 +154,90 @@ const ListCommentsShape = z.object({
   cursor: z.string().optional().describe('Opaque cursor from a previous page.'),
 });
 
+const ListMentionsShape = z.object({
+  channel_id: z.string().uuid().optional().describe('Only mentions of this channel.'),
+  unanswered_only: z.boolean().optional().describe('Only mentions nobody answered yet.'),
+  limit: z.number().int().min(1).max(50).optional().describe('Default 20.'),
+  cursor: z.string().optional().describe('Opaque cursor from a previous page.'),
+});
+
 const ReplyCommentShape = z.object({
   comment_id: z.string().uuid().describe('The comment to answer (from list_comments).'),
   text: z.string().min(1).max(2000).describe('Reply body, 1-2000 characters. Public on the platform.'),
   confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
-const DesignBlockShape = z.union([
-  z.object({ type: z.literal('free'), heading: z.string().max(120).optional(), lines: z.array(z.string().max(300)).min(1).max(5) }),
-  z.object({ type: z.enum(['bullets', 'numbered']), heading: z.string().max(120).optional(), items: z.array(z.string().max(200)).min(1).max(6) }),
-  z.object({
-    type: z.literal('table'), heading: z.string().max(120).optional(),
-    columns: z.array(z.string().max(60)).min(1).max(3), rows: z.array(z.array(z.string().max(60)).max(3)).min(1).max(4),
-  }),
-  z.object({
-    type: z.enum(['bar', 'vbar', 'pie']), heading: z.string().max(120).optional(),
-    series: z.array(z.object({ label: z.string().max(40), value: z.number().finite() })).min(2).max(5),
-  }),
-]);
-const CreateDesignShape = z.object({
-  name: z.string().max(80).optional().describe('Design name shown in the Studio library.'),
-  template: z.enum(DESIGN_TEMPLATE_IDS as [DesignTemplateId, ...DesignTemplateId[]]).optional()
-    .describe('Built-in look (see list_design_templates). Default threads-dark.'),
-  base_design_id: z.string().max(80).optional()
-    .describe('Instead of a built-in template, build on one of the workspace\'s saved Studio designs (its first card\'s look).'),
-  size: z.enum(['square', 'portrait', 'story', 'landscape', 'a4']).optional().describe('Default portrait 4:5.'),
-  pages: z.array(z.object({
-    blocks: z.array(DesignBlockShape).min(1).max(4),
-    columns: z.boolean().optional().describe('Put the last two blocks side by side (do / dont, myth / fact, before / after).'),
-  })).min(1).max(10)
-    .describe('One entry per card. A carousel: hook card, content cards, takeaway card.'),
-  caption: z.string().max(5000).optional().describe('Suggested post caption saved with the design.'),
-  card_style: z.enum(['minimal', 'threads', 'x', 'facebook', 'instagram', 'bluesky']).optional()
-    .describe('Post chrome on every card (Threads, X, Facebook, Instagram, Bluesky or Minimal), on top of the template or saved design. Default: the template style.'),
-  logos: z.enum(['brand', 'mono', 'outline', 'tiles']).optional()
-    .describe('How the network logos under the card are drawn: brand (the networks own colours; plain white on a dark backdrop), mono (one colour that suits the backdrop), outline (line-drawn) or tiles (four bordered tiles). Default: the template style.'),
-  full_card: z.boolean().optional()
-    .describe('true: the post card is the whole image, sized to its content, with no backdrop or footer (like a screenshot of a post).'),
-  outline: z.object({
-    width: z.number().int().min(0).max(4).describe('Border thickness, 0 (none) to 4.'),
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe('Hex colour, e.g. #FFFFFF. Default white.'),
-  }).optional().describe('Border around a full card (only with full_card: true).'),
-  brand: z.object({
-    handle: z.string().min(1).max(60).describe('Handle in the card header, without @.'),
-    avatar_url: z.string().url().max(500).optional(),
-    footer: z.string().max(80).optional().describe('Line under the photo, e.g. "Follow for daily tips".'),
-  }).optional().describe('Defaults to the workspace\'s own connected channels.'),
+const HideCommentShape = z.object({
+  comment_id: z.string().uuid().describe('The comment to hide or unhide (from list_comments).'),
+  hide: z.boolean().optional().describe('true (default) hides the comment from the public; false unhides it.'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
 });
 
 /** Providers the sync engine can reply on; mirrors the reply-comment function. */
-const REPLY_PROVIDERS = new Set(['facebook', 'instagram', 'threads', 'mastodon', 'bluesky', ...(X_INBOX ? ['x'] : [])]);
+const REPLY_PROVIDERS = new Set([
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb', 'tiktok_business',
+  ...(X_INBOX ? ['x'] : []),
+]);
 const NO_REPLY_YET: Record<string, string> = {
-  youtube: 'Unified comments for YouTube are planned.',
-  linkedin: 'Unified comments for LinkedIn are planned.',
+  devto: 'DEV has no API for writing comments, so answer this one on dev.to.',
   tiktok: 'Unified comments for TikTok are planned.',
   pinterest: 'Comment replies are not exposed by the Pinterest API.',
 };
+/** Providers that expose hiding/unhiding comments; mirrors moderate-comment. */
+const HIDE_COMMENT_PROVIDERS = new Set(['facebook', 'instagram', 'tiktok_business']);
+
+const ListConversationsShape = z.object({
+  channel_id: z.string().uuid().optional().describe('Only conversations on this channel.'),
+  unread_only: z.boolean().optional().describe('Only conversations with unread messages.'),
+  limit: z.number().int().min(1).max(50).optional().describe('Default 20.'),
+  cursor: z.string().optional().describe('Opaque cursor from a previous page.'),
+});
+
+const ListMessagesShape = z.object({
+  conversation_id: z.string().uuid().describe('The conversation to read (from list_conversations).'),
+  limit: z.number().int().min(1).max(100).optional().describe('Newest first. Default 30.'),
+});
+
+const ReplyMessageShape = z.object({
+  conversation_id: z.string().uuid().describe('The conversation to answer (from list_conversations).'),
+  text: z.string().min(1).max(2000).describe('Message body, 1-2000 characters. Sent privately to that person.'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
+});
+
+const DmCommenterShape = z.object({
+  comment_id: z.string().uuid().describe('The comment whose author gets the DM (from list_comments).'),
+  text: z.string().min(1).max(2000).describe('Message body, 1-2000 characters. Only that person sees it.'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
+});
+
+const StartConversationShape = z.object({
+  channel_id: z.string().uuid().describe('The channel to send from (from get_channels).'),
+  recipient: z.string().min(1).max(200).describe('Handle, profile link or platform id: alice.bsky.social, @alice@mastodon.social, vk.com/durov, a Telegram numeric id.'),
+  text: z.string().min(1).max(2000).describe('Message body, 1-2000 characters.'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
+});
+
+const GetMessageRequestShape = z.object({
+  request_id: z.string().uuid().describe('From start_conversation.'),
+});
+
+const ListChannelPostsShape = z.object({
+  channel_id: z.string().uuid().describe('The channel (from get_channels).'),
+  limit: z.number().int().min(1).max(50).optional().describe('Newest first. Default 50.'),
+});
+
+const DeleteChannelPostShape = z.object({
+  channel_post_id: z.string().uuid().describe('The post to delete (an id from list_channel_posts).'),
+  confirm: z.string().optional().describe(CONFIRM_DESC),
+});
 
 /* ------------------------------ utilities ------------------------------ */
+
+/** inboxApi result → the MCP envelope. */
+function fromApi<T>(r: ApiResult<T>) {
+  return r.ok ? ok(r.data as Record<string, unknown>) : fail(r.code, r.message);
+}
 
 /** A shared post action's result as the MCP envelope. */
 function fromAction<T>(r: ActionResult<T>) {
@@ -252,17 +288,38 @@ export function createMcpTools(opts: {
   userId: string;
   keyId: string;
   role: string;
-  /** OAuth connections need a real user approval; MCP keys use tokens. */
-  approvalMode?: boolean;
+  /** p257: auto (default), approve (Approvals queue / tap in Sosial) or draft only. */
+  postingMode?: PostingMode;
   /** Public origin, for approval links. */
   origin?: string;
+  /** PAYG keys keep no post/comment/DM content after the work completes. */
+  billingMode?: 'plan' | 'payg';
 }) {
-  const { sb, admin, workspaceId, userId, keyId, role } = opts;
+  const { sb, admin, workspaceId, userId, keyId } = opts;
+  const apiPayg = opts.billingMode === 'payg';
+  const postingMode: PostingMode = opts.postingMode ?? 'auto';
+  // Approve mode: new posts are created as a member's would be, so they wait
+  // in the Approvals queue until an owner or admin approves them in Sosial.
+  const role = postingMode === 'approve' ? 'member' : opts.role;
   const writeGuard = mcpConfirmGuard(admin, workspaceId, keyId, {
-    approval: opts.approvalMode === true,
+    approval: postingMode === 'approve',
     origin: opts.origin,
   });
-  const rate = mcpRate(admin, keyId);
+  // Extra per-operation guard shared by every key in the workspace. The
+  // global request budget is enforced in Postgres by verifyApiKey.
+  const rate = mcpRate(admin, workspaceId);
+
+  /** What create_post reports, per posting mode. */
+  const postOutcome = (scheduleIso: string | null): Record<string, unknown> => {
+    if (!scheduleIso) return { status: 'draft' };
+    if (postingMode === 'draft') {
+      return { status: 'draft', note: 'Saved as a draft: this connection is set to Drafts only. The user publishes it in Sosial.' };
+    }
+    if (postingMode === 'approve') {
+      return { status: 'waiting_for_approval', note: 'In the Approvals queue in Sosial. It goes out at scheduled_at once the user approves it. Nothing more to do.' };
+    }
+    return { status: 'scheduled' };
+  };
 
   const guard = async (
     tool: string,
@@ -274,10 +331,25 @@ export function createMcpTools(opts: {
       await logTool(admin, keyId, workspaceId, userId, tool, 'rate_limited', 0);
       return { blocked: fail('rate_limited', `Rate limit reached. Retry after ${r.retryAfterSeconds}s.`) };
     }
-    // Destructive or externally-visible calls need the user's approval. A
-    // plain draft is harmless, so `needsConfirmation` can override `write`.
-    const needsApproval =
-      opts2.needsConfirmation ?? (opts2.destructive === true || opts2.write === true);
+    // p257 posting mode. Auto: the user approved the connection once, so
+    // everything runs in one call except permanent deletes (token round-trip).
+    let isPublic = PUBLIC_TOOLS.has(tool);
+    // Turning auto-replies live makes Sosial reply in public on its own.
+    if (tool === 'save_auto_reply') isPublic = args.live === true;
+    if (tool === 'set_auto_replies') isPublic = args.dry_run === false || args.paused === false;
+    if (tool === 'update_link_page') isPublic = args.published === true;
+    if (isPublic && tool === 'update_post' && !args.scheduled_at) {
+      const { data: p } = await admin.from('posts').select('status').eq('id', String(args.post_id ?? '')).eq('workspace_id', workspaceId).maybeSingle();
+      isPublic = (p as { status?: string } | null)?.status !== 'draft';
+    }
+    if (postingMode === 'draft' && isPublic) {
+      await logTool(admin, keyId, workspaceId, userId, tool, 'denied', 0);
+      return {
+        blocked: fail('forbidden', 'This connection is set to Drafts only in Sosial, so it cannot publish, schedule, reply or send messages. ' +
+          'Create or edit drafts instead and tell the user they are ready to review. The user can change this in Sosial under Team, API keys.'),
+      };
+    }
+    const needsApproval = CONFIRM_TOOLS.has(tool) || (postingMode === 'approve' && isPublic);
     if (!needsApproval) return {};
     const c = await writeGuard.check(tool, args, opts2.summary, opts2.destructive === true, (args as { confirm?: string }).confirm);
     if (c.denied) {
@@ -307,48 +379,30 @@ export function createMcpTools(opts: {
   ): Promise<{ blocked?: ReturnType<typeof fail> } & Record<string, unknown>> =>
     guard(tool, args as Record<string, unknown>, opts2);
 
-  type Rendered = { ok: true; urls: string[]; project: StudioProject } | { ok: false; error: ReturnType<typeof fail> };
-
-  /** Load a saved design and draw every card with the Studio renderer (apps/renderer). */
-  const renderSavedDesign = async (designId: string): Promise<Rendered> => {
-    const { data: row } = await admin
-      .from('library_items')
-      .select('data, title')
-      .eq('workspace_id', workspaceId)
-      .eq('kind', 'project')
-      .eq('client_id', designId)
-      .is('deleted_at', null)
-      .maybeSingle();
-    const saved = (row as { data?: StudioProject } | null)?.data;
-    if (!saved || !Array.isArray(saved.pages) || !saved.pages.length) {
-      return { ok: false, error: fail('not_found', 'No saved design with that id. Use create_design, or list_design_templates for saved ids.') };
-    }
-    const project = await withPlanWatermark(admin, workspaceId, { ...saved, pages: saved.pages.slice(0, 10) });
-    const r = await renderProject(admin, workspaceId, project);
-    return r.ok ? { ok: true, urls: r.urls, project } : { ok: false, error: fail(r.code, r.message) };
-  };
-
   return {
+    // p258: analytics and auto-replies (moreTools.ts). They use the person's
+    // real role, not the Approve-first member role.
+    ...extraTools({ admin, workspaceId, role: opts.role, userId, guard: guardTyped }),
     create_post: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: CreatePostShape,
-      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list. Drafts are created directly; scheduling requires the user’s approval in Sosial.',
+      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list.',
       run: async (args: z.infer<typeof CreatePostShape>) => {
         const g = await guardTyped('create_post', args, {
           write: true,
           // A draft touches nothing public; scheduling or publishing does.
-          needsConfirmation: Boolean(args.scheduled_at),
+          needsConfirmation: Boolean(args.scheduled_at || args.publish_now),
           summary: async () => {
             const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
-            const channels = await fetchLiveChannels(admin, workspaceId);
+            const channels = (await fetchLiveChannels(admin, workspaceId)).filter((c) => isPublishableProvider(c.provider));
             const where = channelNames(channels, args.channel_ids);
             return `${when ? 'Schedule' : 'Create'} a post on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}:\n\n${preview(args.content)}`;
           },
         });
         if (g.blocked) return g.blocked;
 
-        const channels = await fetchLiveChannels(admin, workspaceId);
+        const channels = (await fetchLiveChannels(admin, workspaceId)).filter((c) => isPublishableProvider(c.provider));
         const chosen = targetChannels(channels, args.channel_ids);
         if (chosen.length === 0) {
           return fail('channel_not_connected', 'None of the listed channel ids are connected in this workspace. Call get_channels first.');
@@ -374,13 +428,61 @@ export function createMcpTools(opts: {
           if (existing) return ok({ deduped: true, ...(existing as object) });
         }
 
+        // Media (p259): library items by id, and public links copied to storage
+        // with the same limits as the REST API. Videos stream via multipart,
+        // so the workspace API and MCP share the 5 GB / per-platform caps.
+        const media: MediaInput[] = [];
         const mediaIds = args.media_ids ?? [];
-        const files: ComposeArgs['files'] = [];
-        const mediaBlock = mediaIds.length > 0 ? null : null;
-        if (mediaIds.length > 0) {
-          return fail('validation_failed', 'media_ids are not supported yet, attach media in the app, or omit media_ids.');
+        if (apiPayg && mediaIds.length) {
+          return fail('payg_not_available', 'media_ids use the permanent workspace media library. On PAYG keys pass media_urls instead; post media is deleted after publishing.');
         }
-        void mediaBlock;
+        if (mediaIds.length) {
+          const { data: rows } = await admin.from('media_assets').select('id, kind').eq('workspace_id', workspaceId).in('id', mediaIds);
+          const kinds = new Map(((rows ?? []) as { id: string; kind: 'image' | 'video' }[]).map((m) => [m.id, m.kind]));
+          for (const id of mediaIds) {
+            const kind = kinds.get(id);
+            if (!kind) return fail('not_found', `media id ${id} is not in this team's media library. Call get_media.`);
+            media.push({ mediaId: id, kind });
+          }
+        }
+        const createdMediaIds: string[] = [];
+        const cleanupCreatedMedia = async () => {
+          for (const mediaId of createdMediaIds) {
+            await admin.from('job_queue').upsert(
+              {
+                kind: 'cleanup_media',
+                payload: { media_id: mediaId },
+                run_at: new Date().toISOString(),
+                idempotency_key: `cleanup_media:${mediaId}`,
+              },
+              { onConflict: 'idempotency_key', ignoreDuplicates: true },
+            );
+          }
+        };
+        let maxVideo = PAYG_VIDEO_MAX_BYTES;
+        for (const c of chosen) maxVideo = Math.min(maxVideo, paygVideoCapBytes(c.provider));
+        const ingestDeadline = Date.now() + REMOTE_INGEST_BUDGET_MS;
+        for (const [i, url] of (args.media_urls ?? []).entries()) {
+          const got = await ingestRemoteMedia(admin, {
+            url,
+            workspaceId,
+            userId,
+            maxVideoBytes: maxVideo,
+            timeoutMs: ingestDeadline - Date.now(),
+            label: `media_urls[${i}]`,
+          });
+          if (!got.ok) {
+            await cleanupCreatedMedia();
+            return fail('validation_failed', `media_urls[${i}]: ${got.error}`);
+          }
+          media.push({ mediaId: got.mediaId, kind: got.kind });
+          createdMediaIds.push(got.mediaId);
+        }
+        const blockedMedia = checkMediaFit(chosen.map((c) => c.provider), media.map((m) => ({ kind: m.kind })));
+        if (blockedMedia) {
+          await cleanupCreatedMedia();
+          return fail('validation_failed', blockedMedia.message);
+        }
 
         const argsCompose: ComposeArgs = {
           workspaceId,
@@ -388,15 +490,16 @@ export function createMcpTools(opts: {
           role: role === 'owner' || role === 'admin' ? role : 'member',
           title: args.title ?? '',
           body: args.content,
-          mode: scheduleIso ? 'schedule' : 'draft',
-          scheduleIso,
+          mode: postingMode === 'draft' ? 'draft' : args.publish_now ? 'now' : scheduleIso ? 'schedule' : 'draft',
+          scheduleIso: args.publish_now ? null : scheduleIso,
           channels: chosen as ComposeArgs['channels'],
-          files,
+          media,
           timezone: args.timezone,
           clientId,
           leadCheck: false, // MCP validates past dates itself (see below)
+          apiPayg,
         };
-        if (scheduleIso) {
+        if (scheduleIso && !args.publish_now) {
           const t = new Date(scheduleIso).getTime();
           if (t < Date.now()) return fail('scheduled_in_past', 'scheduled_at is in the past. Pick a future time.');
           if (t < Date.now() + 5 * 60_000) return fail('validation_failed', 'scheduled_at must be at least 5 minutes in the future.');
@@ -406,9 +509,11 @@ export function createMcpTools(opts: {
           const postId = await createPost(admin, argsCompose);
           return ok({
             post_id: postId,
-            status: scheduleIso ? 'scheduled' : 'draft',
-            scheduled_at: scheduleIso,
-            resolved_time: when ? { utc: when.utc, local: when.local, timezone: when.zone } : undefined,
+            ...(args.publish_now && postingMode === 'auto'
+              ? { status: 'publishing', note: 'Going out now. Call get_post in a minute for each channel’s result and link.' }
+              : postOutcome(args.publish_now ? new Date().toISOString() : scheduleIso)),
+            scheduled_at: postingMode === 'draft' || args.publish_now ? null : scheduleIso,
+            resolved_time: when && !args.publish_now ? { utc: when.utc, local: when.local, timezone: when.zone } : undefined,
             warning: limitWarning(chosen.map((c) => c.provider), args.content) ?? undefined,
           });
         } catch (e) {
@@ -423,7 +528,7 @@ export function createMcpTools(opts: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: UpdatePostShape,
-      summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing. Requires the user’s approval in Sosial.',
+      summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing.',
       run: async (args: z.infer<typeof UpdatePostShape>) => {
         const g = await guardTyped('update_post', args, {
           write: true,
@@ -451,7 +556,7 @@ export function createMcpTools(opts: {
       scope: 'posts:schedule' as const,
       destructive: false,
       shape: ScheduleShape,
-      summaryText: 'Schedule an existing draft for publishing at the given time. It will go out to its channels at that time. Requires the user’s approval in Sosial.',
+      summaryText: 'Schedule an existing draft for publishing at the given time. It will go out to its channels at that time.',
       run: async (args: z.infer<typeof ScheduleShape>) => {
         const g = await guardTyped('schedule_post', args, {
           write: true,
@@ -473,7 +578,7 @@ export function createMcpTools(opts: {
       scope: 'posts:schedule' as const,
       destructive: false,
       shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
-      summaryText: 'Return a scheduled post to draft status. It will stop being published. Requires the user’s approval in Sosial.',
+      summaryText: 'Return a scheduled post to draft status. It will stop being published.',
       run: async (args: { post_id: string; confirm?: string }) => {
         const g = await guardTyped('unschedule_post', args, {
           destructive: true,
@@ -492,7 +597,7 @@ export function createMcpTools(opts: {
       scope: 'posts:delete' as const,
       destructive: true,
       shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
-      summaryText: 'Delete a post in this workspace. This permanently removes the post and its per-channel targets. Requires the user’s approval in Sosial.',
+      summaryText: 'Delete a post in this workspace. This permanently removes the post and its per-channel targets.',
       run: async (args: { post_id: string; confirm?: string }) => {
         const g = await guardTyped('delete_post', args, {
           destructive: true,
@@ -565,19 +670,25 @@ export function createMcpTools(opts: {
       scope: 'channels:read' as const,
       destructive: false,
       shape: {},
-      summaryText: 'List connected channels (id, platform, display name, handle, status). Never tokens.',
+      summaryText:
+        'List connected channels (id, platform, display name, handle, status, can_post). Includes inbox-only channels such as TikTok Business, which cannot be posted to but can be used for comments, DMs, latest posts and analytics. Never tokens.',
       run: async () => {
         const g = await guardTyped('get_channels', {}, { summary: () => 'List channels' });
         if (g.blocked) return g.blocked;
         const channels = await fetchLiveChannels(admin, workspaceId);
         return ok({
-          channels: channels.map((c) => ({
-            id: c.id,
-            provider: c.provider,
-            display_name: c.display_name,
-            handle: c.handle,
-            status: c.status,
-          })),
+          channels: channels.map((c) => {
+            const canPost = isPublishableProvider(c.provider);
+            return {
+              id: c.id,
+              provider: c.provider,
+              display_name: c.display_name,
+              handle: c.handle,
+              status: c.status,
+              can_post: canPost,
+              inbox_only: !canPost,
+            };
+          }),
         });
       },
     },
@@ -586,14 +697,22 @@ export function createMcpTools(opts: {
       scope: 'channels:read' as const,
       destructive: false,
       shape: { channel_id: z.string().uuid() },
-      summaryText: 'Is this channel usable? Returns connected / expired / needs reauth.',
+      summaryText: 'Is this channel usable? Returns connected / expired / needs reauth and whether it can publish posts.',
       run: async (args: { channel_id: string }) => {
         const g = await guardTyped('get_channel_status', args, { summary: () => 'Check a channel' });
         if (g.blocked) return g.blocked;
         const channels = await fetchLiveChannels(admin, workspaceId);
         const c = channels.find((x) => x.id === args.channel_id);
         if (!c) return fail('not_found', 'Channel not found in this workspace.');
-        return ok({ channel_id: c.id, provider: c.provider, status: c.status, usable: c.status === 'connected' });
+        const canPost = isPublishableProvider(c.provider);
+        return ok({
+          channel_id: c.id,
+          provider: c.provider,
+          status: c.status,
+          usable: c.status === 'connected',
+          can_post: canPost,
+          inbox_only: !canPost,
+        });
       },
     },
 
@@ -634,7 +753,7 @@ export function createMcpTools(opts: {
         const limit = args.limit ?? 20;
         let q = admin
           .from('comments')
-          .select('id, channel_id, platform, external_post_id, parent_external_id, author_name, body, created_at, status, is_own')
+          .select('id, channel_id, platform, kind, external_post_id, parent_external_id, author_name, body, created_at, status, is_own')
           .eq('workspace_id', workspaceId)
           .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
           .order('created_at', { ascending: false })
@@ -654,11 +773,39 @@ export function createMcpTools(opts: {
       },
     },
 
+    list_mentions: {
+      scope: 'comments:read' as const,
+      destructive: false,
+      shape: ListMentionsShape,
+      summaryText:
+        'Read posts elsewhere that mention or tag this workspace\u2019s channels (Bluesky, Mastodon, Facebook, Instagram), newest first. Answer one with reply_to_comment using its id (not on Instagram), or DM the author with dm_commenter.',
+      run: async (args: z.infer<typeof ListMentionsShape>) => {
+        const g = await guardTyped('list_mentions', args, { summary: () => 'Read mentions' });
+        if (g.blocked) return g.blocked;
+        const limit = args.limit ?? 20;
+        const off = args.cursor ? Number.parseInt(args.cursor, 10) : 0;
+        const start = Number.isFinite(off) ? off : 0;
+        let q = admin
+          .from('comments')
+          .select('id, channel_id, platform, external_post_id, author_name, body, created_at, status')
+          .eq('workspace_id', workspaceId)
+          .eq('kind', 'mention')
+          .order('created_at', { ascending: false })
+          .range(start, start + limit - 1);
+        if (args.channel_id) q = q.eq('channel_id', args.channel_id);
+        if (args.unanswered_only) q = q.eq('status', 'new');
+        const { data, error } = await q;
+        if (error) return fail('internal_error', 'Could not load mentions.');
+        const rows = data ?? [];
+        return ok({ mentions: rows, next_cursor: rows.length === limit ? String(start + limit) : null });
+      },
+    },
+
     reply_to_comment: {
       scope: 'comments:write' as const,
       destructive: true,
       shape: ReplyCommentShape,
-      summaryText: 'Post a public reply to a comment, as the connected channel. This is externally visible. Requires the user’s approval in Sosial.',
+      summaryText: 'Post a public reply to a comment, as the connected channel. This is externally visible.',
       run: async (args: z.infer<typeof ReplyCommentShape>) => {
         const g = await guardTyped('reply_to_comment', args, {
           destructive: true,
@@ -704,8 +851,11 @@ export function createMcpTools(opts: {
           p_channel: channel.id,
           p_comment: cm.id,
           p_text: args.text,
+          p_api_payg: apiPayg,
         });
         if (error) {
+          const limited = error.message.match(/rate_limited:\s*([^\n]+)/i);
+          if (limited) return fail('rate_limited', limited[1].trim());
           if (/invalid_message/i.test(error.message)) return fail('validation_failed', 'Write a reply between 1 and 2000 characters.');
           return fail('internal_error', 'Could not queue the reply.');
         }
@@ -713,245 +863,195 @@ export function createMcpTools(opts: {
       },
     },
 
-    list_design_templates: {
-      scope: 'posts:read' as const,
+    hide_comment: {
+      scope: 'comments:write' as const,
       destructive: false,
-      shape: {},
+      shape: HideCommentShape,
       summaryText:
-        'List card designs to build on: Sosial\'s built-in templates (ids for create_design.template) and this workspace\'s saved Studio designs (ids for create_design.base_design_id).',
-      run: async () => {
-        const g = await guardTyped('list_design_templates', {}, { summary: () => 'List design templates' });
-        if (g.blocked) return g.blocked;
-        const { data } = await admin
-          .from('library_items')
-          .select('client_id, title, updated_at')
-          .eq('workspace_id', workspaceId)
-          .eq('kind', 'project')
-          .is('deleted_at', null)
-          .order('updated_at', { ascending: false })
-          .limit(30);
-        return ok({
-          templates: DESIGN_TEMPLATE_IDS.map((id) => ({ id, label: DESIGN_TEMPLATES[id].label, description: DESIGN_TEMPLATES[id].description })),
-          saved_designs: ((data ?? []) as { client_id: string; title: string; updated_at: string }[]).map((r) => ({
-            id: r.client_id, name: r.title, updated_at: r.updated_at,
-          })),
-          sizes: POST_SIZES.map((s) => ({ id: s.id, label: s.label, hint: s.hint })),
-        });
-      },
-    },
-
-    create_design: {
-      scope: 'posts:write' as const,
-      destructive: false,
-      shape: CreateDesignShape.shape,
-      summaryText:
-        'Design a social post card (or a carousel of up to 10 cards) in the Sosial Studio. You write the words and pick block shapes; the template owns colours, fonts, the post-card chrome, avatar and socials footer. ' +
-        'Blocks: free {heading?, lines[]} for text, bullets/numbered {heading?, items[]}, table {heading?, columns[], rows[][]}, bar/vbar/pie {heading?, series[{label, value}]}. ' +
-        'Look: template (or base_design_id) sets colours; card_style switches the post chrome (threads, x, facebook, instagram, bluesky, minimal) on any template; logos (brand, mono, outline, tiles) changes how the network logos are drawn; full_card: true makes the card the whole image, and outline {width 1-4, color} borders it. ' +
-        'Keep it short: 1-3 blocks and under 150 words per card; only chart numbers you can back up. The design is saved to the workspace\'s Studio library (Templates), where the user can edit, export and post it. Nothing is published.',
-      run: async (args: z.infer<typeof CreateDesignShape>) => {
-        const g = await guardTyped('create_design', args, { summary: () => `Create design "${args.name ?? 'AI design'}"` });
-        if (g.blocked) return g.blocked;
-
-        // Brand: what the caller passed, else the workspace's own channels.
-        let brand: DesignBrand | undefined = args.brand
-          ? { handle: args.brand.handle, avatarUrl: args.brand.avatar_url, footer: args.brand.footer }
-          : undefined;
-        if (!brand) {
-          const live = await fetchLiveChannels(admin, workspaceId);
-          const socialSet = new Set<string>(ALL_SOCIALS);
-          const first = live.find((c) => c.handle) ?? live[0];
-          brand = {
-            handle: (first?.handle ?? first?.display_name ?? 'yourbrand').replace(/^@/, ''),
-            socials: [...new Map(live.filter((c) => socialSet.has(c.provider)).map((c) => [c.provider, c])).values()]
-              .slice(0, 5)
-              .map((c) => ({ platform: c.provider as SocialPlatform, handle: c.handle ? `@${c.handle.replace(/^@/, '')}` : '' })),
-          };
-        }
-
-        let built;
-        if (args.base_design_id) {
-          // Build on one of the workspace's own saved designs: its first page
-          // is the template, the agent's blocks replace the content.
-          const { data: row } = await admin
-            .from('library_items')
-            .select('data')
-            .eq('workspace_id', workspaceId)
-            .eq('kind', 'project')
-            .eq('client_id', args.base_design_id)
-            .is('deleted_at', null)
-            .maybeSingle();
-          const base = (row as { data?: StudioProject } | null)?.data;
-          const tpl = base && Array.isArray(base.pages) ? base.pages[0] : null;
-          if (!base || !tpl) return fail('not_found', 'No saved design with that id. Call list_design_templates for ids.');
-          const gen = normalizeResult(args.pages as GenPage[], {
-            prompt: '', language: 'auto', pages: args.pages.length, maxBlocksPerPage: 4, maxWordsPerPage: 180,
-          }, 'mcp');
-          const ink = tpl.blocks[0]?.textColor;
-          const pages = applyGenResult(gen, tpl).map((p) => (ink ? { ...p, blocks: p.blocks.map((b) => ({ ...b, textColor: ink })) } : p));
-          if (pages[0] && args.caption) pages[0].caption = args.caption;
-          pages.splice(0, pages.length, ...applyCardOptions(pages, { cardStyle: args.card_style, logos: args.logos, fullCard: args.full_card, outline: args.outline }));
-          built = {
-            project: { ...blankProject(args.name ?? 'AI design'), sizeId: args.size ?? base.sizeId ?? 'portrait', font: base.font ?? 'jakarta', pages },
-            warnings: gen.warnings,
-          };
-        } else {
-          built = buildDesign({
-            name: args.name, template: args.template, size: args.size, brand, caption: args.caption,
-            pages: args.pages as GenPage[], maxBlocksPerPage: 4, maxWordsPerPage: 180,
-            cardStyle: args.card_style, logos: args.logos, fullCard: args.full_card, outline: args.outline,
-          });
-        }
-        if (!built.project.pages.length) {
-          return fail('validation_failed', 'Nothing drawable came out of those blocks. ' + built.warnings.join(' '));
-        }
-
-        const { project } = built;
-        const { error } = await admin.from('library_items').upsert(
-          {
-            workspace_id: workspaceId,
-            client_id: project.id,
-            kind: 'project',
-            title: project.name,
-            data: { ...project, _origin: 'web', _updatedAt: Date.now() },
-          },
-          { onConflict: 'workspace_id,client_id' },
-        );
-        if (error) return fail('internal_error', 'Could not save the design.');
-        return ok({
-          design_id: project.id,
-          name: project.name,
-          cards: project.pages.length,
-          size: project.sizeId,
-          warnings: built.warnings,
-          open_in_sosial: `${SITE_URL}/post-templates`,
-          next: 'The design is in the Studio library (Templates). The user can open it there to tweak, export or post it, call render_design with this design_id for PNG images, or post_design to put it on a post.',
-        });
-      },
-    },
-
-    render_design: {
-      scope: 'posts:read' as const,
-      destructive: false,
-      shape: RenderDesignShape.shape,
-      summaryText:
-        'Render a saved Studio design to PNG images, one per card, exactly as Sosial draws it (same renderer as the Studio and post_design). ' +
-        'Use this whenever you need a Sosial-style card as an image: do not try to recreate the style in HTML, CSS or SVG, it will not match. ' +
-        'Returns image URLs that stay up for 24 hours. The Sosial watermark follows the workspace plan. Takes about 5-20 s.',
-      run: async (args: z.infer<typeof RenderDesignShape>) => {
-        const g = await guardTyped('render_design', args, { summary: () => `Render design ${args.design_id}` });
-        if (g.blocked) return g.blocked;
-        const rendered = await renderSavedDesign(args.design_id);
-        if (!rendered.ok) return rendered.error;
-        return ok({
-          design_id: args.design_id,
-          format: 'png',
-          images: rendered.urls,
-          expires_in_hours: 24,
-          watermark: rendered.project.pages[0]?.showWatermark !== false,
-        });
-      },
-    },
-
-    post_design: {
-      scope: 'posts:write' as const,
-      destructive: false,
-      shape: PostDesignShape.shape,
-      summaryText:
-        'Turn a Studio design into a post: every card is rendered to an image exactly as the Studio draws it (full cards at the card size, rounded corners kept), ' +
-        'and the images are attached in card order to a new post on the channels you list. Draft by default; scheduled when scheduled_at is given. ' +
-        'Drafts are created directly; scheduling requires the user’s approval in Sosial. Takes about 5-20 s per design. Pass the same idempotency_key to retry safely.',
-      run: async (args: z.infer<typeof PostDesignShape>) => {
-        const g = await guardTyped('post_design', args, {
+        'Hide or unhide a public comment (from list_comments). Supported on Facebook, Instagram and TikTok Business. Reversible and never deletes the comment.',
+      run: async (args: z.infer<typeof HideCommentShape>) => {
+        const hide = args.hide !== false;
+        const g = await guardTyped('hide_comment', args, {
           write: true,
-          // A draft design post touches nothing public; scheduling does.
-          needsConfirmation: Boolean(args.scheduled_at),
           summary: async () => {
-            const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
-            const { data: d } = await admin
-              .from('library_items')
-              .select('title')
+            const { data: c } = await admin
+              .from('comments')
+              .select('author_name, body')
+              .eq('id', args.comment_id)
               .eq('workspace_id', workspaceId)
-              .eq('kind', 'project')
-              .eq('client_id', args.design_id)
-              .is('deleted_at', null)
               .maybeSingle();
-            const name = (d as { title?: string | null } | null)?.title ?? args.design_id;
-            const channels = await fetchLiveChannels(admin, workspaceId);
-            const where = channelNames(channels, args.channel_ids);
-            const caption = args.content ? `\n\nCaption:\n${preview(args.content, 1500)}` : '';
-            return `${when ? 'Schedule' : 'Create'} a post from design “${name}” on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}.${caption}`;
+            const cm = c as { author_name?: string | null; body?: string | null } | null;
+            const quote = cm?.body ? ` on "${cm.body.slice(0, 140)}${cm.body.length > 140 ? '...' : ''}"` : '';
+            return `${hide ? 'Hide' : 'Unhide'} comment by ${cm?.author_name ?? 'a commenter'}${quote}.`;
           },
         });
         if (g.blocked) return g.blocked;
 
-        const channels = await fetchLiveChannels(admin, workspaceId);
-        const chosen = targetChannels(channels, args.channel_ids);
-        if (chosen.length === 0) {
-          return fail('channel_not_connected', 'None of the listed channel ids are connected in this workspace. Call get_channels first.');
+        const { data: c } = await admin
+          .from('comments')
+          .select('id, channel_id, is_own, status')
+          .eq('id', args.comment_id)
+          .eq('workspace_id', workspaceId)
+          .maybeSingle();
+        const cm = c as { id: string; channel_id: string; is_own: boolean; status: string } | null;
+        if (!cm) return fail('not_found', 'Comment not found in this workspace.');
+        if (cm.is_own) return fail('validation_failed', 'Your own replies cannot be hidden.');
+        if (cm.status === 'deleted') return fail('validation_failed', 'That comment was deleted.');
+
+        const { data: ch } = await admin
+          .from('connected_channels')
+          .select('id, provider, status')
+          .eq('id', cm.channel_id)
+          .eq('workspace_id', workspaceId)
+          .maybeSingle();
+        const channel = ch as { id: string; provider: string; status: string } | null;
+        if (!channel) return fail('not_found', 'The channel that owns this comment is gone.');
+        if (channel.status !== 'connected') return fail('channel_not_connected', 'That channel is disconnected. Reconnect it in Connect.');
+        if (!HIDE_COMMENT_PROVIDERS.has(channel.provider)) {
+          return fail('validation_failed', 'Hiding comments is supported on Facebook, Instagram and TikTok Business only.');
         }
 
-        let when: ReturnType<typeof resolveTime> = null;
-        let scheduleIso: string | null = null;
-        if (args.scheduled_at) {
-          when = resolveTime(args.scheduled_at, args.timezone);
-          if (!when) return fail('validation_failed', 'scheduled_at is not a valid ISO 8601 datetime.');
-          scheduleIso = when.utc;
-          const t = new Date(scheduleIso).getTime();
-          if (t < Date.now()) return fail('scheduled_in_past', 'scheduled_at is in the past. Pick a future time.');
-          if (t < Date.now() + 5 * 60_000) return fail('validation_failed', 'scheduled_at must be at least 5 minutes in the future.');
+        const { error } = await admin.rpc('enqueue_moderate_comment', {
+          p_channel: channel.id,
+          p_comment: cm.id,
+          p_hide: hide,
+        });
+        if (error) {
+          const limited = error.message.match(/rate_limited:\s*([^\n]+)/i);
+          if (limited) return fail('rate_limited', limited[1].trim());
+          return fail('internal_error', 'Could not queue the comment moderation.');
         }
+        return ok({ comment_id: cm.id, channel_id: channel.id, provider: channel.provider, hidden: hide, queued: true });
+      },
+    },
 
-        let clientId: string | undefined;
-        if (args.idempotency_key) {
-          clientId = apiClientId(keyId, args.idempotency_key);
-          const { data: existing } = await admin.from('posts').select('id, status, scheduled_at').eq('client_id', clientId).maybeSingle();
-          if (existing) return ok({ deduped: true, ...(existing as object) });
-        }
+    list_conversations: {
+      scope: 'messages:read' as const,
+      destructive: false,
+      shape: ListConversationsShape,
+      summaryText: 'List direct-message conversations on this workspace\u2019s channels, newest first, with the last message. Never tokens.',
+      run: async (args: z.infer<typeof ListConversationsShape>) => {
+        const g = await guardTyped('list_conversations', args, { summary: () => 'Read DM conversations' });
+        if (g.blocked) return g.blocked;
+        const off = args.cursor ? Number.parseInt(args.cursor, 10) : 0;
+        return fromApi(await listConversations(admin, workspaceId, {
+          channelId: args.channel_id,
+          unreadOnly: args.unread_only,
+          limit: args.limit,
+          offset: Number.isFinite(off) ? off : 0,
+        }));
+      },
+    },
 
-        const rendered = await renderSavedDesign(args.design_id);
-        if (!rendered.ok) return rendered.error;
-        const { urls, project } = rendered;
-        const pages = project.pages;
-        const caption = (args.content ?? pages[0]?.caption ?? '').trim();
+    list_messages: {
+      scope: 'messages:read' as const,
+      destructive: false,
+      shape: ListMessagesShape,
+      summaryText: 'Read the messages in one DM conversation, newest first. direction is "in" (from the person) or "out" (from the channel).',
+      run: async (args: z.infer<typeof ListMessagesShape>) => {
+        const g = await guardTyped('list_messages', args, { summary: () => 'Read a DM conversation' });
+        if (g.blocked) return g.blocked;
+        return fromApi(await listMessages(admin, workspaceId, args.conversation_id, args.limit ?? 30));
+      },
+    },
 
-        const files: NonNullable<ComposeArgs['files']> = [];
-        const base = (project.name || 'design').replace(/[^\w-]+/g, '-').slice(0, 40) || 'design';
-        for (let i = 0; i < urls.length; i++) {
-          const res = await fetch(urls[i], { signal: AbortSignal.timeout(30_000) }).catch(() => null);
-          if (!res || !res.ok) return fail('internal_error', `Could not read rendered card ${i + 1}.`);
-          const buf = await res.arrayBuffer();
-          files.push({ file: new File([buf], `${base}-${i + 1}.png`, { type: 'image/png' }), kind: 'image' });
-        }
+    reply_to_message: {
+      scope: 'messages:write' as const,
+      destructive: true,
+      shape: ReplyMessageShape,
+      summaryText: 'Send a direct message in an existing conversation, as the connected channel. The person receives it.',
+      run: async (args: z.infer<typeof ReplyMessageShape>) => {
+        const target = await checkMessageReply(admin, workspaceId, args.conversation_id);
+        if (!target.ok) return fromApi(target);
+        const g = await guardTyped('reply_to_message', args, {
+          destructive: true,
+          write: true,
+          summary: () => `Send a DM to ${target.data.participant_name ?? 'this person'} on ${target.data.platform}:\n\n${preview(args.text, 1500)}`,
+        });
+        if (g.blocked) return g.blocked;
+        return fromApi(await queueMessageReply(admin, target.data, args.text, apiPayg));
+      },
+    },
 
-        const argsCompose: ComposeArgs = {
-          workspaceId,
-          userId,
-          role: role === 'owner' || role === 'admin' ? role : 'member',
-          title: args.title ?? project.name ?? '',
-          body: caption,
-          mode: scheduleIso ? 'schedule' : 'draft',
-          scheduleIso,
-          channels: chosen as ComposeArgs['channels'],
-          files,
-          timezone: args.timezone,
-          clientId,
-          leadCheck: false,
-        };
-        try {
-          const postId = await createPost(admin, argsCompose);
-          return ok({
-            post_id: postId,
-            status: scheduleIso ? 'scheduled' : 'draft',
-            scheduled_at: scheduleIso,
-            images: urls.length,
-            resolved_time: when ? { utc: when.utc, local: when.local, timezone: when.zone } : undefined,
-            warning: limitWarning(chosen.map((c) => c.provider), caption) ?? undefined,
-          });
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : 'Could not create the post.';
-          return fail('validation_failed', friendlyLimit(msg));
-        }
+    dm_commenter: {
+      scope: 'messages:write' as const,
+      destructive: true,
+      shape: DmCommenterShape,
+      summaryText:
+        'Send a private direct message to the person who wrote a comment (from list_comments). Facebook and Instagram allow one per comment, within 7 days; Telegram only if they started your bot; VK only if they allow community messages.',
+      run: async (args: z.infer<typeof DmCommenterShape>) => {
+        const cm = await findComment(admin, workspaceId, args.comment_id);
+        if (!cm.ok) return fromApi(cm);
+        const g = await guardTyped('dm_commenter', args, {
+          destructive: true,
+          write: true,
+          summary: () => `Send a private message to ${cm.data.author_name ?? 'the commenter'} on ${cm.data.platform}, about their comment \u201c${preview(cm.data.body, 120)}\u201d:\n\n${preview(args.text, 1500)}`,
+        });
+        if (g.blocked) return g.blocked;
+        return fromApi(await queuePrivateReply(admin, cm.data, args.text, apiPayg));
+      },
+    },
+
+    start_conversation: {
+      scope: 'messages:write' as const,
+      destructive: true,
+      shape: StartConversationShape,
+      summaryText:
+        'Start a new direct message to someone by handle, as one of the workspace\u2019s channels. Works on Bluesky, Mastodon, Telegram (people who started your bot, by numeric id) and VK; Facebook and Instagram never allow it. Returns a request_id for get_message_request.',
+      run: async (args: z.infer<typeof StartConversationShape>) => {
+        const ch = await findDmChannel(admin, workspaceId, args.channel_id);
+        if (!ch.ok) return fromApi(ch);
+        const g = await guardTyped('start_conversation', args, {
+          destructive: true,
+          write: true,
+          summary: () => `Send a new direct message to ${args.recipient} on ${ch.data.provider}:\n\n${preview(args.text, 1500)}`,
+        });
+        if (g.blocked) return g.blocked;
+        return fromApi(await queueStartConversation(admin, ch.data, args.recipient, args.text, apiPayg));
+      },
+    },
+
+    get_message_request: {
+      scope: 'messages:read' as const,
+      destructive: false,
+      shape: GetMessageRequestShape,
+      summaryText: 'Check a message started with start_conversation: queued, sent (with its conversation_id) or failed (with the reason).',
+      run: async (args: z.infer<typeof GetMessageRequestShape>) => {
+        const g = await guardTyped('get_message_request', args, { summary: () => 'Check a started message' });
+        if (g.blocked) return g.blocked;
+        return fromApi(await getDmRequest(admin, workspaceId, args.request_id));
+      },
+    },
+
+    list_channel_posts: {
+      scope: 'posts:read' as const,
+      destructive: false,
+      shape: ListChannelPostsShape,
+      summaryText:
+        'List the latest posts (up to 50) on one connected channel, made in Sosial or directly on the network, with likes, comments, shares and views. Ids work with delete_channel_post when can_delete is true; delete_note says why not.',
+      run: async (args: z.infer<typeof ListChannelPostsShape>) => {
+        const g = await guardTyped('list_channel_posts', args, { summary: () => 'List latest channel posts' });
+        if (g.blocked) return g.blocked;
+        return fromApi(await listChannelPosts(admin, workspaceId, args.channel_id, args.limit ?? 50));
+      },
+    },
+
+    delete_channel_post: {
+      scope: 'posts:delete' as const,
+      destructive: true,
+      shape: DeleteChannelPostShape,
+      summaryText:
+        'Delete one of a channel\u2019s latest posts ON THE NETWORK (from list_channel_posts), made in Sosial or not. It disappears for everyone and cannot be undone (WordPress: moved to trash; Dev.to: unpublished). Not where list_channel_posts says can_delete: false (TikTok, Instagram accounts connected with an Instagram login): tell the user to delete it in the app.',
+      run: async (args: z.infer<typeof DeleteChannelPostShape>) => {
+        const post = await checkChannelPostDelete(admin, workspaceId, args.channel_post_id, role);
+        if (!post.ok) return fromApi(post);
+        if (post.data.deleted_at) return fromApi(await queueChannelPostDelete(admin, post.data));
+        const g = await guardTyped('delete_channel_post', args, {
+          destructive: true,
+          summary: () => `Delete this ${post.data.provider} post on the network (cannot be undone):\n\n${preview(post.data.body ?? post.data.url ?? post.data.id, 300)}`,
+        });
+        if (g.blocked) return g.blocked;
+        return fromApi(await queueChannelPostDelete(admin, post.data));
       },
     },
 
@@ -1036,3 +1136,4 @@ export function createMcpTools(opts: {
 }
 
 export type McpTools = ReturnType<typeof createMcpTools>;
+

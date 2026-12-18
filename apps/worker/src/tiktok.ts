@@ -14,6 +14,7 @@ import { storageChunks, storageHeadSize, storageSign, storageDownload } from './
 import { assertMediaAllowed } from './mediaLimits';
 import { env } from './env';
 import { info } from './logger';
+import { byoOAuthApp } from './oauthApp';
 
 const TT_TOKEN_ENDPOINT = 'https://open.tiktokapis.com/v2/oauth/token/';
 const TT_API = 'https://open.tiktokapis.com';
@@ -35,7 +36,7 @@ interface Bundle {
     byte_size: number | null;
     duration_ms: number | null;
   }[];
-  channel: { id: string; external_id: string; instance_url: string | null; metadata: any };
+  channel: { id: string; external_id: string; instance_url: string | null; metadata: any; oauth_app_id?: string | null };
   secrets: { access_secret_id: string | null; refresh_secret_id: string | null; expires_at: string | null };
 }
 
@@ -99,6 +100,8 @@ interface TtOptions {
   coverTimestampMs?: number;
   /** Photo carousel cover, 0-based index into the uploaded photos. */
   coverIndex?: number;
+  /** Photo carousel full description (Zernio tiktokSettings.description). */
+  description?: string;
 }
 
 /** Video "title" is TikTok's caption field (up to 2200 chars, hashtags included). */
@@ -120,8 +123,10 @@ function videoPostInfo(o: TtOptions, caption: string): Record<string, unknown> {
 /** Photo posts carry no duet/stitch fields, TikTok rejects them outright.
  *  auto_add_music lets TikTok pick a recommended sound for the slideshow. */
 function photoPostInfo(o: TtOptions, caption: string): Record<string, unknown> {
+  const description = (o.description ?? caption).slice(0, 4000);
   return {
-    ...(caption ? { title: (caption.split('\n')[0] ?? '').slice(0, 90), description: caption.slice(0, 4000) } : {}),
+    ...(caption ? { title: (caption.split('\n')[0] ?? '').slice(0, 90) } : {}),
+    ...(description ? { description } : {}),
     privacy_level: o.privacy,
     disable_comment: o.disableComment,
     auto_add_music: true,
@@ -156,6 +161,9 @@ export function optionsOf(options: any, saved?: any): TtOptions {
       ...(typeof o.ttCoverIndex === 'number' && Number.isFinite(o.ttCoverIndex)
         ? { coverIndex: Number(o.ttCoverIndex) }
         : {}),
+      ...(typeof o.ttDescription === 'string' && o.ttDescription.trim()
+        ? { description: o.ttDescription.trim() }
+        : {}),
     };
   }
   return {
@@ -170,6 +178,9 @@ export function optionsOf(options: any, saved?: any): TtOptions {
       : {}),
     ...(typeof o.ttCoverIndex === 'number' && Number.isFinite(o.ttCoverIndex)
       ? { coverIndex: Number(o.ttCoverIndex) }
+      : {}),
+    ...(typeof o.ttDescription === 'string' && o.ttDescription.trim()
+      ? { description: o.ttDescription.trim() }
       : {}),
   };
 }
@@ -200,8 +211,10 @@ async function patchExpiry(channelId: string, expiresAt: Date, refreshExpiresAt?
   }
 }
 
-/** TikTok client key/secret, same pair the app ships as EXPO_PUBLIC_TT_*. */
-function clientCreds(): { key: string; secret: string } {
+/** TikTok client key/secret: BYO app when the channel has one, else Sosial's. */
+async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ key: string; secret: string }> {
+  const byo = await byoOAuthApp(channel.oauth_app_id);
+  if (byo) return { key: byo.id, secret: byo.secret };
   const key = env('TT_CLIENT_KEY') || env('TIKTOK_CLIENT_KEY');
   const secret = env('TT_CLIENT_SECRET') || env('TIKTOK_CLIENT_SECRET');
   if (!key || !secret) {
@@ -224,7 +237,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
     if (!refresh) throw new Error('TikTok session expired, toggle cloud publishing off and on in Connect to refresh.');
-    const { key, secret } = clientCreds();
+    const { key, secret } = await clientCreds(b.channel);
     const r = await fetch(TT_TOKEN_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

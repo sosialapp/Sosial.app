@@ -118,6 +118,25 @@ body {
   overflow-x: clip;
 }
 
+/* Native select option lists do not inherit the dark theme text/background on
+   all browsers (white popup + light text was unreadable). */
+select option,
+select optgroup {
+  background-color: var(--color-paper-dim);
+  color: var(--color-ink);
+}
+
+/* Hide native number input spinner arrows where requested. */
+.no-number-spin {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.no-number-spin::-webkit-outer-spin-button,
+.no-number-spin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 /* ------------------------------- motion ------------------------------- */
 
 @keyframes rise {
@@ -356,6 +375,10 @@ body {
   }
   .btn-ghost:hover:not(:disabled) {
     background: color-mix(in srgb, var(--color-surface) 88%, var(--color-ink));
+    /* The lifted hard shadow turns into a grey echo of the grey pill on
+       ghost buttons. Keep secondary buttons flat. */
+    transform: none;
+    box-shadow: none;
   }
   .btn-lg {
     font-size: 1rem;
@@ -1382,6 +1405,7 @@ body {
    Every dashboard surface is built from these tokens, so one override flips
    the whole scope — including .card/.btn/.field/.eyebrow/.pill. */
 .theme-dark {
+  color-scheme: dark;
   /* Page a touch deeper, cards a touch lifted: with no outlines, the step
    * between the two is what separates a panel from the page. */
   --color-paper: #121110;

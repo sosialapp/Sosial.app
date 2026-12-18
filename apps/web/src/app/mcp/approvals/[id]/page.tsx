@@ -61,6 +61,11 @@ async function decide(formData: FormData) {
   'use server';
   const id = String(formData.get('id') ?? '');
   if (!UUID.test(id)) redirect('/mcp/approvals/invalid');
+  // The choice travels in a hidden field: the clicked button's own
+  // name/value did not always reach the action, and a missing value used to
+  // be saved as a deny. Anything but the two words changes nothing.
+  const choice = String(formData.get('choice') ?? '');
+  if (choice !== 'approve' && choice !== 'deny') redirect(`/mcp/approvals/${id}`);
 
   const admin = supabaseAdmin();
   const { data } = await admin
@@ -88,7 +93,7 @@ async function decide(formData: FormData) {
     .maybeSingle();
   if (!mem) redirect(`/mcp/approvals/${id}`);
 
-  const decision = formData.get('decision') === 'approve' ? 'approved' : 'denied';
+  const decision = choice === 'approve' ? 'approved' : 'denied';
   await admin
     .from('mcp_confirmations')
     .update({
@@ -267,13 +272,15 @@ export default async function ApprovalPage({ params }: { params: Promise<{ id: s
       <div className="mt-5 flex gap-2">
         <form action={decide} className="flex-1">
           <input type="hidden" name="id" value={row.id} />
-          <button type="submit" name="decision" value="approve" className="btn btn-primary w-full">
+          <input type="hidden" name="choice" value="approve" />
+          <button type="submit" className="btn btn-primary w-full">
             Approve
           </button>
         </form>
         <form action={decide} className="flex-1">
           <input type="hidden" name="id" value={row.id} />
-          <button type="submit" name="decision" value="deny" className="btn btn-ghost w-full">
+          <input type="hidden" name="choice" value="deny" />
+          <button type="submit" className="btn btn-ghost w-full">
             Deny
           </button>
         </form>

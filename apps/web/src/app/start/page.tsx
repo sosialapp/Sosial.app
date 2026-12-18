@@ -1,11 +1,13 @@
 import Image from 'next/image';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import ThemeScope from '@/components/ThemeScope';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { getLocale } from '@/lib/i18n/server';
 import { translator } from '@/lib/i18n/locales';
 import { authMessages } from '@/lib/i18n/auth';
-import { getWorkspaceContext } from '@/lib/supabase/server';
+import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
+import { deviceOf, logConnect } from '@/lib/connectEvents';
 import StartPicker from './StartPicker';
 
 export const metadata = { title: 'Pick your channels', robots: { index: false, follow: false } };
@@ -23,6 +25,11 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
   const { plan } = ent;
   // Arrived from a trial button (/trial/start) and the trial is running.
   const trialOn = (await searchParams).trial === 'on' && ent.status === 'trialing' && !!ent.currentPeriodEnd;
+  // Funnel (p263): this step was shown. Best effort, never blocks the page.
+  await logConnect(await createClient(), 'setup', 'setup_view', {
+    workspaceId: ctx.workspace.id,
+    detail: deviceOf((await headers()).get('user-agent')),
+  });
   const t = translator(authMessages, await getLocale());
   const keys = ['stEyebrow', 'stTitle', 'stSub', 'stPicked', 'stGo', 'stSkip', 'stPaid', 'stFree'] as const;
   const copy = Object.fromEntries(keys.map((k) => [k, t(k)])) as Record<(typeof keys)[number], string>;
@@ -40,7 +47,7 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
               {t('stTrialOn').replace('{date}', new Date(ent.currentPeriodEnd as string).toLocaleDateString(await getLocale(), { month: 'long', day: 'numeric' }))}
             </p>
           ) : null}
-          <StartPicker plan={plan} copy={copy} />
+          <StartPicker plan={plan} copy={copy} workspaceId={ctx.workspace.id} />
         </div>
       </main>
     </ThemeScope>

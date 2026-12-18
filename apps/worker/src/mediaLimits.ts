@@ -6,12 +6,28 @@
  * breaks fail THAT target with a clear reason, siblings still publish.
  */
 
-export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+export const IMAGE_MAX_BYTES = 10 * MB;
 /** Hard ceiling enforced at upload (edge init). */
-export const VIDEO_MAX_BYTES = 10 * 1024 * 1024 * 1024;
-/** Per-platform video caps, everything except YouTube takes 1 GB. */
+export const VIDEO_MAX_BYTES = 10 * GB;
+/**
+ * Per-platform video caps. YouTube keeps the app's 10 GB ceiling; the other
+ * PAYG networks match Zernio's per-platform limits (up to 5 GB for LinkedIn,
+ * 4 GB Facebook/TikTok, 2 GB Pinterest, 1 GB Threads, 512 MB X, 300 MB
+ * Instagram). Other providers fall back to 1 GB unless their adapter is
+ * stricter.
+ */
 export const VIDEO_PLATFORM_MAX_BYTES: Record<string, number> = {
-  youtube: 10 * 1024 * 1024 * 1024,
+  youtube: 10 * GB,
+  linkedin: 5 * GB,
+  facebook: 4 * GB,
+  tiktok: 4 * GB,
+  pinterest: 2 * GB,
+  threads: 1 * GB,
+  instagram: 300 * MB,
+  x: 512 * MB,
 };
 export const YOUTUBE_MAX_BYTES = VIDEO_PLATFORM_MAX_BYTES.youtube;
 export const YOUTUBE_MAX_DURATION_MS = 4 * 60 * 60 * 1000;

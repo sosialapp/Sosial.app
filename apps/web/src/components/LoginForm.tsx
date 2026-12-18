@@ -10,7 +10,7 @@ import { useRouter } from 'next/navigation';
 import { LoaderCircle } from '@/components/icons';
 import { BrandIcon } from '@/components/BrandIcon';
 import { createClient } from '@/lib/supabase/client';
-import { callbackUrl, safeNextPath } from '@/lib/auth';
+import { callbackUrl, safeNextPath, type SignupSource } from '@/lib/auth';
 import { useT } from '@/lib/i18n/client';
 import { authMessages } from '@/lib/i18n/auth';
 import PasswordInput from '@/components/PasswordInput';
@@ -54,6 +54,7 @@ export default function LoginForm({
   initialMode,
   compact,
   confirmed,
+  signupSource = 'app',
 }: {
   externalError?: string | null;
   /** Post-login destination (e.g. an invite link), same-origin paths only. */
@@ -65,8 +66,11 @@ export default function LoginForm({
   /** Arrived from an inbox confirmation link started in the mobile app
    *  (/login?confirmed=1): the email is confirmed, the session is not here. */
   confirmed?: boolean;
+  /** Where this sign-up form lives: the main app or its api. host. */
+  signupSource?: SignupSource;
 }) {
   const router = useRouter();
+  const source: SignupSource = signupSource === 'api' ? 'api' : 'app';
   const t = useT(authMessages);
   const target = safeNextPath(next);
   const [mode, setMode] = useState<'in' | 'up' | 'forgot'>(initialMode === 'up' ? 'up' : 'in');
@@ -227,10 +231,14 @@ export default function LoginForm({
       }
       const sb = createClient();
       const redirectTo = callbackUrl(window.location.origin);
+      const oauthParams = new URLSearchParams();
+      if (target !== '/dashboard') oauthParams.set('next', target);
+      oauthParams.set('source', source);
+      const oauthRedirect = `${redirectTo}?${oauthParams.toString()}`;
       const { error } = await sb.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: target === '/dashboard' ? redirectTo : `${redirectTo}?next=${encodeURIComponent(target)}`,
+          redirectTo: oauthRedirect,
           // Always show Google's account chooser, so someone signed in to one Google
           // account in this browser can pick another instead of being signed in silently.
           queryParams: { prompt: 'select_account' },

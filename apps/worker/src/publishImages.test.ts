@@ -1,6 +1,21 @@
 // node --test via vitest: apps/worker/src/publishImages.test.ts
 import { describe, expect, it } from 'vitest';
-import { IG_MAX_RATIO, IG_MIN_RATIO, instagramTarget } from './publishImages';
+import { IG_MAX_RATIO, IG_MIN_RATIO, instagramStoryTarget, instagramTarget } from './publishImages';
+
+describe('instagramStoryTarget', () => {
+  it('caps a large 9:16 image at 1080x1920', () => {
+    expect(instagramStoryTarget(2160, 3840)).toEqual({ width: 1080, height: 1920 });
+  });
+
+  it('leaves a normal story size untouched', () => {
+    expect(instagramStoryTarget(1080, 1920)).toEqual({ width: 1080, height: 1920 });
+  });
+
+  it('preserves aspect ratio without cropping or enlarging', () => {
+    expect(instagramStoryTarget(800, 800)).toEqual({ width: 800, height: 800 });
+    expect(instagramStoryTarget(1600, 900)).toEqual({ width: 1080, height: 608 });
+  });
+});
 
 describe('instagramTarget', () => {
   it('crops a 9:16 story canvas to the closest allowed feed ratio (4:5)', () => {

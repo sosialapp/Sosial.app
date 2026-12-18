@@ -25,10 +25,17 @@ function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
 }
 
-const SUPPORTED = new Set(["facebook", "instagram", "threads", "mastodon", "bluesky", "youtube", "linkedin"]);
+const SUPPORTED = new Set([
+  "facebook", "instagram", "threads", "mastodon", "bluesky", "youtube", "linkedin",
+  // p249: Telegram discussion groups, VK walls, WordPress, Hashnode, Google reviews.
+  "telegram", "vk", "wordpress", "hashnode", "gmb",
+  // p293: TikTok API for Business Accounts comments.
+  "tiktok_business",
+]);
 const NOT_YET: Record<string, string> = {
   tiktok: "Unified comments for TikTok are planned.",
   pinterest: "Comment replies are not exposed by the Pinterest API.",
+  devto: "DEV has no API for writing comments, so answer this one on dev.to.",
 };
 
 serve(async (req: Request): Promise<Response> => {
@@ -64,7 +71,7 @@ serve(async (req: Request): Promise<Response> => {
   // Comment → channel → workspace, never client-supplied.
   const { data: cm, error: cErr } = await admin
     .from("comments")
-    .select("id, workspace_id, channel_id, status")
+    .select("id, workspace_id, channel_id, status, kind")
     .eq("id", commentId)
     .maybeSingle();
   if (cErr || !cm) return bad("Comment not found.", 404);
@@ -88,6 +95,10 @@ serve(async (req: Request): Promise<Response> => {
   if ((ch as any).status !== "connected") return bad("That channel is disconnected, reconnect it in Connect.");
   const provider = String((ch as any).provider);
   if (NOT_YET[provider]) return bad(NOT_YET[provider]);
+  // p251: a mention is someone else's post; Instagram won't let apps comment there.
+  if ((cm as any).kind === "mention" && provider === "instagram") {
+    return bad("Instagram does not let apps comment on other people's posts. Open it in Instagram to answer.");
+  }
   // X only with the X inbox switch on (self-hosted installs; off on the hosted service).
   const xOn = provider === "x" && (await admin.rpc("x_inbox_enabled")).data === true;
   if (!SUPPORTED.has(provider) && !xOn) return bad("Replies are not supported for this channel yet.");

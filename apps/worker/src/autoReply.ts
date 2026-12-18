@@ -15,7 +15,7 @@ import type { Job } from './db';
 import { rest, callRpc } from './db';
 import { restPatch } from './rest';
 import { debug, info, warn } from './logger';
-import { handleAiReply } from './aiReply';
+import { handleUnmatched } from './zap';
 import { xInboxEnabled } from './xInbox';
 
 export type TargetKind = 'comment' | 'message';
@@ -47,6 +47,16 @@ export interface AutoReplyRule {
   per_post_cap: number;
   cooldown_minutes: number;
   first_reply_only: boolean;
+  /** p251: reply | dm | both (comments only; older rows read as reply). */
+  comment_action?: 'reply' | 'dm' | 'both' | null;
+  /** p261: the DM to the commenter for 'both' (null: reply_text). */
+  dm_text?: string | null;
+  /** p261: wait before that DM (null: delay_seconds). */
+  dm_delay_seconds?: number | null;
+  /** p262: up to 4 extra responses; one of reply_text + these is picked. */
+  reply_variants?: string[] | null;
+  /** p263: up to 4 extra DM responses; one of dm_text + these is picked. */
+  dm_variants?: string[] | null;
   escalate_keywords: string[];
   priority: number;
 }
@@ -68,16 +78,21 @@ interface EventRow {
   reply_text: string | null;
   job_id: number | null;
   created_at: string;
+  sent_at?: string | null;
 }
 
 /** Comment replies exist on these providers (see reply-comment edge fn). */
 const COMMENT_PROVIDERS = new Set([
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  // p249. DEV is read only (no comment write API), so it is not here.
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb',
+  // p293: TikTok API for Business Accounts comments.
+  'tiktok_business',
 ]);
 
 /** DM sends exist on these providers (Threads/YouTube have no DM surface). */
 const MESSAGE_PROVIDERS = new Set([
-  'facebook', 'instagram', 'mastodon', 'bluesky',
+  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk', 'tiktok_business',
 ]);
 
 /**
@@ -94,6 +109,12 @@ const REPLY_LIMITS: Record<string, { comment: number; message: number }> = {
   mastodon: { comment: 500, message: 500 },
   youtube: { comment: 10000, message: 10000 },
   linkedin: { comment: 1250, message: 1250 },
+  telegram: { comment: 4096, message: 4096 },
+  vk: { comment: 4096, message: 4096 },
+  wordpress: { comment: 5000, message: 5000 },
+  hashnode: { comment: 5000, message: 5000 },
+  gmb: { comment: 4096, message: 4096 },
+  tiktok_business: { comment: 2000, message: 6000 },
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -105,6 +126,12 @@ const PLATFORM_LABELS: Record<string, string> = {
   mastodon: 'Mastodon',
   youtube: 'YouTube',
   linkedin: 'LinkedIn',
+  telegram: 'Telegram',
+  vk: 'VK',
+  wordpress: 'WordPress',
+  hashnode: 'Hashnode',
+  gmb: 'Google Business',
+  tiktok_business: 'TikTok Business',
 };
 
 /* ------------------------------ pure matcher ------------------------------ */
@@ -193,6 +220,111 @@ export function renderTemplate(template: string, vars: TemplateVars): string {
     .trim();
 }
 
+/** Providers where Sosial can DM the author of a comment (p251). Mirrors
+ *  the adapters' messageCommenter and request_private_reply in SQL. */
+const DM_COMMENTER_PROVIDERS = new Set(['facebook', 'instagram', 'bluesky', 'mastodon', 'telegram', 'vk']);
+
+export function providerCanDmCommenter(provider: string): boolean {
+  if (provider === 'x') return xInboxEnabled();
+  return DM_COMMENTER_PROVIDERS.has(provider);
+}
+
+export function commentActionOf(rule: { comment_action?: string | null }): 'reply' | 'dm' | 'both' {
+  return rule.comment_action === 'dm' || rule.comment_action === 'both' ? rule.comment_action : 'reply';
+}
+
+const GENERIC_AUTHOR_NAMES = new Set([
+  'instagram user',
+  'threads user',
+  'page visitor',
+  'facebook user',
+  'x user',
+  'tiktok user',
+  'unknown',
+]);
+
+export function isGenericAuthorName(name: string | null | undefined): boolean {
+  const n = normalizeMatchText(name);
+  return !n || GENERIC_AUTHOR_NAMES.has(n);
+}
+
+/**
+ * Stable per-person cooldown key. Prefer the platform author id; fall back to
+ * the handle, but never collapse anonymous/placeholder names like
+ * "Instagram user" across every commenter.
+ */
+export function commentAuthorKey(input: {
+  id: string;
+  platform?: string | null;
+  authorName?: string | null;
+  authorExternalId?: string | null;
+}): string {
+  const ext = String(input.authorExternalId ?? '').trim();
+  if (ext) return `ext:${String(input.platform ?? '').toLowerCase()}:${ext}`;
+  if (isGenericAuthorName(input.authorName)) return `comment:${input.id}`;
+  return `name:${normalizeMatchText(input.authorName)}`;
+}
+
+/** Every response a rule may send (p262): reply_text first, then its extras. */
+export function responsesOf(rule: Pick<AutoReplyRule, 'reply_text' | 'reply_variants'>): string[] {
+  const all = [rule.reply_text, ...(Array.isArray(rule.reply_variants) ? rule.reply_variants : [])]
+    .map((t) => String(t ?? '').trim())
+    .filter(Boolean);
+  return [...new Set(all)].slice(0, 5);
+}
+
+/**
+ * Pick one response at random, fairly: the ones this rule used least among
+ * its recent sends go first, so over a few replies every response gets its
+ * turn and the same text never repeats back to back. `recent` is the newest
+ * first list of texts the rule sent, already rendered or raw.
+ */
+export function pickResponse(responses: string[], recent: string[], rand: () => number = Math.random): string {
+  if (responses.length <= 1) return responses[0] ?? '';
+  // A sent text came from a response when that response's fixed words appear
+  // in it as whole words ({{name}} and friends vary per person).
+  const usedIn = (r: string, sent: string) => {
+    const core = templateCore(r);
+    return !!core && ` ${bare(sent)} `.includes(` ${core} `);
+  };
+  const uses = responses.map((r) => recent.filter((t) => usedIn(r, t)).length);
+  const min = Math.min(...uses);
+  let pool = responses.filter((_, i) => uses[i] === min);
+  // Never the same as the very last one when there is another choice.
+  const last = recent[0];
+  if (last && pool.length > 1) {
+    const notLast = pool.filter((r) => !usedIn(r, last));
+    if (notLast.length) pool = notLast;
+  }
+  return pool[Math.floor(rand() * pool.length) % pool.length];
+}
+
+async function recentRuleReplies(ruleId: string, n: number): Promise<string[]> {
+  try {
+    const rows = await rest<{ reply_text: string | null }[]>(
+      `/rest/v1/auto_reply_events?rule_id=eq.${q(ruleId)}&reply_text=not.is.null` +
+        `&status=in.(queued,sent)&select=reply_text&order=created_at.desc&limit=${n}`,
+    );
+    return (rows ?? []).map((r) => String(r.reply_text ?? '')).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** Text of the private message for a 'both' rule: its own DM text, else the reply. */
+export function dmTextOf(rule: Pick<AutoReplyRule, 'reply_text' | 'dm_text'>): string {
+  const own = String(rule.dm_text ?? '').trim();
+  return own || String(rule.reply_text ?? '').trim();
+}
+
+/** Every DM response for a 'both' rule (p263): dm_text first, then its extras. */
+export function dmResponsesOf(rule: Pick<AutoReplyRule, 'reply_text' | 'dm_text' | 'dm_variants'>): string[] {
+  const all = [dmTextOf(rule), ...(Array.isArray(rule.dm_variants) ? rule.dm_variants : [])]
+    .map((t) => String(t ?? '').trim())
+    .filter(Boolean);
+  return [...new Set(all)].slice(0, 5);
+}
+
 /** Provider can receive the send at all. */
 export function providerCanReply(kind: TargetKind, provider: string): boolean {
   // X replies and DMs only with the X inbox switch on (self-hosted installs).
@@ -228,7 +360,7 @@ async function loadRules(workspaceId: string, scope: 'comments' | 'messages'): P
       `&scope=in.(${scope},both)&enabled=eq.true` +
       `&select=id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,` +
       `reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,` +
-      `first_reply_only,escalate_keywords,priority` +
+      `first_reply_only,comment_action,dm_text,dm_delay_seconds,dm_variants,reply_variants,escalate_keywords,priority` +
       `&order=priority.desc,created_at.asc`,
   );
   return Array.isArray(rows) ? rows : [];
@@ -311,7 +443,7 @@ export function looksLikeOurReply(text: string, templates: string[]): boolean {
  * Plan envelope for auto-replies. Keep in sync with AUTO_REPLY_LIMITS in
  * apps/web/src/lib/autoReply.ts and src/utils/autoReply.ts.
  *
- * - free:     first FREE_RULE_LIMIT rules, at least 5 minutes before a reply,
+ * - free:     first FREE_RULE_LIMIT rules, at least 30 seconds before a reply,
  *             100 replies a day and 60 an hour for the whole team;
  * - paid:     (solo, team, business) every rule, at least 10 seconds,
  *             5,000 a day and 500 an hour for the whole team;
@@ -322,7 +454,7 @@ export function looksLikeOurReply(text: string, templates: string[]): boolean {
  * caps, per-post caps, cooldowns and the loop guard still apply on Ultimate.
  */
 export const MIN_DELAY_SECONDS = 10;
-export const FREE_MIN_DELAY_SECONDS = 300;
+export const FREE_MIN_DELAY_SECONDS = 30;
 export const FREE_RULE_LIMIT = 2;
 
 export type ReplyTier = 'free' | 'paid' | 'ultimate';
@@ -340,6 +472,38 @@ export const TIER_LIMITS: Record<ReplyTier, TierLimits> = {
   paid: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: 5000, hourlyCap: 500 },
   ultimate: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: null, hourlyCap: null },
 };
+
+/** Team-wide caps for one workspace, with admin Custom limits applied. null = unlimited. */
+export interface ReplyTeamCaps {
+  dailyCap: number | null;
+  hourlyCap: number | null;
+}
+
+function capValue(value: unknown, fallback: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return fallback;
+}
+
+/**
+ * Resolve the team-wide daily/hourly auto-reply caps. `limits` is the limits
+ * object from public.workspace_limits(); missing keys fall back to the plan
+ * tier, while an explicit null means unlimited.
+ */
+export function replyTeamCaps(
+  plan: string | null | undefined,
+  limits?: { autoReplyDailyCap?: unknown; autoReplyHourlyCap?: unknown } | null,
+): ReplyTeamCaps {
+  const base = TIER_LIMITS[replyTier(plan)];
+  return {
+    dailyCap: limits && Object.prototype.hasOwnProperty.call(limits, 'autoReplyDailyCap')
+      ? capValue(limits.autoReplyDailyCap, base.dailyCap)
+      : base.dailyCap,
+    hourlyCap: limits && Object.prototype.hasOwnProperty.call(limits, 'autoReplyHourlyCap')
+      ? capValue(limits.autoReplyHourlyCap, base.hourlyCap)
+      : base.hourlyCap,
+  };
+}
 
 export function isFreePlan(plan: string | null | undefined): boolean {
   return !plan || plan === 'free';
@@ -359,6 +523,15 @@ export function usableRules(rules: AutoReplyRule[], plan: string | null | undefi
 export function effectiveDelaySeconds(rule: Pick<AutoReplyRule, 'delay_seconds'>, plan: string | null | undefined): number {
   const own = Math.max(0, rule.delay_seconds || 0);
   return Math.max(own, TIER_LIMITS[replyTier(plan)].minDelaySeconds);
+}
+
+/** Seconds before the DM half of a 'both' rule: the same wait again, counted
+ *  from the public reply being sent (so reply at T, DM at T+T). */
+export function effectiveDmDelaySeconds(
+  rule: Pick<AutoReplyRule, 'delay_seconds' | 'dm_delay_seconds'>,
+  plan: string | null | undefined,
+): number {
+  return effectiveDelaySeconds(rule, plan);
 }
 
 /* ------------------------------ target loading ---------------------------- */
@@ -387,11 +560,13 @@ export async function loadTarget(kind: TargetKind, id: string): Promise<TargetCo
     const rows = await rest<any[]>(
       `/rest/v1/comments?id=eq.${q(id)}` +
         `&select=id,workspace_id,channel_id,platform,external_id,external_post_id,parent_external_id,` +
-        `author_name,body,created_at,is_own,status`,
+        `author_name,author_external_id,body,created_at,is_own,status,rating,kind`,
     );
     const r = rows?.[0];
-    if (!r || r.is_own || r.status !== 'new') return null;
+    // Mentions (p251) are someone else's post: never auto-answered.
+    if (!r || r.is_own || r.status !== 'new' || r.kind === 'mention') return null;
     const authorName = r.author_name ? String(r.author_name) : null;
+    const authorExternalId = r.author_external_id ? String(r.author_external_id) : null;
     return {
       kind,
       id: String(r.id),
@@ -401,7 +576,12 @@ export async function loadTarget(kind: TargetKind, id: string): Promise<TargetCo
       body: String(r.body ?? ''),
       createdAt: String(r.created_at ?? new Date().toISOString()),
       authorName,
-      authorKey: authorName ? `name:${normalizeMatchText(authorName)}` : `comment:${r.id}`,
+      authorKey: commentAuthorKey({
+        id: String(r.id),
+        platform: r.platform,
+        authorName,
+        authorExternalId,
+      }),
       externalId: String(r.external_id ?? ''),
       conversationId: null,
       participantName: null,
@@ -505,6 +685,7 @@ async function forbiddenReason(
   rule: AutoReplyRule,
   eventId: string,
   plan: string,
+  caps?: ReplyTeamCaps | null,
 ): Promise<string | null> {
   const ageMs = Date.now() - Date.parse(target.createdAt);
   const ageMinutes = Number.isFinite(ageMs) ? Math.max(0, ageMs / 60_000) : 0;
@@ -544,7 +725,10 @@ async function forbiddenReason(
   if (daily >= rule.daily_cap) return `Daily limit reached (${rule.daily_cap}).`;
 
   const tier = replyTier(plan);
-  const limits = TIER_LIMITS[tier];
+  const baseLimits = TIER_LIMITS[tier];
+  const limits = caps ?? baseLimits;
+  const customCaps =
+    !!caps && (caps.dailyCap !== baseLimits.dailyCap || caps.hourlyCap !== baseLimits.hourlyCap);
   if (limits.dailyCap != null) {
     // One daily budget for the whole team, across every rule and channel.
     const teamDaily = await eventCount(
@@ -553,6 +737,9 @@ async function forbiddenReason(
       limits.dailyCap,
     );
     if (teamDaily >= limits.dailyCap) {
+      if (customCaps) {
+        return `Daily limit reached (${limits.dailyCap} auto-replies a day).`;
+      }
       return tier === 'free'
         ? `Free plan limit reached (${limits.dailyCap} auto-replies a day). Upgrade for up to ${TIER_LIMITS.paid.dailyCap} a day.`
         : `Daily plan limit reached (${limits.dailyCap} auto-replies a day). Ultimate has no daily limit.`;
@@ -606,6 +793,15 @@ export async function handleAutoReply(job: Job): Promise<void> {
     debug(`auto_reply ${kind} ${targetId}: gone, handled or not inbound`);
     return;
   }
+  // Channel-switch beta: parked inactive accounts do not auto-reply until
+  // switched back on.
+  const chRows = await rest<{ status?: string }[]>(
+    `/rest/v1/connected_channels?id=eq.${q(target.channelId)}&select=status`,
+  ).catch(() => null);
+  if (chRows?.[0] && chRows[0].status !== 'connected') {
+    debug(`auto_reply ${kind} ${targetId}: channel is ${chRows[0].status}, skipped`);
+    return;
+  }
 
   const settings = await loadSettings(target.workspaceId);
   if (settings.paused) {
@@ -616,7 +812,7 @@ export async function handleAutoReply(job: Job): Promise<void> {
   const allRules = await loadRules(target.workspaceId, kind === 'comment' ? 'comments' : 'messages');
   // No keyword rules: the inbox copilot (p203) may still draft an AI reply.
   if (!allRules.length) {
-    await handleAiReply(target);
+    await handleUnmatched(target);
     return;
   }
 
@@ -627,11 +823,22 @@ export async function handleAutoReply(job: Job): Promise<void> {
   } catch (e: any) {
     warn(`auto_reply: plan read failed (${String(e?.message ?? e).slice(0, 120)})`);
   }
+  let replyCaps: ReplyTeamCaps | null = null;
+  try {
+    const eff = await callRpc<{ limits?: Record<string, unknown> } | null>('workspace_limits', {
+      p_workspace_id: target.workspaceId,
+    });
+    if (eff && eff.limits && typeof eff.limits === 'object') {
+      replyCaps = replyTeamCaps(plan, eff.limits as { autoReplyDailyCap?: unknown; autoReplyHourlyCap?: unknown });
+    }
+  } catch (e: any) {
+    warn(`auto_reply: limits read failed (${String(e?.message ?? e).slice(0, 120)})`);
+  }
   const rules = usableRules(allRules, plan);
 
   // Loop guard: another page's auto-responder quoting our reply back must not
   // start an endless back-and-forth.
-  if (looksLikeOurReply(target.body, rules.map((r) => r.reply_text))) {
+  if (looksLikeOurReply(target.body, rules.flatMap((r) => [...responsesOf(r), ...dmResponsesOf(r)]))) {
     debug(`auto_reply ${kind} ${targetId}: looks like an automated reply, skipped (loop guard)`);
     return;
   }
@@ -640,24 +847,36 @@ export async function handleAutoReply(job: Job): Promise<void> {
   // Rules go first and stay predictable; only an unmatched message reaches
   // the AI. An escalation keyword match is left for a human, never the AI.
   if (!pick) {
-    await handleAiReply(target);
+    await handleUnmatched(target);
     return;
   }
 
-  if (!providerCanReply(kind, target.platform)) {
-    debug(`auto_reply ${kind} ${targetId}: ${target.platform} cannot receive replies`);
+  // p251: comment rules may answer by DM to the commenter, or both.
+  const action = kind === 'comment' ? commentActionOf(pick.rule) : 'reply';
+  const canDm = kind === 'comment' && providerCanDmCommenter(target.platform);
+  const doReply = action !== 'dm' && providerCanReply(kind, target.platform);
+  const doDm = action !== 'reply' && canDm;
+  if (!doReply && !doDm) {
+    debug(`auto_reply ${kind} ${targetId}: ${target.platform} cannot receive a ${action === 'dm' ? 'DM' : 'reply'}`);
     return;
   }
 
-  const replyText = String(pick.rule.reply_text ?? '').trim();
+  // An inbox DM answered by a 'both' rule gets the DM text, not the public
+  // comment reply (p261).
+  // p262: rules with several responses rotate them fairly at random.
+  const recent = responsesOf(pick.rule).length > 1 ? await recentRuleReplies(pick.rule.id, 10) : [];
+  const textFor = (rule: AutoReplyRule) =>
+    kind === 'message' && commentActionOf(rule) === 'both' ? pickResponse(dmResponsesOf(rule), []) : pickResponse(responsesOf(rule), recent);
+  const replyText = textFor(pick.rule);
   if (!replyText) return;
 
-  const rendered = renderTemplate(replyText, {
+  const vars = {
     name: target.authorName,
     handle: target.authorName,
     platform: target.platform,
     body: target.body,
-  });
+  };
+  const rendered = renderTemplate(replyText, vars);
   let sendText = rendered;
 
   let event = await insertEvent({
@@ -689,12 +908,7 @@ export async function handleAutoReply(job: Job): Promise<void> {
       const stored = await loadRule(event.rule_id);
       if (stored) pick.rule = stored;
     }
-    sendText = renderTemplate(String(pick.rule.reply_text ?? '').trim(), {
-      name: target.authorName,
-      handle: target.authorName,
-      platform: target.platform,
-      body: target.body,
-    });
+    sendText = renderTemplate(textFor(pick.rule), vars);
   }
 
   if (pick.escalated) {
@@ -718,7 +932,7 @@ export async function handleAutoReply(job: Job): Promise<void> {
   }
 
   try {
-    const reason = await forbiddenReason(target, pick.rule, event.id, plan);
+    const reason = await forbiddenReason(target, pick.rule, event.id, plan, replyCaps);
     if (reason) {
       await finish(event.id, 'skipped', reason);
       return;
@@ -729,11 +943,39 @@ export async function handleAutoReply(job: Job): Promise<void> {
   }
 
   const runAt = new Date(Date.now() + effectiveDelaySeconds(pick.rule, plan) * 1000).toISOString();
-  const sendKind = kind === 'comment' ? 'reply_comment' : 'send_message';
+  const sendKind = kind === 'comment' ? (doReply ? 'reply_comment' : 'send_private_reply') : 'send_message';
   const payload =
     kind === 'comment'
       ? { channel_id: target.channelId, comment_id: target.id, text: sendText }
       : { channel_id: target.channelId, conversation_id: target.conversationId, text: sendText };
+
+  // Both: the public reply carries the event; the DM rides along with its
+  // own key so the event's status follows the public reply only. The DM wait
+  // starts after the public reply, and the send gate keeps it ordered even if
+  // the public reply is delayed.
+  if (doReply && doDm) {
+    const dmText = renderTemplate(pickResponse(dmResponsesOf(pick.rule), []), vars);
+    const dmLimit = replyLimit('message', target.platform);
+    if (!dmText) {
+      warn(`auto_reply comment ${target.id}: DM text is empty, DM skipped`);
+    } else if (dmText.length > dmLimit) {
+      warn(`auto_reply comment ${target.id}: DM is ${dmText.length - dmLimit} characters over the ${dmLimit} limit, DM skipped`);
+    } else {
+      const dmRunAt = new Date(
+        Date.parse(runAt) + effectiveDmDelaySeconds(pick.rule, plan) * 1000,
+      ).toISOString();
+      try {
+        await callRpc<number>('enqueue_auto_reply_dm', {
+          p_event: event.id,
+          p_payload: { channel_id: target.channelId, comment_id: target.id, text: dmText },
+          p_run_at: dmRunAt,
+        });
+        info(`auto_reply comment ${target.id}: DM queued at ${dmRunAt}`);
+      } catch (e: any) {
+        warn(`auto_reply comment ${target.id}: DM not queued (${String(e?.message ?? e).slice(0, 120)})`);
+      }
+    }
+  }
 
   try {
     await callRpc<number>('enqueue_auto_reply_send', {
@@ -762,6 +1004,9 @@ async function loadEventByTarget(kind: TargetKind, targetId: string): Promise<Ev
 export interface SendGate {
   ok: boolean;
   reason?: string;
+  /** This send is waiting on the public reply / its post-reply delay. */
+  wait?: boolean;
+  waitMs?: number;
 }
 
 async function cancelEvent(event: EventRow, reason: string): Promise<SendGate> {
@@ -798,5 +1043,37 @@ export async function autoReplySendAllowed(eventId: string): Promise<SendGate> {
     return cancelEvent(event, 'A teammate replied first.');
   }
 
+  return { ok: true };
+}
+
+/**
+ * Gate for the DM half of a "both" rule (p251). The public reply runs first
+ * and owns the event; the DM only goes out after that reply is sent, after
+ * the rule's post-reply wait. Waiting returns wait=true so the caller can
+ * park the job without sending or losing it.
+ */
+export async function autoDmAllowed(eventId: string): Promise<SendGate> {
+  const event = await loadEvent(eventId);
+  if (!event) return { ok: false, reason: 'Auto-reply event no longer exists.' };
+  if (event.status === 'queued') {
+    return { ok: false, wait: true, waitMs: 5000, reason: 'The public reply has not been sent yet.' };
+  }
+  if (event.status !== 'sent') {
+    return { ok: false, reason: `The public reply was ${event.status}.` };
+  }
+  const settings = await loadSettings(event.workspace_id);
+  if (settings.paused || settings.dry_run) return { ok: false, reason: 'Automations are paused or in dry-run mode.' };
+  const rule = event.rule_id ? await loadRule(event.rule_id) : null;
+  if (!rule || !rule.enabled || rule.dry_run) return { ok: false, reason: 'The rule was deleted, disabled or set to dry run.' };
+  if (commentActionOf(rule) !== 'both') return { ok: false, reason: 'The rule no longer sends a DM.' };
+  const sentAt = event.sent_at ? Date.parse(event.sent_at) : NaN;
+  const delaySec = Math.max(0, rule.delay_seconds || 0);
+  if (Number.isFinite(sentAt) && delaySec > 0) {
+    const readyAt = sentAt + delaySec * 1000;
+    const remaining = readyAt - Date.now();
+    if (remaining > 0) {
+      return { ok: false, wait: true, waitMs: remaining, reason: 'Waiting after the public reply before sending the DM.' };
+    }
+  }
   return { ok: true };
 }

@@ -59,13 +59,13 @@ serve(async (req: Request): Promise<Response> => {
 
   const { data: ch } = await admin
     .from("connected_channels")
-    .select("id, status, connected_by, metadata")
+    .select("id, status, connected_by, metadata, oauth_app_id")
     .eq("workspace_id", workspace_id)
     .eq("provider", "x")
     .eq("external_id", external_id)
     .maybeSingle();
   const row = ch as
-    | { id: string; status: string; connected_by: string | null; metadata: Record<string, unknown> | null }
+    | { id: string; status: string; connected_by: string | null; metadata: Record<string, unknown> | null; oauth_app_id: string | null }
     | null;
   if (!row || row.status === "revoked") return bad("This X account is not in the cloud.", 404, { not_in_cloud: true });
 
@@ -126,12 +126,32 @@ serve(async (req: Request): Promise<Response> => {
       if (access) return Response.json({ access_token: access, expires_at: s.expires_at });
     }
     const refresh = await readSecret(s?.refresh_token_secret_id);
-    const clientId = String(row.metadata?.xClientId ?? "");
+    let clientId = String(row.metadata?.xClientId ?? "");
+    let clientSecret = "";
+    if (row.oauth_app_id) {
+      const { data: appData } = await admin
+        .from("api_oauth_apps")
+        .select("client_id, client_secret_secret_id")
+        .eq("id", row.oauth_app_id)
+        .maybeSingle();
+      const app = appData as { client_id?: string; client_secret_secret_id?: string | null } | null;
+      const secret = await readSecret(app?.client_secret_secret_id);
+      if (!app?.client_id || !secret) return bad("X custom OAuth app credentials are missing, reconnect X.", 409);
+      clientId = app.client_id;
+      clientSecret = secret;
+    }
     if (!s || !refresh || !clientId) return bad("X session expired, reconnect X.", 409);
+    const tokenBody = new URLSearchParams({
+      ...(clientSecret ? {} : { client_id: clientId }),
+      grant_type: "refresh_token",
+      refresh_token: refresh,
+    });
+    const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
+    if (clientSecret) headers.Authorization = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
     const r = await fetch(X_TOKEN_ENDPOINT, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refresh }).toString(),
+      headers,
+      body: tokenBody.toString(),
     });
     const j: Record<string, unknown> = await r.json().catch(() => ({}));
     if (typeof j.access_token !== "string" || !j.access_token) return bad("X session expired, reconnect X.", 409);

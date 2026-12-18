@@ -164,7 +164,9 @@ function EmbedView(p: BlockViewProps) {
 /** An icon in the row under the bio. */
 function SocialView({ block: s, ctx }: BlockViewProps) {
   const email = s.data?.email?.trim();
-  const kind = email ? 'email' : socialOf(s.url);
+  const custom = s.data?.icon === 'custom' && s.data?.icon_media_id ? ctx.images[s.data.icon_media_id] : undefined;
+  const chosen = typeof s.data?.icon === 'string' && BRANDS.has(s.data.icon) ? s.data.icon : null;
+  const kind = email ? 'email' : chosen ?? socialOf(s.url);
   const tone = s.style?.brand;
   const ink = tone === 'black' ? '#000000' : tone === 'white' ? '#FFFFFF' : ctx.text;
   return (
@@ -176,7 +178,10 @@ function SocialView({ block: s, ctx }: BlockViewProps) {
       className="grid h-9 w-9 place-items-center rounded-full transition hover:scale-110"
       style={{ color: ink }}
     >
-      {kind && BRANDS.has(kind) ? (
+      {custom ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={custom} alt="" className="h-5 w-5 rounded-md object-cover" />
+      ) : kind && BRANDS.has(kind) ? (
         tone === 'brand' ? (
           <BrandIcon provider={kind as BrandProvider} badge={false} className="h-5 w-5" />
         ) : (

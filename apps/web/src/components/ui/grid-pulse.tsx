@@ -472,17 +472,18 @@ export function GridPulse({
     let visible = true;
     let beat = 0;
     const drift = () => {
-      beat = window.setTimeout(drift, 1400 + Math.random() * 1800);
+      // The honeycomb reads best with a steadier stream of lit cells than the square grid.
+      beat = window.setTimeout(drift, hex ? 600 + Math.random() * 900 : 1400 + Math.random() * 1800);
       if (!visible || document.hidden) return;
       for (let i = 0; i < ambient; i++) {
         light(
           Math.floor(Math.random() * cols),
           Math.floor(Math.random() * rows),
-          900 + Math.random() * 1600,
+          hex ? 1000 + Math.random() * 1700 : 900 + Math.random() * 1600,
         );
       }
     };
-    beat = window.setTimeout(drift, 500);
+    beat = window.setTimeout(drift, hex ? 300 : 500);
 
     const sight = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? true;

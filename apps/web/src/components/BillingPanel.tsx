@@ -40,23 +40,19 @@ function Note({ children }: { children: ReactNode }) {
  * usage period vs billing period distinction, and plan changes that always
  * respect the selected billing interval.
  *
- * Layout: one overview card (plan, price, billing actions, this month's
- * usage), a watermark switch row, then neutral plan cards. Colour is kept to
- * the primary buttons and status labels.
+ * Layout: one overview card (plan, price, billing actions and this month's
+ * usage), then neutral plan cards. Colour is kept to the primary buttons and
+ * status labels.
  */
 export default function BillingPanel({
   entitlement,
   usage,
   stripeReady,
-  showWatermark,
-  watermarkRequired,
   trialEligible,
 }: {
   entitlement: EntitlementView;
   usage: UsageSnapshot;
   stripeReady: boolean;
-  showWatermark: boolean;
-  watermarkRequired: boolean;
   /** The owner has not used their one free trial yet (paid plans only). */
   trialEligible: boolean;
 }) {
@@ -66,29 +62,6 @@ export default function BillingPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [wm, setWm] = useState(showWatermark);
-  const [wmBusy, setWmBusy] = useState(false);
-
-  const toggleWatermark = async () => {
-    const next = !wm;
-    setWmBusy(true);
-    setErr(null);
-    try {
-      const res = await fetch('/api/workspace/watermark', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ show: next }),
-      });
-      const data = (await res.json()) as { showWatermark?: boolean; error?: string };
-      if (!res.ok) throw new Error(data.error ?? t('blErrSave'));
-      setWm(data.showWatermark ?? next);
-      router.refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : t('blErrSave'));
-    } finally {
-      setWmBusy(false);
-    }
-  };
 
   const select = async (plan: Exclude<PlanKey, 'free'>) => {
     setBusy(plan);
@@ -210,8 +183,6 @@ export default function BillingPanel({
     },
   ];
 
-  const wmOn = watermarkRequired || wm;
-
   return (
     <div className="grid gap-4">
       {/* ---- overview: plan, price, billing actions and this month's usage ---- */}
@@ -327,28 +298,6 @@ export default function BillingPanel({
           <a className="font-bold text-ink underline" href="#change-plan">{t('blUpgradeWord')}</a> {t('blToAddMore')}
         </Note>
       ) : null}
-
-      {/* ---- watermark: a plain settings row with a real switch ---- */}
-      <section className="flex items-center justify-between gap-4 rounded-[24px] border border-line bg-card px-6 py-5" aria-label={t('blWatermark')}>
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-ink">{t('blWatermark')}</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted">{watermarkRequired ? t('blWmRequired') : t('blWmFree')}</p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={wmOn}
-          aria-label={t('blWatermark')}
-          disabled={wmBusy || watermarkRequired}
-          onClick={toggleWatermark}
-          title={watermarkRequired ? t('blWmRequiredLine') : undefined}
-          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed ${wmOn ? 'bg-ink' : 'bg-line'} ${
-            wmBusy || watermarkRequired ? 'opacity-60' : ''
-          }`}
-        >
-          <span className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-card shadow transition-transform ${wmOn ? 'translate-x-5' : ''}`} />
-        </button>
-      </section>
 
       {/* ---- change plan ---- */}
       <section id="change-plan" className="scroll-mt-24 pt-4" aria-label={t('blChangePlan')}>

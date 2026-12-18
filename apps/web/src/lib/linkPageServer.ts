@@ -207,7 +207,10 @@ export async function loadPublicPage(handle: string): Promise<PublicPage | null>
   // Flip cards, banners, photos and form covers fill the page's width, so their pictures are signed full size too.
   const flips = blocks.filter((x) => x.kind === 'flip' || x.kind === 'banner' || x.kind === 'image' || x.kind === 'form');
   const fullIds = [...flips.flatMap((x) => [x.media_id ?? '', x.media2_id ?? '']), ...qImageIds];
-  const iconIds = blocks.map((x) => (x.style?.icon?.kind === 'image' ? x.style.icon.media_id : ''));
+  const iconIds = blocks.flatMap((x) => [
+    ...(x.style?.icon?.kind === 'image' && x.style.icon.media_id ? [x.style.icon.media_id] : []),
+    ...(x.kind === 'social' && x.data?.icon === 'custom' && x.data?.icon_media_id ? [x.data.icon_media_id] : []),
+  ]);
   // A collection's product photos (thumbnails: they're small tiles).
   const shopIds = blocks.flatMap((x) => (x.kind === 'collection' ? (x.data?.items ?? []).map((it) => it.media_id ?? '') : []));
   const thumbIds = [page.avatar_media_id ?? '', ...blocks.filter((x) => x.kind !== 'flip' && x.kind !== 'banner' && x.kind !== 'video' && x.kind !== 'image' && x.kind !== 'form').map((x) => x.media_id ?? ''), ...iconIds, ...shopIds];

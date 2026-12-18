@@ -21,7 +21,7 @@ import { httpJson, httpError, withParams } from './http';
 import { isoDate, mediaKind, previewText } from './postPreview';
 import type {
   Account, Page, NormalizedConversation, NormalizedMessage, NormalizedComment,
-  SendResult, Capabilities, InboxAdapter, OwnPost, NewReply,
+  SendResult, Capabilities, InboxAdapter, DirectResult, OwnPost, NewReply,
 } from './types';
 
 const X = 'https://api.x.com/2';
@@ -159,10 +159,30 @@ const mediaKeysOf = (e: XEvent): string[] => {
 
 /** Every inbox call goes through this: with the switch off nothing is read
  *  from or sent to X (the sync gates already skip X; this is the backstop). */
-function requireInbox(): void {
-  if (!xInboxEnabled()) {
+function requireInbox(account?: Account): void {
+  if (!xInboxEnabled() && !account?.payg) {
     throw new Error('X is publishing and analytics only on this server: comments, replies and messages are off (X_INBOX).');
   }
+}
+
+async function xDm(account: Account, otherId: string, name: string, text: string): Promise<DirectResult> {
+  const r = await httpJson({
+    provider: 'x',
+    method: 'POST',
+    url: `${X}/dm_conversations/with/${encodeURIComponent(otherId)}/messages`,
+    headers: auth(account.token),
+    body: { text },
+  });
+  if (r.status === 403) {
+    throw new Error('X refused the DM (403): this person does not accept DMs from you, or dm.write or the paid tier is missing.');
+  }
+  if (r.status !== 200 && r.status !== 201) throw httpError('X send', r.data, r.status);
+  return {
+    externalId: String(r.data?.data?.dm_event_id ?? r.data?.data?.id ?? ''),
+    sentAt: new Date().toISOString(),
+    // X conversations are keyed by the other person's id (see listConversations).
+    conversation: { externalId: otherId, participantExternalId: otherId, participantName: name },
+  };
 }
 
 export const x: InboxAdapter = {
@@ -172,7 +192,7 @@ export const x: InboxAdapter = {
   },
 
   async listConversations(account, cursor): Promise<Page<NormalizedConversation>> {
-    requireInbox();
+    requireInbox(account);
     const page = await dmEventsPage(account, cursor);
     const seen = new Map<string, NormalizedConversation>();
     for (const e of page.events) {
@@ -198,7 +218,7 @@ export const x: InboxAdapter = {
   },
 
   async listMessages(account, conversationExternal, cursor): Promise<Page<NormalizedMessage>> {
-    requireInbox();
+    requireInbox(account);
     const convoId = expectedConvoId(account.externalId, conversationExternal);
     const page = await dmConvoPage(account, convoId, cursor);
     const items: NormalizedMessage[] = page.events.map((e) => {
@@ -219,7 +239,7 @@ export const x: InboxAdapter = {
   },
 
   async sendMessage(account, conversationExternal, content): Promise<SendResult> {
-    requireInbox();
+    requireInbox(account);
     const r = await httpJson({
       provider: 'x',
       method: 'POST',
@@ -235,6 +255,39 @@ export const x: InboxAdapter = {
       externalId: String(r.data?.data?.dm_conversation_id ?? r.data?.data?.id ?? ''),
       sentAt: new Date().toISOString(),
     };
+  },
+
+  /** The reply's author, then a DM to them (X DMs are keyed by the person). */
+  async messageCommenter(account, comment, content): Promise<DirectResult> {
+    requireInbox(account);
+    let authorId = comment.authorExternalId ?? '';
+    let username = '';
+    if (!authorId) {
+      const t = await httpJson({
+        provider: 'x',
+        url: withParams(`${X}/tweets/${encodeURIComponent(comment.externalId)}`, { expansions: 'author_id', 'user.fields': 'username' }),
+        headers: auth(account.token),
+      });
+      authorId = String(t.data?.data?.author_id ?? '');
+      username = String(t.data?.includes?.users?.[0]?.username ?? '');
+      if (t.status !== 200 || !authorId) throw new Error('X: that reply is gone or its author can no longer be found.');
+    }
+    return xDm(account, authorId, username ? `@${username}` : comment.authorName ?? `X user ${authorId}`, content.text);
+  },
+
+  async startConversation(account, recipient, content): Promise<DirectResult> {
+    requireInbox(account);
+    const raw = String(recipient ?? '').trim().replace(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i, '').replace(/^@/, '').split(/[/?#]/)[0];
+    if (/^\d+$/.test(raw)) return xDm(account, raw, `X user ${raw}`, content.text);
+    if (!/^[A-Za-z0-9_]{1,15}$/.test(raw)) throw new Error('X: write a username like @alice.');
+    const u = await httpJson({
+      provider: 'x',
+      url: `${X}/users/by/username/${encodeURIComponent(raw)}`,
+      headers: auth(account.token),
+    });
+    const id = String(u.data?.data?.id ?? '');
+    if (u.status !== 200 || !id) throw new Error(`X: no account called @${raw}.`);
+    return xDm(account, id, `@${u.data?.data?.username ?? raw}`, content.text);
   },
 
   /** Your own recent tweets with their public numbers, for analytics on posts
@@ -276,7 +329,7 @@ export const x: InboxAdapter = {
   },
 
   async listComments(account, postId, cursor): Promise<Page<NormalizedComment>> {
-    requireInbox();
+    requireInbox(account);
     const qs = new URLSearchParams({
       query: `conversation_id:${postId} -is:retweet`,
       max_results: '25',
@@ -307,7 +360,7 @@ export const x: InboxAdapter = {
    * and billed every reply each time, new or not.
    */
   async listNewReplies(account, sinceId) {
-    requireInbox();
+    requireInbox(account);
     const meId = account.externalId;
     const items: NewReply[] = [];
     let newestId: string | null = null;
@@ -348,7 +401,7 @@ export const x: InboxAdapter = {
   },
 
   async replyToComment(account, commentId, content): Promise<SendResult> {
-    requireInbox();
+    requireInbox(account);
     const r = await httpJson({
       provider: 'x',
       method: 'POST',

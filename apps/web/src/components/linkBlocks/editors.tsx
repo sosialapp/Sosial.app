@@ -7,6 +7,8 @@ import { BANNER_CTA_MAX, BANNER_TAGS, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE
 import { FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
 import { embedFor, isShortSoundcloud, type LinkBlock } from '@/lib/linkPage';
 import { Checkbox } from '@/components/linkEditor/controls';
+import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
+import { BRAND_ICONS } from '@/lib/linkBlockStyle';
 import { formatBytes, fromMinor, MAX_SELL_FILES, minAmount, formatPrice, SELL_CURRENCIES, sellProblem, toMinor, type ProductSell, type SellCurrency, type SellFile } from '@/lib/linkSelling';
 import { uploadSellFile } from '@/lib/linkFileUpload';
 import { dropIndex, rowShift, type DragLines } from '@/lib/linkDrag';
@@ -97,6 +99,51 @@ function BasicFields({ edit, set, images, onPhoto, onSave }: BlockEditorProps) {
                   aria-label="Email address"
                   className="h-11 w-full rounded-xl bg-surface px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
                 />
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-ink">Logo</p>
+                  <div className="grid grid-cols-8 gap-1 rounded-xl bg-surface p-1.5" role="radiogroup" aria-label="Social logo">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!edit.data?.icon}
+                      onClick={() => set({ data: { ...edit.data, icon: undefined } })}
+                      className={`col-span-2 grid h-8 place-items-center rounded-lg text-[11px] font-semibold transition ${!edit.data?.icon ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
+                    >
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={edit.data?.icon === 'custom'}
+                      aria-label="Custom icon picture"
+                      title="Custom icon picture"
+                      onClick={onPhoto}
+                      className={`col-span-2 grid h-8 place-items-center overflow-hidden rounded-lg text-[11px] font-semibold transition ${edit.data?.icon === 'custom' ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
+                    >
+                      {edit.data?.icon === 'custom' && edit.data?.icon_media_id && images[edit.data.icon_media_id] ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={images[edit.data.icon_media_id]} alt="" className="h-6 w-6 rounded object-cover" />
+                      ) : 'Custom'}
+                    </button>
+                    {BRAND_ICONS.map((name) => {
+                      const on = edit.data?.icon === name;
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          aria-label={name}
+                          title={name}
+                          onClick={() => set({ data: { ...edit.data, icon: name } })}
+                          className={`grid aspect-square place-items-center rounded-lg ${on ? 'bg-card ring-2 ring-accent' : 'hover:bg-card'}`}
+                        >
+                          <BrandIcon provider={name as BrandProvider} className="h-4 w-4" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="space-y-1.5">
                   <p className="text-xs font-semibold text-ink">Logo colour</p>
                   <div role="radiogroup" aria-label="Logo colour" className="grid grid-cols-4 gap-1.5 rounded-xl bg-surface p-1">

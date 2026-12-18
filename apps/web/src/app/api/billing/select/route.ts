@@ -163,7 +163,7 @@ export async function POST(req: Request) {
   // cancels the trial at the end when no payment method was added. Owners who
   // trialed before (on any workspace they own) check out at the normal price;
   // an existing subscriber switching plans never gets a second trial either.
-  const withTrial = !hasLiveSub && (await trialAvailable(ctx.workspace.id));
+  const trialEligible = !hasLiveSub && (await trialAvailable(ctx.workspace.id));
 
   const origin = req.headers.get('origin') ?? publicOrigin(req);
 
@@ -201,6 +201,10 @@ export async function POST(req: Request) {
     }
 
     // ---- New subscription: Stripe Checkout ----
+    // Trial history is recorded permanently only when Stripe actually creates
+    // a trial subscription (webhook sync), so merely opening Checkout and
+    // backing out does not consume the owner's one trial.
+    const withTrial = trialEligible;
     let customerId = sub?.stripe_customer_id ?? null;
     if (!customerId) {
       const customer = await s.customers.create({
@@ -214,6 +218,18 @@ export async function POST(req: Request) {
           { workspace_id: ctx.workspace.id, stripe_customer_id: customerId },
           { onConflict: 'workspace_id' },
         );
+    }
+    if (withTrial) {
+      // Close any stale open Checkout sessions for this customer so two tabs
+      // cannot both complete a free trial checkout.
+      try {
+        const open = await s.checkout.sessions.list({ customer: customerId, status: 'open', limit: 100 });
+        for (const old of open.data) {
+          if (old.mode === 'subscription' && old.id) {
+            await s.checkout.sessions.expire(old.id).catch(() => {});
+          }
+        }
+      } catch { /* best effort */ }
     }
 
     const session = await s.checkout.sessions.create({
@@ -234,9 +250,8 @@ export async function POST(req: Request) {
             }
           : {}),
       },
-      // A trial should not demand a card up front; Stripe only collects one
-      // when there is something to charge.
-      ...(withTrial ? { payment_method_collection: 'if_required' as const } : {}),
+      // A Stripe free trial asks for a payment method up front.
+      ...(withTrial ? { payment_method_collection: 'always' as const } : {}),
       metadata: {
         workspace_id: ctx.workspace.id,
         plan: selected.plan,

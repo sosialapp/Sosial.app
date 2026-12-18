@@ -17,11 +17,12 @@ import { messagesFor } from '@/lib/i18n/locales';
 import { getLocale } from '@/lib/i18n/server';
 import { providerMeta } from '@/lib/providers';
 import { fetchLiveChannels } from '@/lib/posts';
+import { getOwnerLimits } from '@/lib/billing/effective';
 import { createClient, getWorkspaceContext, hasSupabaseEnv } from '@/lib/supabase/server';
 import { cookies, headers } from 'next/headers';
 import { cleanMode, MODE_COOKIE } from '@/lib/appMode';
 import { recordSigninCountry } from '@/lib/signinCountry';
-import { isNewAccount } from '@/lib/offers';
+import { isNewAccount, isReturning } from '@/lib/offers';
 import type { ConnectedChannel } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -77,14 +78,32 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   recordSigninCountry(sb, ctx.user.id, (await headers()).get('cf-ipcountry'));
   // Fire the masthead's two reads together: they're independent, and on every
   // workspace switch this layout re-renders, so the serial hop was felt.
-  const [channels, { data: memberships }] = await Promise.all([
+  const [channels, { data: memberships }, prevSeen, ownerLimits, ownedCountRes, zapOn] = await Promise.all([
     fetchLiveChannels(sb, ctx.workspace.id),
     sb
       .from('workspace_members')
       .select('role, workspaces!inner(id, name, avatar_url)')
       .eq('user_id', ctx.user.id)
       .eq('status', 'active'),
+    // Records this visit and returns the one before (p246): 14+ days away
+    // shows the Welcome back card. Never blocks or breaks the page.
+    Promise.resolve(sb.rpc('mark_seen'))
+      .then((r) => (r.error ? null : (r.data as string | null)))
+      .catch(() => null),
+    getOwnerLimits(ctx.user.id).catch(() => null),
+    sb
+      .from('workspaces')
+      .select('id', { count: 'exact', head: true })
+      .eq('owner_id', ctx.user.id)
+      .eq('is_payg', false),
+    // Zap (p304): 'on', 'preview' (plan without Zap) or 'off'.
+    Promise.resolve(sb.rpc('zap_nav', { p_workspace_id: ctx.workspace.id })).then((r) => (r.error ? 'off' : String(r.data ?? 'off'))).catch(() => 'off'),
   ]);
+  // null is unlimited, so do not collapse it with ?? 1; only fall back when
+  // the limits lookup itself failed.
+  const workspaceLimit = ownerLimits ? ownerLimits.limits.workspaces : 1;
+  const ownedWorkspaces = ownedCountRes.count ?? 0;
+  const canCreateTeam = workspaceLimit === null || ownedWorkspaces < workspaceLimit;
   const workspaces: WorkspaceOption[] = (
     ((memberships ?? []) as unknown as {
       role: string;
@@ -113,6 +132,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               <Image src="/bolt.png" alt="Sosial" width={24} height={24} />
               <span className="min-w-0 flex-1" aria-hidden="true" />
               <WorkspaceSwitcher
+                canCreateTeam={canCreateTeam}
                 current={{
                   id: ctx.workspace.id,
                   name: ctx.workspace.name,
@@ -141,13 +161,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <main className="mx-auto min-w-0 w-full max-w-7xl flex-1 pr-4 pb-14 pl-[76px] sm:pl-24 sm:pr-6">
             <ContentArea>{children}</ContentArea>
           </main>
-          <Dock workspaceId={ctx.workspace.id} initialMode={lastMode} />
+          <Dock workspaceId={ctx.workspace.id} initialMode={lastMode} zap={zapOn === 'on'} zapPreview={zapOn === 'preview'} />
           <ChannelWatch
             workspaceId={ctx.workspace.id}
             signature={channels.map((c) => c.id).sort().join(',')}
           />
-          {/* New accounts get the one-time "What Sosial offers" card before the first tour. */}
-          <Tour newUser={isNewAccount(ctx.user.created_at)} />
+          {/* New accounts get the one-time "What Sosial offers" card before the first tour;
+              anyone back after 14+ days gets its Welcome back version. */}
+          <Tour newUser={isNewAccount(ctx.user.created_at)} returning={isReturning(prevSeen)} />
           <AnnouncementPopup />
         </SwitchTransition>
       </ThemeScope>

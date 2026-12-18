@@ -4,6 +4,7 @@ import AutomationsManager from '@/components/automations/AutomationsManager';
 import AiRepliesPanel from '@/components/automations/AiRepliesPanel';
 import CommunitySections from '@/components/CommunitySections';
 import { getEntitlement } from '@/lib/billing/entitlement';
+import { getEffectiveLimits } from '@/lib/billing/effective';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 import { isAutomationAdmin } from '@/lib/automations';
 import type { AutoReplyChannel, AutoReplyEventRow, AutoReplyRule, AutoReplySettings } from '@/lib/autoReply';
@@ -24,14 +25,15 @@ export const dynamic = 'force-dynamic';
 const RULE_COLUMNS =
   'id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,' +
   'reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,' +
-  'first_reply_only,escalate_keywords,priority,created_at,updated_at';
+  'first_reply_only,comment_action,dm_text,dm_delay_seconds,reply_variants,escalate_keywords,priority,created_at,updated_at';
 
 const EVENT_COLUMNS =
   'id,workspace_id,rule_id,channel_id,target_kind,target_id,conversation_id,external_post_id,' +
   'external_id,author_key,target_preview,status,reason,reply_text,job_id,created_at,sent_at';
 
 const REPLY_PROVIDERS = [
-  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube',
+  'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',
+  'telegram', 'vk', 'wordpress', 'hashnode', 'gmb', 'tiktok_business',
   ...(X_INBOX ? ['x'] : []),
 ];
 
@@ -61,9 +63,9 @@ export default async function AutomationsPage() {
       .from('connected_channels')
       .select('id,provider,handle,display_name,status,metadata')
       .eq('workspace_id', ctx.workspace.id)
-      // Revoked rows stay for history/audit, but they can no longer reply, so
-      // they must not appear in the automation channel picker.
-      .neq('status', 'revoked')
+      // Only active channels can reply; parked inactive rows stay out of the
+      // automation channel picker (revoked rows are history too).
+      .eq('status', 'connected')
       .in('provider', REPLY_PROVIDERS)
       .order('provider'),
     sb
@@ -81,6 +83,7 @@ export default async function AutomationsPage() {
     hasOwnAiKey(ctx.workspace.id),
   ]);
 
+  const effective = await getEffectiveLimits(ctx.workspace.id, ent.plan);
   const settings: AutoReplySettings = settingsRes.data ?? {
     workspace_id: ctx.workspace.id,
     paused: false,
@@ -103,6 +106,7 @@ export default async function AutomationsPage() {
       <div className="pt-4">
         <AutomationsManager
           plan={ent.plan}
+          autoReplyDailyCap={effective.limits.autoReplyDailyCap}
           canEdit={isAutomationAdmin(ctx.workspace.role)}
           initialSettings={settings}
           initialRules={(rulesRes.data ?? []) as unknown as AutoReplyRule[]}

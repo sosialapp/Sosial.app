@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { safeNextPath } from '@/lib/auth';
+import { normalizeSignupSource, safeNextPath, signupSourceForOrigin } from '@/lib/auth';
 import { publicOrigin } from '@/lib/site';
 import { hasHumanCookie, turnstileEnabled } from '@/lib/turnstile';
 

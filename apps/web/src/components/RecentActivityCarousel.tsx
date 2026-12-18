@@ -20,6 +20,10 @@ export interface RecentActivityItem {
   media: MediaAssetRow[];
   /** Every channel the post went (or goes) to, so a cross-post shows all of them. */
   channels?: { provider: string; avatar?: string; name: string; status: string }[];
+  /** Posted directly on the network: opens there instead of the preview. */
+  href?: string;
+  /** "Posted directly on Threads", shown on the cover. */
+  directLabel?: string;
 }
 
 const isPostStatus = (s: string): s is PostStatus => s in POST_STATUS_META;

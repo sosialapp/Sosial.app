@@ -13,7 +13,7 @@ import { attachmentType, attachmentUrls, isoTime, metaError } from './graph';
 import { isoDate, mediaKind, previewText } from './postPreview';
 import type {
   Account, Page, NormalizedConversation, NormalizedMessage, NormalizedComment,
-  SendResult, Capabilities, InboxAdapter,
+  SendResult, Capabilities, InboxAdapter, DirectResult, MentionPage,
 } from './types';
 
 const GRAPH = 'https://graph.instagram.com/v23.0';
@@ -149,6 +149,55 @@ export const instagram: InboxAdapter = {
     return { externalId: String(r.data?.message_id ?? ''), sentAt: new Date().toISOString() };
   },
 
+  /** Private reply: one DM per comment, within 7 days of it. The thread
+   *  shows up in the inbox on the next sweep. */
+  async messageCommenter(account, comment, content): Promise<DirectResult> {
+    const r = await httpJson({
+      provider: 'instagram',
+      method: 'POST',
+      url: `${GRAPH}/${account.externalId}/messages`,
+      headers: { Authorization: `Bearer ${account.token}` },
+      body: { recipient: { comment_id: comment.externalId }, message: { text: content.text } },
+    });
+    if (r.status !== 200 && r.status !== 201) throw metaError('Instagram private reply', r.data, r.status);
+    return { externalId: String(r.data?.message_id ?? ''), sentAt: new Date().toISOString(), conversation: null };
+  },
+
+  startUnavailable:
+    'Instagram only lets a business message people who wrote to it first. Reply to their comment privately instead.',
+
+  /** Posts other accounts tagged this account in. */
+  async listMentions(account, sinceId): Promise<MentionPage> {
+    const r = await httpJson({
+      provider: 'instagram',
+      url: withParams(`${GRAPH}/${account.externalId}/tags`, {
+        fields: 'id,caption,timestamp,permalink,username',
+        limit: 25,
+      }),
+      headers: { Authorization: `Bearer ${account.token}` },
+    });
+    if (r.status !== 200) throw metaError('Instagram mentions', r.data, r.status);
+    const all = (Array.isArray(r.data?.data) ? r.data.data : []) as any[];
+    const at = (m: any) => isoTime(m?.timestamp) ?? '';
+    const items = all
+      .filter((m) => m?.id && (!sinceId || at(m) > sinceId))
+      .map((m) => ({
+        externalId: String(m.id),
+        parentExternalId: null,
+        postId: String(m.id),
+        url: m.permalink ?? null,
+        authorName: m.username ? `@${m.username}` : 'Instagram user',
+        authorAvatar: null,
+        authorExternalId: null,
+        body: String(m.caption ?? ''),
+        createdAt: at(m) || new Date().toISOString(),
+      }));
+    const newest = all.map(at).filter(Boolean).sort().pop() ?? null;
+    return { items, newestId: newest && (!sinceId || newest > sinceId) ? newest : sinceId };
+  },
+
+  mentionReplyUnavailable: 'Instagram does not let apps comment on other people\u2019s posts. Open it in Instagram to answer.',
+
   async listComments(account, postId, cursor): Promise<Page<NormalizedComment>> {
     const url = withParams(`${GRAPH}/${postId}/comments`, {
       // Graph paging for this edge uses `after` like the rest; keep one
@@ -159,27 +208,40 @@ export const instagram: InboxAdapter = {
     });
     const r = await httpJson({ url, provider: 'instagram', headers: { Authorization: `Bearer ${account.token}` } });
     if (r.status !== 200 && r.status !== 201) throw metaError('Instagram comments', r.data, r.status);
-    const mine = String(account.displayId ?? '').replace(/^@/, '');
+    const mine = String(account.displayId ?? '').replace(/^@/, '').toLowerCase();
+    const authorOf = (c: any): { name: string; username: string; id: string | null } => {
+      const username = String(c?.from?.username ?? c?.username ?? '').replace(/^@/, '').trim();
+      const id = c?.from?.id ? String(c.from.id) : null;
+      return {
+        name: username ? `@${username}` : 'Instagram user',
+        username: username.toLowerCase(),
+        id,
+      };
+    };
     const items: NormalizedComment[] = [];
     for (const c of r.data?.data ?? []) {
+      const author = authorOf(c);
       items.push({
         externalId: String(c.id),
         parentExternalId: null,
-        authorName: c?.username ? `@${c.username}` : 'Instagram user',
-        authorAvatar: await profilePic(account, c?.from?.id ? String(c.from.id) : null),
+        authorName: author.name,
+        authorAvatar: await profilePic(account, author.id),
+        authorExternalId: author.id,
         body: typeof c.text === 'string' ? c.text : '',
         createdAt: isoTime(c?.timestamp ?? new Date().toISOString()),
-        isOwn: !!mine && String(c?.username ?? '') === mine,
+        isOwn: !!mine && author.username === mine,
       });
       for (const rep of Array.isArray(c?.replies?.data) ? c.replies.data : []) {
+        const replyAuthor = authorOf(rep);
         items.push({
           externalId: String(rep.id),
           parentExternalId: String(c.id),
-          authorName: rep?.username ? `@${rep.username}` : 'Instagram user',
-          authorAvatar: await profilePic(account, rep?.from?.id ? String(rep.from.id) : null),
+          authorName: replyAuthor.name,
+          authorAvatar: await profilePic(account, replyAuthor.id),
+          authorExternalId: replyAuthor.id,
           body: typeof rep.text === 'string' ? rep.text : '',
           createdAt: isoTime(rep?.timestamp ?? new Date().toISOString()),
-          isOwn: !!mine && String(rep?.username ?? '') === mine,
+          isOwn: !!mine && replyAuthor.username === mine,
         });
       }
     }

@@ -34,9 +34,8 @@ serve(async (req: Request): Promise<Response> => {
   if (!supaUrl || !anonKey || !serviceKey) {
     return bad("Function misconfigured, missing Supabase env.", 500);
   }
-  const clientKey = Deno.env.get("TT_CLIENT_KEY") ?? "";
-  const clientSecret = Deno.env.get("TT_CLIENT_SECRET") ?? "";
-  if (!clientKey || !clientSecret) return bad("TikTok is not configured on the server.", 500);
+  const envClientKey = Deno.env.get("TT_CLIENT_KEY") ?? "";
+  const envClientSecret = Deno.env.get("TT_CLIENT_SECRET") ?? "";
 
   // Caller identity from their own JWT (never trust a body user_id).
   const authHeader = req.headers.get("Authorization") ?? "";
@@ -61,7 +60,7 @@ serve(async (req: Request): Promise<Response> => {
 
   const admin = createClient(supaUrl, serviceKey);
 
-  const COLS = "id, workspace_id, status, connected_by, metadata, external_id";
+  const COLS = "id, workspace_id, status, connected_by, metadata, external_id, oauth_app_id";
   const { data: ch } = await admin
     .from("connected_channels")
     .select(COLS)
@@ -76,6 +75,7 @@ serve(async (req: Request): Promise<Response> => {
     connected_by: string | null;
     metadata: Record<string, unknown> | null;
     external_id: string;
+    oauth_app_id: string | null;
   };
   let row = ch as Row | null;
   // Old app builds cache the TikTok open id and workspace. A web reconnect can
@@ -175,7 +175,22 @@ serve(async (req: Request): Promise<Response> => {
       if (access) return Response.json({ access_token: access, expires_at: s.expires_at, external_id: row.external_id });
     }
     const refresh = await readSecret(s?.refresh_token_secret_id);
+    let clientKey = envClientKey;
+    let clientSecret = envClientSecret;
+    if (row.oauth_app_id) {
+      const { data: appData } = await admin
+        .from("api_oauth_apps")
+        .select("client_id, client_secret_secret_id")
+        .eq("id", row.oauth_app_id)
+        .maybeSingle();
+      const app = appData as { client_id?: string; client_secret_secret_id?: string | null } | null;
+      const secret = await readSecret(app?.client_secret_secret_id);
+      if (!app?.client_id || !secret) return bad("TikTok custom OAuth app credentials are missing, reconnect TikTok.", 409);
+      clientKey = app.client_id;
+      clientSecret = secret;
+    }
     if (!s || !refresh) return bad("TikTok session expired, reconnect TikTok.", 409);
+    if (!clientKey || !clientSecret) return bad("TikTok is not configured on the server.", 500);
     const r = await fetch(TT_TOKEN_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

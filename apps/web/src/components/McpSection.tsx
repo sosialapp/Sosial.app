@@ -47,6 +47,8 @@ const PERMISSIONS: { scope: string; label: string; hint: string; default: boolea
   { scope: 'posts:write', label: 'Create & edit drafts', hint: 'Draft and revise posts', default: true },
   { scope: 'posts:schedule', label: 'Schedule & unschedule posts', hint: 'Queue and pull from the calendar', default: true },
   { scope: 'comments:write', label: 'Reply to comments', hint: 'Answer people as your channel', default: true },
+  { scope: 'messages:read', label: 'Read direct messages', hint: 'See DMs people sent your channels', default: true },
+  { scope: 'messages:write', label: 'Reply to direct messages', hint: 'Answer DMs as your channel', default: true },
   { scope: 'posts:delete', label: 'Delete posts', hint: 'Permanently remove published posts', default: false },
 ];
 

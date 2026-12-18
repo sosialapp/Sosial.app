@@ -8,6 +8,8 @@ import sharp from 'sharp';
 import { readSecret, updateSecret } from './db';
 import { storageSign, storageDownload } from './rest';
 import { info } from './logger';
+import { blueskyHandle, blueskyMentionFacets, planMentions, resolveBlueskyDids, type FetchLike } from './mentions';
+import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 
 const BSKY_MAX_IMAGES = 4;
 const BSKY_MAX_TEXT = 300;
@@ -63,6 +65,12 @@ function linkFacets(text: string): any[] {
     });
   }
   return out;
+}
+
+/** Link facets plus mention facets for handles with a known DID, in text order. */
+function textFacets(text: string, dids: Record<string, string>): any[] {
+  if (!text) return [];
+  return [...linkFacets(text), ...blueskyMentionFacets(text, dids)].sort((a, z) => a.index.byteStart - z.index.byteStart);
 }
 
 async function xrpc(pdsHost: string, method: string, token: string, body: any, contentType: string): Promise<any> {
@@ -280,6 +288,8 @@ async function publishWith(
   imageBuffers: { buf: Buffer; mime: string }[],
   text: string,
   replyTo?: BskyReply,
+  dids: Record<string, string> = {},
+  langs: string[] = [],
 ): Promise<BskyRef> {
   if (!text && imageBuffers.length === 0) {
     throw new Error('Nothing to publish, empty text and no images.');
@@ -296,8 +306,9 @@ async function publishWith(
     $type: 'app.bsky.feed.post',
     text,
     createdAt: new Date().toISOString(),
+    ...(langs.length ? { langs } : {}),
   };
-  const facets = text ? linkFacets(text) : [];
+  const facets = textFacets(text, dids);
   if (facets.length) record.facets = facets;
   if (images.length) record.embed = { $type: 'app.bsky.embed.images', images };
   if (replyTo) {
@@ -384,6 +395,8 @@ async function publishVideoWith(
   video: { storage_path: string; mime_type: string | null },
   text: string,
   replyTo?: BskyReply,
+  dids: Record<string, string> = {},
+  langs: string[] = [],
 ): Promise<BskyRef> {
   let raw: Buffer;
   try {
@@ -398,9 +411,10 @@ async function publishVideoWith(
     $type: 'app.bsky.feed.post',
     text,
     createdAt: new Date().toISOString(),
+    ...(langs.length ? { langs } : {}),
     embed: { $type: 'app.bsky.embed.video', video: blob },
   };
-  const facets = text ? linkFacets(text) : [];
+  const facets = textFacets(text, dids);
   if (facets.length) record.facets = facets;
   if (replyTo) {
     record.reply = {
@@ -419,8 +433,20 @@ async function publishVideoWith(
 }
 
 /** Full target publish: session → media → post. Returns the post URI. */
-export async function publishBlueskyTarget(bundle: Bundle): Promise<string> {
-  const b = bundle as Bundle;
+export async function publishBlueskyTarget(bundle: Bundle): Promise<{ uri: string; tagResult?: TagResult }> {
+  // Tagged people: `@handle` in the text plus a mention facet for every
+  // handle that resolves to a DID; the rest stay plain text.
+  const tags = tagsOf(bundle);
+  let dids: Record<string, string> = {};
+  let tagResult: TagResult | undefined;
+  let b = bundle as Bundle;
+  if (tags.length) {
+    const plan = planMentions('bluesky', tags);
+    dids = await resolveBlueskyDids(plan, fetch as unknown as FetchLike);
+    b = withMentionText(b, plan);
+    const linked = new Set(plan.tags.filter((t) => dids[blueskyHandle(t.handle)]).map((t) => t.handle.toLowerCase()));
+    tagResult = tagResultOf(plan, linked);
+  }
   const videos = (b.media ?? [])
     .filter((m) => m.kind === 'video')
     .sort((a, z) => a.position - z.position);
@@ -450,6 +476,9 @@ export async function publishBlueskyTarget(bundle: Bundle): Promise<string> {
       throw new Error(`Photo ${i + 1}: ${e?.message ?? 'too big'}`);
     }
   }
+  const langs = Array.isArray(b.target.options?.bskyLangs)
+    ? (b.target.options.bskyLangs as unknown[]).map(String).filter(Boolean).slice(0, 3)
+    : [];
   const attemptOne = async (opts: {
     text: string;
     images: { buf: Buffer; mime: string }[];
@@ -459,13 +488,13 @@ export async function publishBlueskyTarget(bundle: Bundle): Promise<string> {
     const run = async (force: boolean): Promise<BskyRef> => {
       const sess = await ensureSession(b, force);
       try {
-        if (opts.video) return await publishVideoWith(sess, opts.video, opts.text, opts.replyTo);
-        return await publishWith(sess, opts.images, opts.text, opts.replyTo);
+        if (opts.video) return await publishVideoWith(sess, opts.video, opts.text, opts.replyTo, dids, langs);
+        return await publishWith(sess, opts.images, opts.text, opts.replyTo, dids, langs);
       } catch (e: any) {
         if (String(e?.message ?? '') === '__EXPIRED__' && !force) {
           const sess2 = await ensureSession(b, true);
-          if (opts.video) return await publishVideoWith(sess2, opts.video, opts.text, opts.replyTo);
-          return await publishWith(sess2, opts.images, opts.text, opts.replyTo);
+          if (opts.video) return await publishVideoWith(sess2, opts.video, opts.text, opts.replyTo, dids, langs);
+          return await publishWith(sess2, opts.images, opts.text, opts.replyTo, dids, langs);
         }
         if (String(e?.message ?? '') === '__EXPIRED__') {
           throw new Error('Bluesky session expired, toggle cloud publishing off and on in Connect to refresh.');
@@ -496,14 +525,14 @@ export async function publishBlueskyTarget(bundle: Bundle): Promise<string> {
       if (i === 0) { root = ref; head = ref.uri; }
       parent = ref;
     }
-    return head;
+    return { uri: head, tagResult };
   }
   const ref = await attemptOne({
     text: fitText(b.target.caption ?? b.post.body ?? ''),
     images: prepared,
     video: videos[0],
   });
-  return ref.uri;
+  return { uri: ref.uri, tagResult };
 }
 
 /** Public post URL from an at:// URI. */

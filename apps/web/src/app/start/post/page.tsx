@@ -5,6 +5,7 @@ import { getLocale } from '@/lib/i18n/server';
 import { messagesFor } from '@/lib/i18n/locales';
 import { firstPostMessages } from '@/lib/i18n/firstPost';
 import { fetchLiveChannels } from '@/lib/posts';
+import { isPublishableProvider } from '@/lib/providers';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 import FirstPost from './FirstPost';
 
@@ -20,7 +21,9 @@ export default async function FirstPostPage() {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login?next=/start/post');
   const sb = await createClient();
-  const channels = await fetchLiveChannels(sb, ctx.workspace.id).catch(() => []);
+  const channels = (await fetchLiveChannels(sb, ctx.workspace.id).catch(() => [])).filter((c) =>
+    isPublishableProvider(c.provider),
+  );
   // Nothing to post to yet: connecting comes first.
   if (!channels.length) redirect('/channels');
   const locale = await getLocale();

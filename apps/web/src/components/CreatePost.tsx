@@ -18,6 +18,7 @@ import CoverOptions, { coverTargetOptions, type WebCovers } from '@/components/C
 import { GitBranch, Plus, WandSparkles } from '@/components/icons';
 import DateTimePicker from '@/components/DateTimePicker';
 import SegmentedPills from '@/components/ui/segmented-pills';
+import TagPeople from '@/components/TagPeople';
 
 /** The blog article editor (TipTap + ProseMirror + the recharts chart node,
  *  roughly 250 KB gzipped) only renders for blog channels, so it loads on
@@ -29,7 +30,7 @@ import StudioCanvas from '@/components/studio/StudioCanvas';
 import { STUDIO_FONT_CSS_URL } from '@/lib/studio/exportPng';
 import { exportCanvasPng } from '@/lib/studio/exportPng';
 import { POST_SIZES, type StudioProject } from '@/lib/studio/model';
-import { providerMeta, postTypeOptions, formatList } from '@/lib/providers';
+import { providerMeta, postTypeOptions, formatList, isPublishableProvider } from '@/lib/providers';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import { checkCompatibility, CAPABILITIES } from '@/lib/compat';
 import { createChain, createPost, deletePost, mediaBlock, type ComposeMode, type MediaInput } from '@/lib/posts';
@@ -111,6 +112,8 @@ function RailDesignTile({
 }
 
 import PostPreview from '@/components/studio/PostPreview';
+import type { PhotoTagging } from '@/components/studio/TaggablePhoto';
+import { MAX_TAGS } from '@/lib/mentions';
 
 /**
  * Right-rail switch: Template (text captions or canvas designs into the
@@ -130,6 +133,7 @@ function RailPanel({
   channels,
   picked,
   segs,
+  tagging,
   ai,
 }: {
   tab: RailTab;
@@ -144,6 +148,8 @@ function RailPanel({
   channels: ConnectedChannel[];
   picked: string[];
   segs: Segment[];
+  /** Instagram tap-to-tag on the preview photo. */
+  tagging?: PhotoTagging;
   ai: React.ReactNode;
 }) {
   const t = useMessages();
@@ -253,6 +259,7 @@ function RailPanel({
                       imageUrl={img?.url}
                       videoUrl={vid?.url}
                       verified={(c.metadata as { verified?: boolean } | null)?.verified}
+                      tagging={c.provider === 'instagram' && img ? tagging : undefined}
                     />
                   </div>
                 );
@@ -302,6 +309,8 @@ export default function CreatePost({
   initialWhenIso = null,
   initialScheduled = false,
   initialThreadsTopic = '',
+  initialTags,
+  initialTagSpots,
   initialMediaParts,
   initialFormats,
   editingIds,
@@ -328,6 +337,10 @@ export default function CreatePost({
   initialScheduled?: boolean;
   /** Draft edit: pre-fill the Threads community topic. */
   initialThreadsTopic?: string;
+  /** Draft edit: the people tagged last time (handles). */
+  initialTags?: string[];
+  /** Saved Instagram photo-tag positions, by handle (draft edit). */
+  initialTagSpots?: Record<string, { x: number; y: number }>;
   /** Draft edit: stored assets per part (id saves, url previews). */
   initialMediaParts?: { mediaId: string; url?: string; kind: 'image' | 'video' }[][];
   /** Draft edit: the per-provider format picked last time (post+story etc.). */
@@ -342,7 +355,10 @@ export default function CreatePost({
 }) {
   const router = useRouter();
   const t = useMessages();
-  const ready = useMemo(() => channels.filter((c) => c.status === 'connected'), [channels]);
+  const ready = useMemo(
+    () => channels.filter((c) => c.status === 'connected' && isPublishableProvider(c.provider)),
+    [channels],
+  );
 
   const initParts = initialParts && initialParts.length > 1 ? initialParts : null;
 
@@ -400,6 +416,30 @@ export default function CreatePost({
   const [topicOpen, setTopicOpen] = useState(Boolean(initialThreadsTopic));
   /** LinkedIn article link: posts as a link card (title, image) instead of plain text. */
   const [liLink, setLiLink] = useState('');
+  /** Tagged people, one list for every channel (lib/mentions.ts formats them). */
+  const [tags, setTags] = useState<string[]>(initialTags ?? []);
+  /** Instagram photo-tag positions (0..1), by handle, set by tapping the preview photo. */
+  const [tagSpots, setTagSpots] = useState<Record<string, { x: number; y: number }>>(initialTagSpots ?? {});
+  /** Tags as saved: a placed one carries its x/y, the rest stay plain handles. */
+  const savedTags = tags.map((h) => (tagSpots[h] ? { handle: h, ...tagSpots[h] } : h));
+  const photoTagging: PhotoTagging = {
+    handles: tags,
+    spots: tags.filter((h) => tagSpots[h]).map((h) => ({ handle: h, ...tagSpots[h] })),
+    onPlace: (handle, x, y) => {
+      const known = tags.find((h) => h.toLowerCase() === handle.toLowerCase());
+      if (!known) {
+        if (tags.length >= MAX_TAGS) return;
+        setTags([...tags, handle]);
+      }
+      setTagSpots((cur) => ({ ...cur, [known ?? handle]: { x, y } }));
+    },
+    onUnplace: (handle) =>
+      setTagSpots((cur) => {
+        const next = { ...cur };
+        delete next[handle];
+        return next;
+      }),
+  };
   /** Social composer vs. rich article editor (website channels only). */
   const [surface, setSurface] = useState<'social' | 'article'>('social');
   const [articleDoc, setArticleDoc] = useState<TipTapDoc | null>(null);
@@ -539,7 +579,7 @@ export default function CreatePost({
     };
   }, [ready, picked, segs, thread]);
 
-  /** Non-blocking size warnings, "over 1 GB won't reach X, tap YouTube too". */
+  /** Non-blocking per-platform size warnings from lib/mediaLimits. */
   const sizeWarnings = useMemo(() => {
     const files = segs
       .flatMap((s) => s.media)
@@ -834,6 +874,9 @@ export default function CreatePost({
         for (const [provider, opts] of Object.entries(coverOpts)) {
           targetOptions[provider] = { ...(targetOptions[provider] ?? {}), ...opts };
         }
+        if (tags.length) {
+          for (const c of chosen) targetOptions[c.provider] = { ...(targetOptions[c.provider] ?? {}), tags: savedTags };
+        }
         newIds = [
           await createPost(sb, {
           workspaceId,
@@ -854,6 +897,10 @@ export default function CreatePost({
           threadsTopic.trim() && chosen.some((c) => c.provider === 'threads')
             ? { threads: { threadsTopic: threadsTopic.trim() } }
             : {};
+        // Tags ride on the head part (the thread's first post).
+        if (tags.length) {
+          for (const c of chosen) chainTargetOptions[c.provider] = { ...(chainTargetOptions[c.provider] ?? {}), tags: savedTags };
+        }
         newIds = await createChain(sb, {
           workspaceId,
           userId,
@@ -1145,6 +1192,8 @@ export default function CreatePost({
                 </div>
               );
             })()}
+
+            {chosenNow.length ? <TagPeople value={tags} onChange={setTags} channels={chosenNow} /> : null}
 
             <CoverOptions
               value={covers}
@@ -1564,6 +1613,7 @@ export default function CreatePost({
             channels={ready}
             picked={picked}
             segs={segs}
+            tagging={photoTagging}
             ai={
               <AiCard
                 providers={chosenProviders}

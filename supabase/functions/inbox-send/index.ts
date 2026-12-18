@@ -5,7 +5,7 @@
 //
 // Gates: user JWT → active membership of the conversation's workspace →
 // paid plan → the conversation's channel must be connected and speak DM
-// (Phase 1: facebook, instagram, mastodon, x, bluesky). The worker sends
+// (facebook, instagram, mastodon, x, bluesky, and since p249 telegram, vk). The worker sends
 // through the adapter and writes the message row; the UI sees it land via
 // the next messages read.
 
@@ -25,12 +25,17 @@ function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
 }
 
-const SUPPORTED = new Set(["facebook", "instagram", "mastodon", "bluesky"]);
+// p249: Telegram (people who started the bot) and VK community messages.
+const SUPPORTED = new Set(["facebook", "instagram", "mastodon", "bluesky", "telegram", "vk", "tiktok_business"]);
 const NOT_YET: Record<string, string> = {
   threads: "Unified Inbox for Threads is coming in the next release.",
   youtube: "Messaging is not offered by the YouTube API.",
   linkedin: "Unified messaging for LinkedIn is planned.",
-  tiktok: "Unified messaging for TikTok is not available — the API only exposes comments.",
+  tiktok: "Unified messaging for TikTok is not available, the API only exposes comments.",
+  wordpress: "WordPress has no direct messages, comments only.",
+  hashnode: "Hashnode has no direct messages, comments only.",
+  devto: "DEV has no direct messages, comments only.",
+  gmb: "Google Business Profile messaging is not offered through the API, reviews only.",
   pinterest: "Messaging is not exposed by the Pinterest API.",
 };
 

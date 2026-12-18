@@ -74,8 +74,8 @@ export function FirstRunChecklist({
                 <span className="block truncate text-[11px] text-muted">{s.sub}</span>
               </span>
               {s.key === 'trial' ? (
-                // Always actionable, and a plain <a>: /trial/start starts the
-                // trial on the server, so it must be a full navigation.
+                // Always actionable, and a plain <a>: /trial/start opens
+                // Stripe Checkout, so it must be a full navigation.
                 <a href={s.href} className={`btn btn-sm shrink-0 ${next ? 'btn-bolt' : 'btn-ghost'}`}>
                   {t('obGo')}
                 </a>
@@ -93,9 +93,9 @@ export function FirstRunChecklist({
 }
 
 /**
- * "X days left in your Solo trial" with what the owner would lose. Stripe
- * trials are card-less and cancel at the end without a payment method, so
- * that copy points at Billing; Google Play trials renew by themselves.
+ * "X days left in your Solo trial" with what the owner would lose. Web
+ * trials start with a card through Stripe Checkout, so that copy points at
+ * Billing; Google Play trials renew by themselves.
  */
 export function TrialCountdown({
   t,

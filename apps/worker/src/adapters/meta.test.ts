@@ -10,7 +10,7 @@ const fb = {
 };
 const ig = {
   id: 'c2', workspaceId: 'w1', provider: 'instagram', externalId: '987',
-  instanceUrl: null, displayId: '@globalfiat', token: 'ig-token',
+  instanceUrl: null, displayId: '@carol', token: 'ig-token',
 };
 
 function stub(payload: unknown, status = 200) {
@@ -82,7 +82,7 @@ describe('facebook adapter', () => {
 
 describe('instagram adapter', () => {
   it('asks conversations only for documented fields and keeps the IGSID', async () => {
-    const me = { id: '987', user_id: '17841458653207334', username: 'globalfiat' };
+    const me = { id: '987', user_id: '17841400000000002', username: 'carol' };
     const calls = stubRoutes((url) =>
       url.includes('/me?')
         ? [me]
@@ -92,7 +92,7 @@ describe('instagram adapter', () => {
               updated_time: '1729000000',
               participants: {
                 data: [
-                  { id: '17841458653207334', username: 'globalfiat' },
+                  { id: '17841400000000002', username: 'carol' },
                   { id: '555', username: 'fan' },
                 ],
               },
@@ -123,7 +123,7 @@ describe('instagram adapter', () => {
   it('normalizes Instagram attachment shapes and both directions', async () => {
     stubRoutes((url) =>
       url.includes('/me?')
-        ? [{ id: '988', user_id: '17841400000000001', username: 'globalfiat' }]
+        ? [{ id: '988', user_id: '17841400000000001', username: 'carol' }]
         : [{
             data: [
               {
@@ -136,7 +136,7 @@ describe('instagram adapter', () => {
               {
                 id: 'm2',
                 created_time: '2024-10-15T14:27:40+0000',
-                from: { id: '17841400000000001', username: 'globalfiat' },
+                from: { id: '17841400000000001', username: 'carol' },
                 message: 'reply',
               },
             ],

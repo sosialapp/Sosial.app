@@ -10,13 +10,16 @@ import ChannelAvatar from './ChannelAvatar';
 import { channelAvatar } from '@/lib/channelAvatar';
 import { commentsBlocked } from '@/lib/channelReconnect';
 import DisconnectChannel from './DisconnectChannel';
+import ChannelSwitch from './ChannelSwitch';
 import PinBoardPicker from './PinBoardPicker';
 import LiPagePicker from './LiPagePicker';
 import TikTokDefaultsPanel from './TikTokDefaults';
 import { OAUTH_PROVIDERS, oauthLabel, type OAuthProvider } from '@/lib/oauth';
 import { canConnectProvider, type PlanKey } from '@/lib/billing/plans';
 import type { ConnectedChannel } from '@/lib/types';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
+import { channelPostMessages } from '@/lib/i18n/channelPosts';
+import { LIST_PROVIDERS as POSTS_PROVIDERS } from '@/lib/channelPosts';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { clearSetupPicks, readSetupPicks, SETUP_KEY } from '@/lib/setupPicks';
@@ -95,9 +98,18 @@ export default function ConnectPanel({
   canManage,
   plan,
   setup = [],
+  channelPool = null,
 }: {
   /** Channels picked on /start (?setup=a,b): shown first, with progress. */
   setup?: string[];
+  /** Shared pool snapshot (p85/p266): stored vs active slots. */
+  channelPool?: {
+    cap: number | null;
+    used: number;
+    active_cap?: number | null;
+    active_used?: number;
+    switch_enabled?: boolean;
+  } | null;
   workspaceId: string;
   channels: ConnectedChannel[];
   /** Revoked rows: hidden as accounts, but they still raise a reconnect
@@ -230,6 +242,7 @@ export default function ConnectPanel({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const t = useMessages();
+  const tp = useT(channelPostMessages);
   const [picking, setPicking] = useState<string | null>(null);
   /** Facebook manual fallback: Page not returned by /me/accounts. */
   const [fbPageLink, setFbPageLink] = useState('');
@@ -244,11 +257,35 @@ export default function ConnectPanel({
   // means any in-flight connect navigation was abandoned (cancelled in the
   // other tab) or completed elsewhere, either way the tap-lock must reset
   // or every connect button stays dead.
+  //
+  // Coming back is also when a connect whose answer landed in another browser
+  // (the phone's TikTok or Instagram app, p247) gets finished: /api/oauth/resume
+  // collects it with this browser's flow cookie and returns where to go.
   useEffect(() => {
+    let resuming = false;
+    const resume = async () => {
+      if (resuming) return;
+      resuming = true;
+      try {
+        const r = await fetch('/api/oauth/resume', { method: 'POST' });
+        const j = (await r.json().catch(() => ({}))) as { url?: string };
+        if (typeof j.url === 'string' && j.url.startsWith('/')) {
+          router.push(j.url);
+          announceChannelsChanged();
+          router.refresh();
+        }
+      } catch {
+        /* nothing in flight, or offline */
+      } finally {
+        resuming = false;
+      }
+    };
+    void resume();
     const refresh = () => {
       setLeaving(null);
       announceChannelsChanged();
       router.refresh();
+      void resume();
     };
     const onVis = () => {
       if (document.visibilityState === 'visible') refresh();
@@ -806,6 +843,7 @@ export default function ConnectPanel({
       if (p === 'ghost') return t('cnSubGhost');
       if (p === 'vk') return t('cnSubVk');
       if (p === 'gmb') return t('cnSubGmb');
+      if (p === 'tiktok_business') return t('cnSubTikTokBusiness');
       return t('cnSubTap');
     }
     if (list.length === 1) {
@@ -933,6 +971,28 @@ export default function ConnectPanel({
           label: tb === 'channels' ? t('cnTabChannels') : t('cnTabIntegrations'),
         }))}
       />
+
+      {channelPool ? (
+        <div className="space-y-0.5">
+          <p className="text-xs font-semibold text-muted">
+            {channelPool.cap === null
+              ? fill(t('cnPoolLineUnlimited'), { used: channelPool.used })
+              : channelPool.switch_enabled &&
+                  channelPool.active_cap != null &&
+                  channelPool.active_cap !== channelPool.cap
+                ? fill(t('cnPoolLineActive'), {
+                    active: channelPool.active_used ?? 0,
+                    activeCap: channelPool.active_cap,
+                    used: channelPool.used,
+                    cap: channelPool.cap,
+                  })
+                : fill(t('cnPoolLine'), { used: channelPool.used, cap: channelPool.cap })}
+          </p>
+          {channelPool.switch_enabled ? (
+            <p className="text-[11px] text-muted">{t('cnSwitchHint')}</p>
+          ) : null}
+        </div>
+      ) : null}
 
       {tab === 'integrations' ? (
         <IntegrationsTab />
@@ -1134,20 +1194,49 @@ export default function ConnectPanel({
                             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                             {t('cnReconnect')}
                           </span>
+                        ) : c.status === 'inactive' ? (
+                          <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-muted">
+                            {t('cnInactive')}
+                          </span>
                         ) : (
                           <StatusMark status={c.status} />
                         )}
                       </div>
                       {/* Own line under the account: in a third-width tile
                           the buttons would squeeze the name to nothing. */}
-                      {canManage ? (
-                        <div className="mt-1 flex justify-end pl-[40px]">
-                          <DisconnectChannel
-                            workspaceId={workspaceId}
-                            provider={c.provider}
-                            externalId={c.external_id}
-                            label={accountName(c)}
-                          />
+                      {canManage || (c.status === 'connected' && POSTS_PROVIDERS.has(c.provider)) ? (
+                        <div className="mt-1 flex items-center justify-end gap-2 pl-[40px]">
+                          {c.status === 'connected' && POSTS_PROVIDERS.has(c.provider) ? (
+                            <a
+                              href={`/channels/posts?channel=${encodeURIComponent(c.id)}`}
+                              className="rounded-full px-2.5 py-1 text-[11px] font-bold text-accent-ink transition hover:bg-accent-soft"
+                            >
+                              {tp('postsLink')}
+                            </a>
+                          ) : null}
+                          {canManage &&
+                          channelPool?.switch_enabled &&
+                          (c.status === 'connected' || c.status === 'inactive') ? (
+                            <ChannelSwitch
+                              channelId={c.id}
+                              active={c.status === 'connected'}
+                              label={accountName(c)}
+                              disabled={
+                                c.status === 'inactive' &&
+                                channelPool.active_cap != null &&
+                                (channelPool.active_used ?? 0) >= channelPool.active_cap
+                              }
+                              disabledReason={t('wcCapReached')}
+                            />
+                          ) : null}
+                          {canManage ? (
+                            <DisconnectChannel
+                              workspaceId={workspaceId}
+                              provider={c.provider}
+                              externalId={c.external_id}
+                              label={accountName(c)}
+                            />
+                          ) : null}
                         </div>
                       ) : null}
                       {isDead(c) ? (
@@ -1531,7 +1620,7 @@ export default function ConnectPanel({
 
                   {p === 'facebook' && fbPick ? (
                     <div className="space-y-1.5 rounded-xl border border-accent bg-accent-soft/40 p-3">
-                      <p className="text-xs font-bold">{fbPick.length ? t('cnPickFbPage') : t('cnFbManual')}</p>
+                      <p className="text-xs font-bold">{fbPick.length ? t('cnPickFbPage') : t('cnFbNoPagesTitle')}</p>
                       {fbPick.length ? <p className="-mt-1 text-[11px] text-muted">{t('cnFbPageNote')}</p> : null}
                       {fbPick.length ? (
                         <>
@@ -1576,7 +1665,44 @@ export default function ConnectPanel({
                           </details>
                         </>
                       ) : (
-                        fbManualForm
+                        // Facebook handed back no Pages: say why (usually no
+                        // Page ticked in Meta's dialog, or only a personal
+                        // profile) and offer the two ways out, then the link
+                        // form for Business Portfolio Pages.
+                        <>
+                          <p className="-mt-1 text-[11px] leading-relaxed text-muted">{t('cnFbNoPagesWhy')}</p>
+                          <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-muted">
+                            <li>{t('cnFbNoPages1')}</li>
+                            <li>{t('cnFbNoPages2')}</li>
+                            <li>{t('cnFbNoPages3')}</li>
+                          </ol>
+                          {canManage ? (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <a
+                                href={startHref('facebook')}
+                                target="_blank"
+                                rel="noopener"
+                                onClick={(e) => {
+                                  if (leaving) e.preventDefault();
+                                  else setLeaving('facebook');
+                                }}
+                                aria-disabled={leaving !== null}
+                                className={`btn btn-primary btn-sm ${leaving ? 'pointer-events-none opacity-50' : ''}`}
+                              >
+                                {leaving === 'facebook' ? t('cnOpening') : t('cnFbAgain')}
+                              </a>
+                              <a
+                                href="https://www.facebook.com/pages/create"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn btn-ghost btn-sm"
+                              >
+                                {t('cnFbCreatePage')}
+                              </a>
+                            </div>
+                          ) : null}
+                          {fbManualForm}
+                        </>
                       )}
                     </div>
                   ) : null}
@@ -1670,6 +1796,7 @@ export default function ConnectPanel({
                           <p className="mt-1 text-[11px] leading-relaxed text-faint">
                             {fill(t('cnSwitchNote'), { label })}
                             {p === 'tiktok' ? t('cnTikTokNote') : null}
+                            {p === 'tiktok_business' ? t('cnTikTokBusinessNote') : null}
                           </p>
                         </details>
                       ) : null}

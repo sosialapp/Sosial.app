@@ -12,6 +12,13 @@ import { bluesky } from './bluesky';
 import { threads } from './threads';
 import { youtube } from './youtube';
 import { linkedin } from './linkedin';
+import { telegram } from './telegram';
+import { vk } from './vk';
+import { wordpress } from './wordpress';
+import { hashnode } from './hashnode';
+import { devto } from './devto';
+import { gmb } from './gmb';
+import { tiktokBusiness } from './tiktokBusiness';
 
 const registry: Record<string, InboxAdapter> = {
   facebook,
@@ -22,13 +29,21 @@ const registry: Record<string, InboxAdapter> = {
   threads,
   youtube,
   linkedin,
+  telegram,
+  vk,
+  wordpress,
+  hashnode,
+  devto,
+  gmb,
+  tiktok_business: tiktokBusiness,
 };
 
 /** Providers with chat/comment capability but no unified support yet. */
 const notAvailable: Record<string, string> = {
-  tiktok: 'Unified messaging for TikTok is not available — the API only exposes comments.',
+  tiktok: 'Unified messaging for TikTok is not available, the API only exposes comments. Connect TikTok Business for comments and DMs.',
   pinterest: 'Messaging and comment management are not exposed by the Pinterest API.',
-  wordpress: 'WordPress channels publish only — no comments or messaging.',
+  ghost: 'The Ghost Admin API does not expose comments, so Ghost channels publish only.',
+  discord: 'Discord webhooks can post but cannot read replies, so Discord channels publish only.',
 };
 
 export function adapterFor(provider: string): InboxAdapter {

@@ -48,6 +48,9 @@ function Cover({ item }: { item: RecentActivityItem }) {
         </p>
       )}
       {meta ? <span className={`pill absolute left-2 top-2 shadow-sm ${meta.className}`}>{meta.label}</span> : null}
+      {item.directLabel ? (
+        <span className="pill absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate bg-card text-soft shadow-sm">{item.directLabel}</span>
+      ) : null}
       {count > 1 ? (
         <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white">
           <Layers className="h-3 w-3" aria-hidden="true" />

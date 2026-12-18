@@ -10,11 +10,14 @@
  *
  * - POST: the composer's CAPABILITIES (apps/web/src/lib/compat.ts), minus
  *   Google Business, which is not connectable yet
- * - COMMENTS: the worker's comment sync (apps/worker/src/sync.ts) and the
- *   comment reply surface (CommentsFeed REPLY_PROVIDERS)
+ * - COMMENTS: the worker's comment sync (apps/worker/src/sync.ts); REPLY:
+ *   the comment reply surface (CommentsFeed REPLY_PROVIDERS). X (self-host
+ *   switch) and Google Business (not connectable yet) are left out.
  * - MESSAGES: MessagesInbox DM_PROVIDERS and the inbox-send edge function
  * - AUTO_REPLY: lib/autoReply.ts COMMENT_PROVIDERS and MESSAGE_PROVIDERS
  * - ANALYTICS: the landing page channel table (worker statsFor())
+ * - DELETE: the worker's remote delete (remoteDelete.ts DELETE_PROVIDERS),
+ *   minus Google Business. TikTok has no delete API.
  *
  * Pure data, no imports: both apps draw it with their own logo components.
  * Copy rule: short, plain, never an em dash.
@@ -60,14 +63,27 @@ export const POST_CHANNELS: readonly OfferChannel[] = [
   'linkedin',
 ];
 
-/** Comments are synced into the inbox and can be answered from it. */
-export const COMMENT_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'threads', 'youtube', 'bluesky', 'mastodon', 'linkedin'];
+/** Comments are synced into the inbox. */
+export const COMMENT_CHANNELS: readonly OfferChannel[] = [
+  'instagram', 'facebook', 'threads', 'youtube', 'bluesky', 'mastodon', 'linkedin',
+  'telegram', 'vk', 'wordpress', 'hashnode', 'devto',
+];
+
+/** Comments can be answered from the inbox (DEV is read only: no write API). */
+export const REPLY_CHANNELS: readonly OfferChannel[] = COMMENT_CHANNELS.filter((c) => c !== 'devto');
 
 /** Direct messages are read and sent from the inbox. */
-export const MESSAGE_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'bluesky', 'mastodon'];
+export const MESSAGE_CHANNELS: readonly OfferChannel[] = ['instagram', 'facebook', 'bluesky', 'mastodon', 'telegram', 'vk'];
 
-/** Auto-reply rules run on comments and messages (four channels). */
-export const AUTO_REPLY_CHANNELS: readonly OfferChannel[] = COMMENT_CHANNELS;
+/** Auto-reply rules run on every channel that can answer a comment or a message. */
+export const AUTO_REPLY_CHANNELS: readonly OfferChannel[] = REPLY_CHANNELS;
+
+/**
+ * Deleting in Sosial takes the post down on the network too: every post
+ * channel but TikTok (no delete API). WordPress moves it to the site's trash
+ * and DEV sets it back to draft, since DEV has no delete.
+ */
+export const DELETE_CHANNELS: readonly OfferChannel[] = POST_CHANNELS.filter((c) => c !== 'tiktok');
 
 /** Post stats come back from these. */
 export const ANALYTICS_CHANNELS: readonly OfferChannel[] = [
@@ -96,8 +112,9 @@ export interface Offer {
 
 export const OFFERS: readonly Offer[] = [
   { id: 'post', title: 'Post and schedule', channels: POST_CHANNELS },
+  { id: 'delete-posts', title: 'Delete posts', note: 'Delete in Sosial and it comes down on the platform too.', channels: DELETE_CHANNELS },
   { id: 'read-comments', title: 'Read comments', channels: COMMENT_CHANNELS },
-  { id: 'reply-comments', title: 'Reply to comments', channels: COMMENT_CHANNELS },
+  { id: 'reply-comments', title: 'Reply to comments', channels: REPLY_CHANNELS },
   { id: 'read-messages', title: 'Read messages', channels: MESSAGE_CHANNELS },
   { id: 'reply-messages', title: 'Reply to messages', channels: MESSAGE_CHANNELS },
   { id: 'auto-replies', title: 'Auto replies', note: 'Trigger words answer comments and DMs for you.', channels: AUTO_REPLY_CHANNELS },
@@ -115,6 +132,24 @@ export const OFFERS_COPY = {
   sub: 'Here is what you can do, and on which platforms.',
   cta: 'Show me around',
 } as const;
+
+/** The same card for someone back after a long break (mark_seen, p246). */
+export const WELCOME_BACK_COPY = {
+  eyebrow: 'Welcome back',
+  title: 'Here is what Sosial does for you',
+  sub: 'Pick up where you left off. Everything below works on the platforms shown.',
+  cta: "Let's go",
+} as const;
+
+/** Away at least this long counts as a return for the welcome back card. */
+export const WELCOME_BACK_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** True when the visit before this one (mark_seen) is 14 days or more ago. */
+export function isReturning(prevSeen: string | null | undefined, now: number = Date.now()): boolean {
+  if (!prevSeen) return false;
+  const t = Date.parse(prevSeen);
+  return Number.isFinite(t) && now - t >= WELCOME_BACK_AFTER_MS;
+}
 
 /** Accounts younger than this count as new sign-ups for the welcome card. */
 export const OFFERS_NEW_ACCOUNT_MS = 7 * 24 * 60 * 60 * 1000;

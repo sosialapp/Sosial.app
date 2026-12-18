@@ -288,7 +288,7 @@ export default function LinkPageEditor({
     const ids = [
       page?.avatar_media_id,
       ...questionPics,
-      ...blocks.flatMap((b) => [b.media_id, b.media2_id, b.style?.icon?.kind === 'image' ? b.style.icon.media_id : null, ...(b.data?.items ?? []).map((it) => it.media_id)]),
+      ...blocks.flatMap((b) => [b.media_id, b.media2_id, b.style?.icon?.kind === 'image' ? b.style.icon.media_id : null, b.data?.icon_media_id ?? null, ...(b.data?.items ?? []).map((it) => it.media_id)]),
     ].filter((x): x is string => !!x && !images[x]);
     if (!ids.length) return;
     void (async () => {
@@ -430,8 +430,13 @@ export default function LinkPageEditor({
       editDraft({ data: { ...d, items: (d.items ?? []).map((x, j) => (j === pickItem.current ? { ...x, media_id: mediaId } : x)) } });
     }
     if (pickFor === 'icon') {
-      const cur = draftRef.current?.style?.icon;
-      editStyle({ icon: { kind: 'image', media_id: mediaId, side: cur?.side, size: cur?.size } });
+      const curDraft = draftRef.current;
+      if (curDraft?.kind === 'social') {
+        editDraft({ data: { ...(curDraft.data ?? {}), icon: 'custom', icon_media_id: mediaId } });
+      } else {
+        const cur = curDraft?.style?.icon;
+        editStyle({ icon: { kind: 'image', media_id: mediaId, side: cur?.side, size: cur?.size } });
+      }
     }
     if (pickFor === 'bg' && page) {
       const r = resolveLook(page.theme, page.appearance);
@@ -1554,7 +1559,10 @@ export default function LinkPageEditor({
     else if (b.url && b.kind !== 'header') parts.push(b.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''));
     return parts.join(' · ');
   };
-  const socialBrand = (b: LinkBlock) => socialOf(b.url) ?? (b.data?.email ? 'email' : null);
+  const socialBrand = (b: LinkBlock) => {
+    const chosen = typeof b.data?.icon === 'string' && BRANDS.has(b.data.icon) ? b.data.icon : null;
+    return chosen ?? socialOf(b.url) ?? (b.data?.email ? 'email' : null);
+  };
   const blockIcon = (b: LinkBlock, size = 'h-10 w-10') => {
     const brand = b.kind === 'social' ? socialBrand(b) : b.kind === 'embed' ? embedFor(b.url)?.provider : null;
     const Icon = BLOCK_ICONS[b.kind];

@@ -11,22 +11,25 @@
  * the inserted rows), plain-language errors for the UI.
  */
 import type { Job } from './db';
-import { rest, readSecret } from './db';
+import { rest, readSecret, deferJob } from './db';
 import { restPatch } from './rest';
 import { adapterFor } from './adapters';
-import { MissingScope } from './adapters/http';
+import { MissingScope, SetupNeeded } from './adapters/http';
 import { facebookCommentExtras } from './adapters/facebook';
 import { instagramCommentExtras } from './adapters/instagram';
-import type { Account, InboxAdapter, NormalizedComment, OwnPost } from './adapters/types';
+import type { Account, DirectResult, InboxAdapter, NormalizedComment, OwnPost } from './adapters/types';
 import { ensureToken as ensureXToken } from './x';
 import { ensureToken as ensureYtToken } from './youtube';
 import { ensureToken as ensureLiToken } from './linkedin';
 import { liPostUrl } from './adapters/linkedin';
 import { ensureToken as ensureThreadsToken } from './threads';
+import { ensureToken as ensureGmbToken } from './gmb';
+import { ensureToken as ensureTikTokBusinessToken } from './tiktokBusiness';
 import { debug, info, warn } from './logger';
 import { reconnectMessage } from './channelAuth';
-import { autoReplySendAllowed } from './autoReply';
+import { autoDmAllowed, autoReplySendAllowed, isGenericAuthorName } from './autoReply';
 import { aiAutoSendAllowed } from './aiReply';
+import { zapSendAllowed } from './zap';
 import { threadNeedsRead } from './cadence';
 import { budgetSpent, inBackoff } from './usage';
 import { xInboxEnabled } from './xInbox';
@@ -43,22 +46,36 @@ interface DbChannel {
   display_name?: string | null;
   status?: string;
   metadata: Record<string, any> | null;
+  oauth_app_id?: string | null;
   api_backoff_until?: string | null;
   comments_cursor?: string | null;
+  workspaces?: { is_payg?: boolean } | { is_payg?: boolean }[] | null;
   channel_tokens:
     | { access_token_secret_id: string | null; refresh_token_secret_id: string | null; expires_at: string | null }
     | { access_token_secret_id: string | null; refresh_token_secret_id: string | null; expires_at: string | null }[]
     | null;
 }
 
-const UNIFIED_PROVIDERS = ['facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube', 'linkedin', 'x'];
+const UNIFIED_PROVIDERS = [
+  'facebook', 'instagram', 'mastodon', 'bluesky', 'threads', 'youtube', 'linkedin', 'x',
+  // p249: Telegram (bot DMs + discussion group), VK (wall + community
+  // messages), WordPress, Hashnode, DEV (read only), Google Business reviews.
+  'telegram', 'vk', 'wordpress', 'hashnode', 'devto', 'gmb',
+  // p293: TikTok API for Business Accounts comments + Business Messaging.
+  'tiktok_business',
+];
 
 async function loadChannel(channelId: string): Promise<DbChannel | null> {
   const rows = await rest<DbChannel[]>(
     `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}` +
-      `&select=id,workspace_id,provider,external_id,instance_url,handle,display_name,status,metadata,api_backoff_until,comments_cursor,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)`,
+      `&select=id,workspace_id,provider,external_id,instance_url,handle,display_name,status,metadata,oauth_app_id,api_backoff_until,comments_cursor,workspaces(is_payg),channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)`,
   );
   return rows?.[0] ?? null;
+}
+
+function channelIsPayg(c: DbChannel): boolean {
+  const w = Array.isArray(c.workspaces) ? c.workspaces[0] : c.workspaces;
+  return w?.is_payg === true;
 }
 
 /** Vault-resolved access token. X and YouTube rotate hourly tokens on the fly;
@@ -75,21 +92,37 @@ async function channelToken(c: DbChannel): Promise<string> {
     target: { id: '', provider: 'threads', caption: null, options: {}, status: 'inbox' },
     post: { id: '', title: '', body: '' },
     media: [],
-    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {} },
+    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {}, oauth_app_id: c.oauth_app_id ?? null },
     secrets: {
       access_secret_id: t.access_token_secret_id,
       refresh_secret_id: t.refresh_token_secret_id,
       expires_at: t.expires_at,
     },
   } as any);
+  if (c.provider === 'tiktok_business') return ensureTikTokBusinessToken({
+    channel: {
+      id: c.id,
+      external_id: c.external_id,
+      instance_url: c.instance_url,
+      metadata: c.metadata ?? {},
+      oauth_app_id: c.oauth_app_id ?? null,
+    },
+    secrets: {
+      access_secret_id: t.access_token_secret_id,
+      refresh_secret_id: t.refresh_token_secret_id,
+      expires_at: t.expires_at,
+    },
+  });
   // Google access tokens last an hour, so comments/replies need the same
   // refresh treatment X gets; the old token is useless by the next sweep.
   // LinkedIn's ~60-day token refreshes the same way (rotating refresh token).
-  if (c.provider === 'youtube' || c.provider === 'linkedin') return (c.provider === 'linkedin' ? ensureLiToken : ensureYtToken)({
+  if (c.provider === 'youtube' || c.provider === 'linkedin' || c.provider === 'gmb') return (
+    c.provider === 'linkedin' ? ensureLiToken : c.provider === 'gmb' ? ensureGmbToken : ensureYtToken
+  )({
     target: { id: '', provider: c.provider, caption: null, options: {}, status: 'inbox' },
     post: { id: '', title: '', body: '' },
     media: [],
-    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {} },
+    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {}, oauth_app_id: c.oauth_app_id ?? null },
     secrets: {
       access_secret_id: t.access_token_secret_id,
       refresh_secret_id: t.refresh_token_secret_id,
@@ -102,7 +135,7 @@ async function channelToken(c: DbChannel): Promise<string> {
     target: { id: '', provider: 'x', caption: null, options: {}, status: 'inbox' },
     post: { id: '', title: '', body: '' },
     media: [],
-    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {} },
+    channel: { id: c.id, external_id: c.external_id, instance_url: c.instance_url, metadata: c.metadata ?? {}, oauth_app_id: c.oauth_app_id ?? null },
     secrets: { access_secret_id: t.access_token_secret_id, refresh_secret_id: null, expires_at: t.expires_at },
   } as any);
   return secret;
@@ -112,6 +145,7 @@ function accountOf(c: DbChannel, token: string): Account {
   return {
     id: c.id,
     workspaceId: c.workspace_id,
+    payg: channelIsPayg(c),
     provider: c.provider,
     externalId: c.external_id,
     instanceUrl: c.instance_url,
@@ -119,6 +153,75 @@ function accountOf(c: DbChannel, token: string): Account {
     metadata: c.metadata ?? undefined,
     token,
   };
+}
+
+/* ------------------------------ platform setup ---------------------------- */
+
+/** A setup step the user has to take (bot admin, community messages...) is
+ *  re-checked this often; Refresh (on_demand) checks at once. */
+const SETUP_BACKOFF_MS = 30 * 60 * 1000;
+
+type SetupKind = 'inbox' | 'comments';
+
+/** Merge into the channel's metadata and keep the in-memory row in step. */
+async function patchMetadata(
+  c: DbChannel,
+  set: Record<string, unknown>,
+  drop: string[] = [],
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  const next: Record<string, any> = { ...(c.metadata ?? {}), ...set };
+  for (const k of drop) delete next[k];
+  await restPatch('connected_channels', c.id, { metadata: next, ...extra });
+  c.metadata = next;
+}
+
+/** Remember the plain-language step (shown by the inbox) and back off. */
+async function noteSetup(c: DbChannel, kind: SetupKind, message: string): Promise<void> {
+  await patchMetadata(
+    c,
+    { [`${kind}Setup`]: message, [`${kind}SetupAt`]: new Date().toISOString() },
+    [],
+    { last_error: message },
+  );
+  warn(`sync_${kind} channel ${c.id}: ${c.provider} needs setup, backing off`);
+}
+
+async function clearSetup(c: DbChannel, kind: SetupKind, merge: Record<string, unknown> | null = null): Promise<void> {
+  const has = !!c.metadata?.[`${kind}Setup`];
+  if (!has && !merge) return;
+  await patchMetadata(c, merge ?? {}, [`${kind}Setup`, `${kind}SetupAt`], has ? { last_error: null } : {});
+}
+
+/**
+ * Run the adapter's platform-side setup before a sweep. false = stop here:
+ * the channel waits on the user (the step is stored for the inbox to show).
+ */
+async function prepareChannel(
+  c: DbChannel,
+  adapter: InboxAdapter,
+  account: Account,
+  kind: SetupKind,
+  onDemand: boolean,
+): Promise<boolean> {
+  const at = Date.parse(String(c.metadata?.[`${kind}SetupAt`] ?? '')) || 0;
+  if (c.metadata?.[`${kind}Setup`] && !onDemand && Date.now() - at < SETUP_BACKOFF_MS) {
+    debug(`sync_${kind} channel ${c.id}: waiting on ${c.provider} setup`);
+    return false;
+  }
+  if (!adapter.prepare) return true;
+  try {
+    const merge = await adapter.prepare(account, kind);
+    await clearSetup(c, kind, merge);
+    account.metadata = c.metadata ?? undefined;
+    return true;
+  } catch (e) {
+    if (e instanceof SetupNeeded) {
+      await noteSetup(c, kind, e.message);
+      return false;
+    }
+    throw e;
+  }
 }
 
 /* ------------------------------- REST plumbing ---------------------------- */
@@ -190,8 +293,10 @@ export async function handleSyncInbox(job: Job): Promise<void> {
     debug(`sync_inbox channel ${channelId}: ${c.provider} API backoff until ${c.api_backoff_until}`);
     return;
   }
-  if (c.provider === 'x' && !xInboxEnabled()) {
-    // X inbox switch off (hosted service): no DMs, replies or mentions are read.
+  const xPayg = c.provider === 'x' && channelIsPayg(c);
+  if (c.provider === 'x' && !xInboxEnabled() && !xPayg) {
+    // X inbox switch off (hosted service): no DMs, replies or mentions are read,
+    // except for API PAYG workspaces.
     debug(`sync_inbox channel ${channelId}: x inbox is off (X_INBOX), skipping`);
     return;
   }
@@ -204,7 +309,7 @@ export async function handleSyncInbox(job: Job): Promise<void> {
   const account = accountOf(c, await channelToken(c));
 
   // Comments-only providers (Threads) have no DM surface: nothing to sync.
-  if (!adapter.capabilities().inbox) {
+  if (!adapter.capabilities().inbox && !xPayg) {
     debug(`sync_inbox channel ${channelId}: ${c.provider} has no messaging API, skipping`);
     return;
   }
@@ -217,11 +322,30 @@ export async function handleSyncInbox(job: Job): Promise<void> {
     debug(`sync_inbox channel ${channelId}: ${c.provider} DM access blocked, backing off`);
     return;
   }
+  if (!(await prepareChannel(c, adapter, account, 'inbox', job.payload?.on_demand === true))) return;
 
   let page;
   try {
     page = await adapter.listConversations(account, null);
+    await clearSetup(c, 'inbox');
   } catch (e: any) {
+    if (e instanceof SetupNeeded) {
+      await noteSetup(c, 'inbox', e.message);
+      return;
+    }
+    if (e instanceof MissingScope) {
+      const msg = String(e.message).slice(0, 500);
+      await restPatch('connected_channels', c.id, {
+        metadata: {
+          ...(c.metadata ?? {}),
+          dmBlocked: true,
+          dmBlockedAt: new Date().toISOString(),
+        },
+        last_error: msg,
+      });
+      warn(`sync_inbox channel ${channelId}: ${c.provider} token lacks the messaging scope, needs a reconnect, backing off 6h`);
+      return;
+    }
     const msg = String(e?.message ?? e);
     if (/\b403\b/.test(msg) && /(dm|message)/i.test(msg)) {
       await restPatch('connected_channels', c.id, {
@@ -264,7 +388,7 @@ export async function handleSyncInbox(job: Job): Promise<void> {
       participant_avatar: conv.participantAvatar,
       last_message_at: conv.lastMessageAt,
       unread_count: conv.unreadCount,
-    })), { onConflict: 'platform,external_id' });
+    })), { onConflict: 'workspace_id,platform,external_id' });
   await refreshAvatars('conversations', 'participant_avatar', c.provider,
     incoming.map((conv) => ({ externalId: conv.externalId, avatar: conv.participantAvatar })));
 
@@ -457,7 +581,7 @@ async function cachePostContext(
  *  an unchanged count means an unchanged thread. Bluesky and Mastodon count
  *  direct replies only and Threads only says "has replies"; those fall back
  *  to an age-based cadence (cadence.ts). */
-const COUNT_COVERS_REPLIES = new Set(['facebook', 'instagram', 'youtube']);
+const COUNT_COVERS_REPLIES = new Set(['facebook', 'instagram', 'youtube', 'devto', 'hashnode', 'gmb']);
 
 interface ThreadRow {
   external_id: string;
@@ -507,12 +631,43 @@ async function markThreadsRead(
   }
 }
 
+/** Repair older Instagram rows stored as "Instagram user" before the adapter
+ *  read the real username and author id from from{}. */
+async function backfillCommentAuthors(c: DbChannel, rows: NormalizedComment[]): Promise<void> {
+  if (c.provider !== 'instagram' || !rows.length) return;
+  const byExt = new Map(rows.map((r) => [r.externalId, r]));
+  try {
+    const existing = await rest<{
+      id: string; external_id: string; author_name: string | null; author_external_id: string | null;
+    }[]>(
+      `/rest/v1/comments?workspace_id=eq.${encodeURIComponent(c.workspace_id)}&platform=eq.${encodeURIComponent(c.provider)}` +
+        `&external_id=in.(${quoteIn(rows.map((r) => r.externalId))})` +
+        `&select=id,external_id,author_name,author_external_id`,
+    );
+    for (const cur of existing ?? []) {
+      const cm = byExt.get(String(cur.external_id));
+      if (!cm) continue;
+      const nextExt = cm.authorExternalId ?? null;
+      const extChanged = !!nextExt && cur.author_external_id == null;
+      const nameChanged = !isGenericAuthorName(cm.authorName) && cur.author_name !== cm.authorName;
+      if (!extChanged && !nameChanged) continue;
+      await restPatch('comments', cur.id, {
+        ...(extChanged ? { author_external_id: nextExt } : {}),
+        ...(nameChanged ? { author_name: cm.authorName } : {}),
+      });
+    }
+  } catch (e: any) {
+    warn(`comment author backfill failed: ${String(e?.message ?? e).slice(0, 120)}`);
+  }
+}
+
 /** Store one thread's comments; returns how many were genuinely new. */
 async function storeComments(c: DbChannel, remoteId: string, rows: NormalizedComment[]): Promise<number> {
   if (!rows.length) return 0;
-  // Unique (platform, external_id): duplicates are live comments, the
-  // returned list is exactly the genuinely-new ones. Our own replies are
-  // stored too (is_own), so the thread reads like the platform thread.
+  // Unique per workspace (workspace_id, platform, external_id): duplicates
+  // are live comments, the returned list is exactly the genuinely-new ones.
+  // Our own replies are stored too (is_own), so the thread reads like the
+  // platform thread.
   const newRows = await restInsert<any>('comments',
     rows.map((cm) => ({
       workspace_id: c.workspace_id,
@@ -523,12 +678,18 @@ async function storeComments(c: DbChannel, remoteId: string, rows: NormalizedCom
       parent_external_id: cm.parentExternalId,
       author_name: cm.authorName,
       author_avatar: cm.authorAvatar,
+      // Who wrote it, for DMing them later (p251 column).
+      author_external_id: cm.authorExternalId ?? null,
       body: cm.body,
       created_at: cm.createdAt,
       is_own: !!cm.isOwn,
-      status: cm.isOwn ? 'replied' : 'new',
-    })), { onConflict: 'platform,external_id' });
+      status: cm.hidden ? 'hidden' : cm.isOwn ? 'replied' : 'new',
+      // Stars on Google reviews (p249 column). Only sent for reviews, so
+      // every other provider's insert is unchanged.
+      ...(c.provider === 'gmb' ? { rating: cm.rating ?? null } : {}),
+    })), { onConflict: 'workspace_id,platform,external_id' });
 
+  await backfillCommentAuthors(c, rows);
   await refreshAvatars('comments', 'author_avatar', c.provider,
     rows.map((cm) => ({ externalId: cm.externalId, avatar: cm.authorAvatar })));
 
@@ -605,7 +766,8 @@ export async function handleSyncComments(job: Job): Promise<void> {
     debug(`sync_comments channel ${channelId}: ${c.provider} API backoff until ${c.api_backoff_until}`);
     return;
   }
-  if (c.provider === 'x' && !xInboxEnabled()) {
+  const xPayg = c.provider === 'x' && channelIsPayg(c);
+  if (c.provider === 'x' && !xInboxEnabled() && !xPayg) {
     debug(`sync_comments channel ${channelId}: x inbox is off (X_INBOX), skipping`);
     return;
   }
@@ -628,9 +790,10 @@ export async function handleSyncComments(job: Job): Promise<void> {
   const adapter = adapterFor(c.provider);
   const account = accountOf(c, await channelToken(c));
 
-  if (!adapter.capabilities().comments) {
+  if (!adapter.capabilities().comments && !xPayg) {
     throw new Error(`Unified comments for ${c.provider} are not supported yet.`);
   }
+  if (!(await prepareChannel(c, adapter, account, 'comments', job.payload?.on_demand === true))) return;
   if (adapter.listNewReplies) return syncNewReplies(c, adapter, account);
 
   // Comment sources = the newest posts Sosial published, plus (when the
@@ -642,6 +805,12 @@ export async function handleSyncComments(job: Job): Promise<void> {
       `&status=eq.sent&remote_id=not.is.null&select=remote_id,remote_url,post_id,sent_at` +
       `&order=sent_at.desc.nullslast&limit=${COMMENTS_POSTS_PER_SWEEP}`,
   );
+  // A post deleted on the network through Sosial stays in post_targets as
+  // history, but its comment thread no longer exists.
+  const deletedRows = await rest<{ external_id: string }[]>(
+    `/rest/v1/channel_posts?channel_id=eq.${encodeURIComponent(c.id)}&deleted_at=not.is.null&select=external_id`,
+  ).catch(() => [] as { external_id: string }[]);
+  const deletedRemoteIds = new Set((deletedRows ?? []).map((r) => String(r.external_id)));
 
   const remoteIds = new Set<string>();
   const fromPlatform = new Map<string, OwnPost>();
@@ -649,7 +818,7 @@ export async function handleSyncComments(job: Job): Promise<void> {
   const postedAt = new Map<string, string>();
   for (const t of targets ?? []) {
     const id = String(t.remote_id ?? '');
-    if (!id) continue;
+    if (!id || deletedRemoteIds.has(id)) continue;
     remoteIds.add(id);
     if (t.sent_at) postedAt.set(id, t.sent_at);
   }
@@ -729,6 +898,13 @@ export async function handleSyncComments(job: Job): Promise<void> {
         warn(`sync_comments channel ${channelId}: ${c.provider} token lacks the comments scope, needs a reconnect, backing off 24h`);
         return;
       }
+      // A step on the platform side (VK key without wall rights...): every
+      // thread fails the same way until the user takes it.
+      if (e instanceof SetupNeeded) {
+        await markThreadsRead(c, read);
+        await noteSetup(c, 'comments', e.message);
+        return;
+      }
       // A post deleted on the platform (or one we lost access to) must not
       // kill the sweep for every other thread on the channel.
       failed++;
@@ -758,6 +934,16 @@ export async function handleSyncComments(job: Job): Promise<void> {
 
 /** Queued auto-replies re-check the world at send time (p115). */
 async function passAutoSendGate(job: Job, label: string): Promise<boolean> {
+  // Zap replies and DMs (p300): approved by a person or sent by autopilot,
+  // both re-checked here (undone, answered by a teammate, paused...).
+  const zapId = typeof job.payload?.zap_action_id === 'string' ? job.payload.zap_action_id : '';
+  if (zapId) {
+    if (!(await zapSendAllowed(zapId))) {
+      info(`${label} Zap ${zapId} held`);
+      return false;
+    }
+    return true;
+  }
   // Automatic AI replies (p203) re-check too. A person-approved draft
   // (ai_draft_id without ai_auto) is sent as the person asked.
   const draftId = typeof job.payload?.ai_draft_id === 'string' ? job.payload.ai_draft_id : '';
@@ -795,6 +981,9 @@ export async function handleSendMessage(job: Job): Promise<void> {
   if (!conv) throw new Error('Conversation no longer exists.');
   const c = await loadChannel(String(conv.channel_id));
   if (!c) throw new Error('Channel disconnected.');
+  if (c.status && c.status !== 'connected') {
+    throw new Error('This channel is inactive. Switch it on in Connect to use it.');
+  }
   const adapter = adapterFor(c.provider);
   const account = accountOf(c, await channelToken(c));
 
@@ -833,20 +1022,32 @@ export async function handleReplyComment(job: Job): Promise<void> {
   debug(`reply_comment comment ${commentId} (job ${job.id})`);
 
   const commentRows = await rest<any[]>(
-    `/rest/v1/comments?id=eq.${encodeURIComponent(commentId)}&select=id,external_id,external_post_id,platform,channel_id,workspace_id`,
+    `/rest/v1/comments?id=eq.${encodeURIComponent(commentId)}&select=id,external_id,external_post_id,platform,channel_id,workspace_id,kind`,
   );
   const cm = commentRows?.[0];
   if (!cm) throw new Error('Comment no longer exists.');
   const c = await loadChannel(String(cm.channel_id));
   if (!c) throw new Error('Channel disconnected.');
+  if (c.status && c.status !== 'connected') {
+    throw new Error('This channel is inactive. Switch it on in Connect to use it.');
+  }
   const adapter = adapterFor(c.provider);
+  if (cm.kind === 'mention' && adapter.mentionReplyUnavailable) {
+    warn(`reply_comment ${commentId}: ${adapter.mentionReplyUnavailable}`);
+    return;
+  }
   const account = accountOf(c, await channelToken(c));
 
-  const res = await adapter.replyToComment(account, String(cm.external_id), { text });
+  const res = await adapter.replyToComment(
+    account,
+    String(cm.external_id),
+    { text },
+    cm.external_post_id ? String(cm.external_post_id) : null,
+  );
   // Store our reply in the same thread so the feed shows what was sent (and
   // it survives the next sweep, which sees it as an is_own comment).
   if (res.externalId) {
-    await restInsert('comments', [{
+    const added = await restInsert('comments', [{
       workspace_id: cm.workspace_id,
       channel_id: c.id,
       platform: c.provider,
@@ -859,7 +1060,15 @@ export async function handleReplyComment(job: Job): Promise<void> {
       created_at: res.sentAt,
       is_own: true,
       status: 'replied',
-    }], { onConflict: 'platform,external_id' });
+    }], { onConflict: 'workspace_id,platform,external_id' });
+    // Google keeps one answer per review and a new one replaces it under the
+    // same id: show the text that is live now.
+    if (!added.length) {
+      await rest(
+        `/rest/v1/comments?workspace_id=eq.${encodeURIComponent(c.workspace_id)}&platform=eq.${encodeURIComponent(c.provider)}&external_id=eq.${encodeURIComponent(res.externalId)}`,
+        { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ body: text, created_at: res.sentAt }) },
+      ).catch(() => undefined);
+    }
   }
   await restPatch('comments', cm.id, { status: 'replied', synced_at: new Date().toISOString() });
   info(`reply_comment comment ${cm.id}: replied on ${c.provider}`);
@@ -877,7 +1086,7 @@ export async function handleModerateComment(job: Job): Promise<void> {
   debug(`moderate_comment comment ${commentId} hide=${hide} (job ${job.id})`);
 
   const commentRows = await rest<any[]>(
-    `/rest/v1/comments?id=eq.${encodeURIComponent(commentId)}&select=id,external_id,channel_id,is_own`,
+    `/rest/v1/comments?id=eq.${encodeURIComponent(commentId)}&select=id,external_id,external_post_id,channel_id,is_own`,
   );
   const cm = commentRows?.[0];
   if (!cm) throw new Error('Comment no longer exists.');
@@ -886,8 +1095,16 @@ export async function handleModerateComment(job: Job): Promise<void> {
   if (!c) throw new Error('Channel disconnected.');
   const account = accountOf(c, await channelToken(c));
   const externalId = String(cm.external_id);
+  const adapter = adapterFor(c.provider);
 
-  if (c.provider === 'facebook') {
+  if (adapter.setCommentHidden) {
+    await adapter.setCommentHidden(
+      account,
+      externalId,
+      hide,
+      cm.external_post_id ? String(cm.external_post_id) : null,
+    );
+  } else if (c.provider === 'facebook') {
     await (hide ? facebookCommentExtras.hide(account, externalId) : facebookCommentExtras.unhide(account, externalId));
   } else if (c.provider === 'instagram') {
     await (hide ? instagramCommentExtras.hide(account, externalId) : instagramCommentExtras.unhide(account, externalId));
@@ -896,4 +1113,226 @@ export async function handleModerateComment(job: Job): Promise<void> {
   }
   await restPatch('comments', cm.id, { status: hide ? 'hidden' : 'new', synced_at: new Date().toISOString() });
   info(`moderate_comment comment ${cm.id}: ${hide ? 'hidden' : 'unhidden'} on ${c.provider}`);
+}
+
+/* ----------------------- DM the commenter / new DM (p251) ----------------------- */
+
+/** Network blips worth a retry; anything else is the platform saying no,
+ *  which a retry would only repeat (and a DM must never be sent twice). */
+export function transientSendError(msg: string): boolean {
+  return /\b(429|5\d\d)\b|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up/i.test(msg);
+}
+
+/** File a DM that opened a thread, so it shows in the inbox before the next sweep. */
+async function fileDirect(c: DbChannel, res: DirectResult, text: string): Promise<string | null> {
+  if (!res.conversation?.externalId) return null;
+  const rows = await rest<any[]>('/rest/v1/conversations?on_conflict=workspace_id,platform,external_id', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation,resolution=merge-duplicates' },
+    body: JSON.stringify([{
+      workspace_id: c.workspace_id,
+      channel_id: c.id,
+      platform: c.provider,
+      external_id: res.conversation.externalId,
+      participant_external_id: res.conversation.participantExternalId ?? null,
+      participant_name: res.conversation.participantName,
+      ...(res.conversation.participantAvatar ? { participant_avatar: res.conversation.participantAvatar } : {}),
+      last_message_at: res.sentAt,
+      synced_at: new Date().toISOString(),
+    }]),
+  });
+  const convId = rows?.[0]?.id ? String(rows[0].id) : null;
+  if (!convId) return null;
+  await restInsert('messages', [{
+    conversation_id: convId,
+    external_id: res.externalId || null,
+    direction: 'out',
+    body: text,
+    attachments: [],
+    sent_at: res.sentAt,
+    status: 'sent',
+  }], { onConflict: 'conversation_id,external_id' });
+  return convId;
+}
+
+/** Payload { comment_id, text } (+ auto_event_id / auto_dm_event_id from auto-replies). */
+export async function handleSendPrivateReply(job: Job): Promise<void> {
+  const commentId = String(job.payload?.comment_id ?? '');
+  const text = String(job.payload?.text ?? '').trim();
+  if (!commentId || !text) throw new Error(`job ${job.id}: send_private_reply needs comment_id + text`);
+  if (!(await passAutoSendGate(job, 'send_private_reply'))) return;
+  const dmEvent = typeof job.payload?.auto_dm_event_id === 'string' ? job.payload.auto_dm_event_id : '';
+  if (dmEvent) {
+    const gate = await autoDmAllowed(dmEvent);
+    if (!gate.ok) {
+      if (gate.wait) {
+        const waitMs = Math.max(1000, Math.min(gate.waitMs ?? 5000, 3_600_000));
+        const runAt = new Date(Date.now() + waitMs).toISOString();
+        await deferJob(job.id, runAt);
+        info(`send_private_reply auto DM ${dmEvent} waiting until ${runAt}: ${gate.reason ?? 'waiting'}`);
+      } else {
+        info(`send_private_reply auto DM ${dmEvent} held: ${gate.reason ?? 'blocked'}`);
+      }
+      return;
+    }
+  }
+
+  const rows = await rest<any[]>(
+    `/rest/v1/comments?id=eq.${encodeURIComponent(commentId)}&select=id,external_id,author_external_id,author_name,channel_id,platform,private_reply_at,kind`,
+  );
+  const cm = rows?.[0];
+  if (!cm) throw new Error('Comment no longer exists.');
+  // Meta allows one private reply per comment; never send a second.
+  if (cm.private_reply_at && (cm.platform === 'facebook' || cm.platform === 'instagram')) {
+    info(`send_private_reply ${commentId}: already sent`);
+    return;
+  }
+  // A Meta private reply answers a comment; a post that tags the account
+  // is not one, so Meta would refuse it. Say so instead of trying.
+  if (cm.kind === 'mention' && (cm.platform === 'facebook' || cm.platform === 'instagram')) {
+    await restPatch('comments', String(cm.id), {
+      private_reply_error: 'Facebook and Instagram only allow private replies to comments, not to posts that tag you. Message them from the app instead.',
+    }).catch(() => undefined);
+    return;
+  }
+  const c = await loadChannel(String(cm.channel_id));
+  if (!c) {
+    await restPatch('comments', commentId, { private_reply_error: 'The channel is disconnected. Reconnect it in Connect.' });
+    return;
+  }
+  if (c.status && c.status !== 'connected') {
+    await restPatch('comments', commentId, { private_reply_error: 'This channel is inactive. Switch it on in Connect to use it.' });
+    return;
+  }
+  const adapter = adapterFor(c.provider);
+  if (!adapter.messageCommenter) {
+    await restPatch('comments', commentId, { private_reply_error: 'This network does not let Sosial message the people who comment.' });
+    return;
+  }
+  let res: DirectResult;
+  try {
+    res = await adapter.messageCommenter(accountOf(c, await channelToken(c)), {
+      externalId: String(cm.external_id),
+      authorExternalId: cm.author_external_id ? String(cm.author_external_id) : null,
+      authorName: cm.author_name ? String(cm.author_name) : null,
+    }, { text });
+  } catch (e: any) {
+    const msg = String(e?.message ?? e).slice(0, 500);
+    await restPatch('comments', commentId, { private_reply_error: msg });
+    if (transientSendError(msg)) throw e;
+    warn(`send_private_reply ${commentId}: ${msg}`);
+    return;
+  }
+  // Sent: the bookkeeping below must never trigger a retry (a second DM).
+  try {
+    await restPatch('comments', commentId, { private_reply_at: res.sentAt, private_reply_error: null });
+    await fileDirect(c, res, text);
+  } catch (e: any) {
+    warn(`send_private_reply ${commentId}: sent, but filing failed (${String(e?.message ?? e).slice(0, 160)})`);
+  }
+}
+
+/** Payload { request_id }: a row in direct_message_requests. */
+export async function handleStartConversation(job: Job): Promise<void> {
+  const requestId = String(job.payload?.request_id ?? '');
+  if (!requestId) throw new Error(`job ${job.id}: start_conversation needs request_id`);
+  const rows = await rest<any[]>(
+    `/rest/v1/direct_message_requests?id=eq.${encodeURIComponent(requestId)}&select=id,channel_id,recipient,body,status`,
+  );
+  const req = rows?.[0];
+  if (!req || req.status !== 'queued') return;
+  const fail = (error: string) => restPatch('direct_message_requests', requestId, { status: 'failed', error: error.slice(0, 500) });
+
+  const c = await loadChannel(String(req.channel_id));
+  if (!c) return void (await fail('The channel is disconnected. Reconnect it in Connect.'));
+  if (c.status && c.status !== 'connected') {
+    return void (await fail('This channel is inactive. Switch it on in Connect to use it.'));
+  }
+  const adapter = adapterFor(c.provider);
+  if (!adapter.startConversation) {
+    return void (await fail(adapter.startUnavailable ?? 'This network does not let Sosial start new direct messages.'));
+  }
+  let res: DirectResult;
+  try {
+    res = await adapter.startConversation(accountOf(c, await channelToken(c)), String(req.recipient), { text: String(req.body) });
+  } catch (e: any) {
+    const msg = String(e?.message ?? e);
+    if (transientSendError(msg)) throw e;
+    return void (await fail(msg));
+  }
+  try {
+    const convId = await fileDirect(c, res, String(req.body));
+    await restPatch('direct_message_requests', requestId, {
+      status: 'sent', sent_at: res.sentAt, error: null, conversation_id: convId,
+    });
+  } catch (e: any) {
+    warn(`start_conversation ${requestId}: sent, but filing failed (${String(e?.message ?? e).slice(0, 160)})`);
+    await restPatch('direct_message_requests', requestId, { status: 'sent', sent_at: res.sentAt, error: null }).catch(() => undefined);
+  }
+}
+
+/* ------------------------------ mentions (p251) ------------------------------ */
+
+const MENTIONS_EVERY_MS = 60 * 60 * 1000;
+const MENTIONS_BACKOFF_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Posts elsewhere that mention or tag the account, filed as comments with
+ * kind 'mention' (their own thread, keyed by the mentioning post). Runs after
+ * the comments sweep at most once an hour per channel; a refusal (missing
+ * permission) is noted on the channel and retried a day later.
+ */
+export async function sweepMentions(channelId: string, onDemand = false): Promise<number> {
+  const c = await loadChannel(channelId);
+  if (!c || (c.status && c.status !== 'connected')) return 0;
+  const adapter = adapterFor(c.provider);
+  if (!adapter.listMentions) return 0;
+  const meta = (c.metadata ?? {}) as Record<string, any>;
+  const last = Date.parse(String(meta.mentionsCheckedAt ?? '')) || 0;
+  const wait = meta.mentionsError ? MENTIONS_BACKOFF_MS : MENTIONS_EVERY_MS;
+  if (!onDemand && Date.now() - last < wait) return 0;
+
+  let page;
+  try {
+    page = await adapter.listMentions(accountOf(c, await channelToken(c)), meta.mentionsCursor ? String(meta.mentionsCursor) : null);
+  } catch (e: any) {
+    const msg = String(e?.message ?? e).slice(0, 300);
+    warn(`sync_mentions ${c.provider} ${c.id}: ${msg}`);
+    await patchMetadata(c, { mentionsCheckedAt: new Date().toISOString(), mentionsError: msg });
+    return 0;
+  }
+  let saved = 0;
+  if (page.items.length) {
+    const added = await restInsert<any>('comments', page.items.map((m) => ({
+      workspace_id: c.workspace_id,
+      channel_id: c.id,
+      platform: c.provider,
+      kind: 'mention',
+      external_post_id: m.postId,
+      external_id: m.externalId,
+      parent_external_id: null,
+      author_name: m.authorName,
+      author_avatar: m.authorAvatar,
+      author_external_id: m.authorExternalId ?? null,
+      body: m.body,
+      created_at: m.createdAt,
+      is_own: false,
+      status: 'new',
+    })), { onConflict: 'workspace_id,platform,external_id' });
+    saved = added.length;
+  }
+  await patchMetadata(
+    c,
+    { mentionsCheckedAt: new Date().toISOString(), ...(page.newestId ? { mentionsCursor: page.newestId } : {}) },
+    ['mentionsError'],
+  );
+  if (saved) info(`sync_mentions ${c.provider} ${c.id}: ${saved} new`);
+  return saved;
+}
+
+/** Job sync_mentions { channel_id, on_demand? }. */
+export async function handleSyncMentions(job: Job): Promise<void> {
+  const channelId = String(job.payload?.channel_id ?? '');
+  if (!channelId) throw new Error(`job ${job.id}: sync_mentions needs channel_id`);
+  await sweepMentions(channelId, job.payload?.on_demand === true);
 }

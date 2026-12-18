@@ -9,7 +9,13 @@ import type { createClient } from '@/lib/supabase/server';
  *
  * Best effort: a logging failure never changes what the user sees.
  */
-export type ConnectKind = 'start' | 'blocked' | 'cancel' | 'error' | 'pick' | 'ok';
+export type ConnectKind = 'start' | 'blocked' | 'cancel' | 'error' | 'pick' | 'ok' | SetupKind;
+
+/**
+ * First-run channel step (p263): shown, went on to connect, skipped. Logged
+ * with provider 'setup'; funnel report section 15e reads them.
+ */
+export type SetupKind = 'setup_view' | 'setup_go' | 'setup_skip';
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -38,4 +44,23 @@ export function isCancel(error: string | null, reason: string | null): boolean {
   const e = (error ?? '').toLowerCase();
   const r = (reason ?? '').toLowerCase();
   return e === 'access_denied' || e === 'user_cancelled' || e === 'user_denied' || r === 'user_denied';
+}
+
+/**
+ * Where a connect step ran, from the User-Agent: phone or desktop, plus the
+ * in-app browser when there is one (those have no Sosial login, which is
+ * how a phone connect used to get lost). Kept short for the 300-char detail.
+ */
+export function deviceOf(ua: string | null | undefined): string {
+  const s = ua ?? '';
+  const inApp =
+    /musical_ly|BytedanceWebview|TikTok/i.test(s) ? 'TikTok app' :
+    /Instagram/i.test(s) ? 'Instagram app' :
+    /FBAN|FBAV|FB_IAB/i.test(s) ? 'Facebook app' :
+    /Threads/i.test(s) ? 'Threads app' :
+    /\bLine\//i.test(s) ? 'LINE app' :
+    /; wv\)/.test(s) ? 'in-app browser' :
+    '';
+  const kind = /iPhone|iPad|iPod/i.test(s) ? 'iPhone' : /Android/i.test(s) ? 'Android' : s ? 'desktop' : 'unknown';
+  return inApp ? `${kind}, ${inApp}` : kind;
 }

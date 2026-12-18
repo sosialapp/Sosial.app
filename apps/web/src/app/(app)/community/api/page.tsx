@@ -4,10 +4,10 @@ import CommunitySections from '@/components/CommunitySections';
 import McpSection from '@/components/McpSection';
 import { getWorkspaceContext } from '@/lib/supabase/server';
 
-export const metadata = { title: 'API & MCP' };
+export const metadata = { title: 'Sosial API' };
 export const dynamic = 'force-dynamic';
 
-/** API keys and the MCP connector, next to Automation in the Community pills. */
+/** Sosial API: plan API keys and the MCP connector. PAYG API lives on its own page. */
 export default async function ApiPage() {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
@@ -20,7 +20,7 @@ export default async function ApiPage() {
       </div>
       <div className="space-y-6 pt-2">
         <McpSection canManage={canManage} />
-        <ApiKeysManager canManage={canManage} />
+        <ApiKeysManager canManage={canManage} scope="plan" />
       </div>
     </div>
   );

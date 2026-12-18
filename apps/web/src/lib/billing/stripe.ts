@@ -88,7 +88,23 @@ export function checkoutPriceId(
   return { priceId, plan, interval };
 }
 
-/** Period window of a Stripe subscription, normalized to ISO strings. */
+function unixSeconds(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function isoFromSeconds(value: number | null): string | null {
+  return value === null ? null : new Date(value * 1000).toISOString();
+}
+
+/**
+ * Period window of a Stripe subscription, normalized to ISO strings.
+ *
+ * Newer Stripe API versions move current_period_start / current_period_end
+ * from the subscription onto each subscription item. Trials also carry their
+ * authoritative window in trial_start / trial_end. Read all three shapes so
+ * trialing rows keep their expiry date and can fall back to Free when the
+ * trial ends.
+ */
 export function subscriptionPeriod(sub: Stripe.Subscription): {
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
@@ -97,15 +113,33 @@ export function subscriptionPeriod(sub: Stripe.Subscription): {
     current_period_start?: number;
     current_period_end?: number;
   };
+  const items = sub.items?.data ?? [];
+  const itemStarts = items
+    .map((item) => unixSeconds(item.current_period_start))
+    .filter((value): value is number => value !== null);
+  const itemEnds = items
+    .map((item) => unixSeconds(item.current_period_end))
+    .filter((value): value is number => value !== null);
+
+  const trialStart = unixSeconds(sub.trial_start);
+  const trialEnd = unixSeconds(sub.trial_end);
+
+  let start =
+    unixSeconds(raw.current_period_start) ??
+    (itemStarts.length ? Math.min(...itemStarts) : null);
+  let end =
+    unixSeconds(raw.current_period_end) ??
+    (itemEnds.length ? Math.max(...itemEnds) : null);
+
+  if (sub.status === 'trialing') {
+    start = trialStart ?? start;
+    end = trialEnd ?? end;
+  }
+  if (start === null) start = trialStart;
+
   return {
-    currentPeriodStart:
-      typeof raw.current_period_start === 'number'
-        ? new Date(raw.current_period_start * 1000).toISOString()
-        : null,
-    currentPeriodEnd:
-      typeof raw.current_period_end === 'number'
-        ? new Date(raw.current_period_end * 1000).toISOString()
-        : null,
+    currentPeriodStart: isoFromSeconds(start),
+    currentPeriodEnd: isoFromSeconds(end),
   };
 }
 

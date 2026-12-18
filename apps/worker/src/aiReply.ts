@@ -177,7 +177,7 @@ async function countAuto(workspaceId: string, extra: string, cap: number): Promi
 }
 
 /** The last few messages of a DM thread, oldest first, for context. */
-async function loadThread(target: TargetContext): Promise<{ from_me: boolean; text: string }[]> {
+export async function loadThread(target: TargetContext): Promise<{ from_me: boolean; text: string }[]> {
   if (target.kind !== 'message' || !target.conversationId) return [];
   const rows = await rest<{ direction: string; body: string | null; id: string }[]>(
     `/rest/v1/messages?conversation_id=eq.${q(target.conversationId)}` +
@@ -190,7 +190,7 @@ async function loadThread(target: TargetContext): Promise<{ from_me: boolean; te
 }
 
 /** For a comment that answers one of ours: what we said. */
-async function loadParent(target: TargetContext): Promise<string> {
+export async function loadParent(target: TargetContext): Promise<string> {
   if (target.kind !== 'comment' || !target.parentExternalId) return '';
   const rows = await rest<{ body: string | null }[]>(
     `/rest/v1/comments?platform=eq.${q(target.platform)}&external_id=eq.${q(target.parentExternalId)}` +

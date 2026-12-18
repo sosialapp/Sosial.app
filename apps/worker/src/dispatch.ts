@@ -15,6 +15,7 @@ import {
   deferJob,
   channelDailyRemaining,
   channelDailyNextSlot,
+  claimPublishSlot,
   getMediaAsset,
   deleteMediaAsset,
 } from './db';
@@ -45,18 +46,25 @@ import { sendPushBroadcast, sendPushToUser } from './push';
 import { composeResultPush, type ResultKind, type ResultNote } from './pushResults';
 import { snapshotChannel, snapshotChannelFollowers } from './stats';
 import { snapshotOwnPosts } from './ownPosts';
-import { handleDeletePostTarget } from './remoteDelete';
+import { handleDeleteChannelPost, handleDeletePostTarget } from './remoteDelete';
 import {
   handleSyncInbox,
   handleSyncComments,
   handleSendMessage,
   handleReplyComment,
+  handleSendPrivateReply,
+  handleStartConversation,
+  handleSyncMentions,
+  sweepMentions,
   handleModerateComment,
 } from './sync';
 import { handleAutoReply } from './autoReply';
+import { handleZapDaily, handleZapReport } from './zap';
 import { handleLearnBank } from './bankLearn';
+import { handleDeliverWebhook } from './webhooks';
 import { RateLimited } from './adapters/http';
 import { restPatch } from './rest';
+import { recordTagResult, textOnlyTags, type TagResult } from './tags';
 import { holdMetaApp, metaAppHeldUntil, runTracked } from './usage';
 import { isMetaAppLimit, META_PROVIDERS, publishErrorKind, RATE_GIVE_UP_MS, RATE_WAIT_MS } from './publishErrors';
 import { info, debug, warn } from './logger';
@@ -68,12 +76,30 @@ function notPorted(kind: string): Error {
 /** Private bucket holding post media bytes (p5_media_storage). */
 const MEDIA_BUCKET = 'post-media';
 
+/**
+ * PAYG API per-target media: `options.mediaPositions` lists the post media
+ * positions this target should publish, in its own order. Rewrite the
+ * bundle's media as a dense 0..n list so every publisher stays unchanged.
+ */
+function targetMediaBundle(bundle: any): any {
+  const order = bundle?.target?.options?.mediaPositions;
+  if (!Array.isArray(order)) return bundle;
+  const byPosition = new Map<number, any>((bundle.media ?? []).map((m: any) => [Number(m.position), m]));
+  const media: any[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const found = byPosition.get(Number(order[i]));
+    if (found) media.push({ ...found, position: i });
+  }
+  return { ...bundle, media };
+}
+
 async function handlePublishTarget(job: Job): Promise<void> {
   const targetId = String(job.payload?.post_target_id ?? '');
   if (!targetId) throw new Error(`job ${job.id}: missing post_target_id`);
   debug(`publish_target ${targetId} (job ${job.id})`);
-  const bundle = await getPublishBundle(targetId);
-  if (!bundle) throw new Error(`target ${targetId} not found, nothing to publish`);
+  const rawBundle = await getPublishBundle(targetId);
+  if (!rawBundle) throw new Error(`target ${targetId} not found, nothing to publish`);
+  const bundle = targetMediaBundle(rawBundle);
   const status = String(bundle?.target?.status ?? '');
   // Terminal states never re-fire: sent = idempotent success (cron only
   // enqueues 'queued', so reaching here sent means a retry after success).
@@ -106,6 +132,17 @@ async function handlePublishTarget(job: Job): Promise<void> {
   // if this channel's window is full, park the job (no attempt burned) until
   // the oldest send ages out, so the post is delayed, never lost or throttled.
   if (channelId) {
+    // Channel-switch beta: a parked account keeps its tokens but cannot post.
+    // Keep the target queued and revisit later instead of publishing to it.
+    const chRows = await rest<{ status?: string }[]>(
+      `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}&select=status`,
+    ).catch(() => null);
+    if (chRows?.[0]?.status === 'inactive') {
+      const runAt = new Date(Date.now() + 5 * 60_000).toISOString();
+      info(`target ${targetId} deferred, channel is inactive (job ${job.id})`);
+      await deferJob(job.id, runAt);
+      return;
+    }
     const remaining = await channelDailyRemaining(channelId, provider);
     if (remaining <= 0) {
       const nextSlot = await channelDailyNextSlot(channelId);
@@ -116,12 +153,24 @@ async function handlePublishTarget(job: Job): Promise<void> {
       await deferJob(job.id, runAt);
       return;
     }
+    // Rolling 25 posts per hour per channel, reserved atomically in Postgres
+    // so parallel workers cannot exceed it. Over the cap is held, not failed.
+    const slot = await claimPublishSlot(targetId);
+    if (!slot?.allowed) {
+      const resetAt = slot?.reset_at ? new Date(slot.reset_at).getTime() : Number.NaN;
+      const runAt = Number.isFinite(resetAt) && resetAt > Date.now()
+        ? new Date(resetAt).toISOString()
+        : new Date(Date.now() + 60_000).toISOString();
+      info(`target ${targetId} deferred, ${provider} hourly window full (job ${job.id}, run_at ${runAt})`);
+      await deferJob(job.id, runAt);
+      return;
+    }
   }
 
   try {
     // Publish-time ruleset: this target's provider must be able to take the
-    // attached media (≤1 GB video everywhere but YouTube; YouTube ≤10 GB and
-    // ≤4 h; images ≤10 MB). A broken rule fails THIS target with a clear
+    // attached media (per-platform video caps in mediaLimits; YouTube ≤10 GB
+    // and ≤4 h; images ≤10 MB). A broken rule fails THIS target with a clear
     // reason, other targets on the post still publish.
     const media = (bundle?.media ?? []) as {
       kind: string;
@@ -134,112 +183,122 @@ async function handlePublishTarget(job: Job): Promise<void> {
         m.kind === 'image' ? storageHeadSize(MEDIA_BUCKET, m.storage_path) : Promise.resolve(null),
       );
     }
+    // Tagged people: the networks that only take `@handle` text get it in the
+    // caption here (X, Threads and Telegram link it; YouTube, TikTok,
+    // Pinterest and Facebook cannot tag through their APIs). The others
+    // resolve their own mention formats inside their publishers.
+    const textTags = textOnlyTags(provider, bundle);
+    const pub = textTags?.bundle ?? bundle;
+    const settle = async (remoteId: string, remoteUrl: string, tagResult?: TagResult): Promise<void> => {
+      await recordTagResult(targetId, bundle?.target?.options, tagResult ?? textTags?.result);
+      await markTargetSent(targetId, remoteId, remoteUrl);
+    };
     if (provider === 'bluesky') {
-      const uri = await publishBlueskyTarget(bundle);
+      const { uri, tagResult: bskyTags } = await publishBlueskyTarget(bundle);
       const did = String(bundle?.channel?.external_id ?? '');
-      await markTargetSent(targetId, uri, blueskyPostUrl(uri, did));
+      await settle(uri, blueskyPostUrl(uri, did), bskyTags);
       debug(`target ${targetId} sent → ${uri}`);
       return;
     }
     if (provider === 'threads') {
-      const { remoteId, remoteUrl } = await publishThreadsTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl } = await publishThreadsTarget(pub);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'x') {
-      const { tweetId, tweetUrl } = await publishXTarget(bundle);
-      await markTargetSent(targetId, tweetId, tweetUrl);
+      const { tweetId, tweetUrl } = await publishXTarget(pub);
+      await settle(tweetId, tweetUrl);
       debug(`target ${targetId} sent → ${tweetId}`);
       return;
     }
     if (provider === 'tiktok') {
-      const { publishId } = await publishTikTokTarget(bundle);
-      await markTargetSent(targetId, publishId, '');
+      const { publishId } = await publishTikTokTarget(pub);
+      await settle(publishId, '');
       debug(`target ${targetId} sent → ${publishId}`);
       return;
     }
     if (provider === 'youtube') {
-      const { videoId, videoUrl } = await publishYouTubeTarget(bundle);
-      await markTargetSent(targetId, videoId, videoUrl);
+      const { videoId, videoUrl } = await publishYouTubeTarget(pub);
+      await settle(videoId, videoUrl);
       debug(`target ${targetId} sent → ${videoId}`);
       return;
     }
     if (provider === 'facebook') {
-      const { remoteId, remoteUrl } = await publishFacebookTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl } = await publishFacebookTarget(pub);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'instagram') {
-      const { remoteId, remoteUrl } = await publishInstagramTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl, tagResult: ownTags } = await publishInstagramTarget(bundle);
+      await settle(remoteId, remoteUrl, ownTags);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'mastodon') {
-      const { remoteId, remoteUrl } = await publishMastodonTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl, tagResult: ownTags } = await publishMastodonTarget(bundle);
+      await settle(remoteId, remoteUrl, ownTags);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'linkedin') {
-      const { remoteId, remoteUrl } = await publishLinkedInTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl, tagResult: ownTags } = await publishLinkedInTarget(bundle);
+      await settle(remoteId, remoteUrl, ownTags);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'pinterest') {
-      const { remoteId, remoteUrl } = await publishPinterestTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl } = await publishPinterestTarget(pub);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'telegram') {
-      const { remoteId, remoteUrl } = await publishTelegramTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl } = await publishTelegramTarget(pub);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'discord') {
-      const { remoteId, remoteUrl } = await publishDiscordTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl, tagResult: ownTags } = await publishDiscordTarget(bundle);
+      await settle(remoteId, remoteUrl, ownTags);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'wordpress') {
       const { remoteId, remoteUrl } = await publishWordPressTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'devto') {
       const { remoteId, remoteUrl } = await publishDevtoTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'hashnode') {
       const { remoteId, remoteUrl } = await publishHashnodeTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'ghost') {
       const { remoteId, remoteUrl } = await publishGhostTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'vk') {
-      const { remoteId, remoteUrl } = await publishVkTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      const { remoteId, remoteUrl, tagResult: ownTags } = await publishVkTarget(bundle);
+      await settle(remoteId, remoteUrl, ownTags);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'gmb') {
       const { remoteId, remoteUrl } = await publishGmbTarget(bundle);
-      await markTargetSent(targetId, remoteId, remoteUrl);
+      await settle(remoteId, remoteUrl);
       debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
@@ -320,6 +379,14 @@ async function handleSnapshotAnalytics(job: Job): Promise<void> {
   else debug(`snapshot_analytics channel ${channelId}: ${updated} updated, ${failed} failed`);
 }
 
+/** Posts view refresh (p248): just the latest-posts read, no per-post stats. */
+async function handleSyncChannelPosts(job: Job): Promise<void> {
+  const channelId = String(job.payload?.channel_id ?? '');
+  if (!channelId) throw new Error(`job ${job.id}: missing channel_id`);
+  const own = await snapshotOwnPosts(channelId);
+  debug(`sync_channel_posts ${channelId}: ${own.skipped ?? `${own.saved} saved`} (job ${job.id})`);
+}
+
 async function handleSyncAvatars(job: Job): Promise<void> {
   const workspaceId = job.payload?.workspace_id ? String(job.payload.workspace_id) : undefined;
   debug(`sync_avatars workspace ${workspaceId ?? '(all)'} (job ${job.id})`);
@@ -355,7 +422,7 @@ async function handlePushUser(job: Job): Promise<void> {
   const kind = String(job.payload?.kind ?? '') as ResultKind;
   const postId = job.payload?.post_id ? String(job.payload.post_id) : '';
   const noteId = job.payload?.notification_id ? String(job.payload.notification_id) : '';
-  if (!userId || !['target_sent', 'target_failed', 'channel_expired', 'channel_expiring', 'ticket_reply'].includes(kind)) {
+  if (!userId || !['target_sent', 'target_failed', 'channel_expired', 'channel_expiring', 'ticket_reply', 'zap_waiting', 'zap_report'].includes(kind)) {
     throw new Error(`job ${job.id}: push_user needs user_id and a result kind`);
   }
   if (kind === 'target_sent') {
@@ -364,6 +431,16 @@ async function handlePushUser(job: Job): Promise<void> {
     );
     if (prof?.[0]?.notif_posts === false) {
       debug(`push_user ${kind} skipped: post alerts are off (job ${job.id})`);
+      return;
+    }
+  }
+  if (kind === 'zap_waiting') {
+    // Zap approvals ride on the comment and message alerts setting.
+    const prof = await rest<{ notif_comments: boolean }[]>(
+      `/rest/v1/profiles?select=notif_comments&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    );
+    if (prof?.[0]?.notif_comments === false) {
+      debug(`push_user ${kind} skipped: comment alerts are off (job ${job.id})`);
       return;
     }
   }
@@ -384,7 +461,61 @@ async function handlePushUser(job: Job): Promise<void> {
   debug(`push_user ${kind}: ${r.sent}/${r.devices} devices (job ${job.id})`);
 }
 
+async function handleCleanupPaygPost(job: Job): Promise<void> {
+  const postId = String(job.payload?.post_id ?? '');
+  if (!postId) throw new Error(`job ${job.id}: missing post_id`);
+  const mediaRows = await rest<{ media_id: string }[]>(
+    `/rest/v1/post_media?post_id=eq.${encodeURIComponent(postId)}&select=media_id`,
+  );
+  await rest(`/rest/v1/posts?id=eq.${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ title: '', body: '' }),
+  });
+  await rest(`/rest/v1/post_targets?post_id=eq.${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ caption: '' }),
+  });
+  if (mediaRows?.length) {
+    await rest('/rest/v1/job_queue?on_conflict=idempotency_key', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify(mediaRows.map((m) => ({
+        kind: 'cleanup_media',
+        payload: { media_id: m.media_id },
+        run_at: new Date().toISOString(),
+        idempotency_key: `cleanup_media:${m.media_id}`,
+      }))),
+    });
+  }
+  debug(`cleanup_payg_post ${postId}: content scrubbed, media cleanup queued`);
+}
+
 async function handleCleanupMedia(job: Job): Promise<void> {
+  const tempId = String(job.payload?.api_temp_media_id ?? '');
+  if (tempId) {
+    const rows = await rest<{ id: string; storage_path: string }[]>(
+      `/rest/v1/api_temp_media?id=eq.${encodeURIComponent(tempId)}&select=id,storage_path`,
+    );
+    const row = rows?.[0];
+    if (row?.storage_path) {
+      // A post can reuse the temp object directly as a permanent media_assets
+      // row (PAYG posts). Keep the object in that case; only clear the temp row.
+      const linked = await rest<{ id: string }[]>(
+        `/rest/v1/media_assets?storage_path=eq.${encodeURIComponent(row.storage_path)}&select=id&limit=1`,
+      );
+      if (linked?.length) {
+        await rest<unknown>(`/rest/v1/api_temp_media?id=eq.${encodeURIComponent(tempId)}`, { method: 'DELETE' });
+        debug(`cleanup_media temp ${tempId}: object kept for media asset ${linked[0].id}`);
+        return;
+      }
+      await storageRemove(MEDIA_BUCKET, row.storage_path);
+      await rest<unknown>(`/rest/v1/api_temp_media?id=eq.${encodeURIComponent(tempId)}`, { method: 'DELETE' });
+    }
+    debug(`cleanup_media temp ${tempId} deleted`);
+    return;
+  }
   const mediaId = String(job.payload?.media_id ?? '');
   if (!mediaId) throw new Error(`job ${job.id}: missing media_id`);
   debug(`cleanup_media ${mediaId} (job ${job.id})`);
@@ -486,18 +617,33 @@ export async function dispatch(job: Job): Promise<void> {
     case 'meta_subscribe': return handleMetaSubscribe(job);
     case 'snapshot_analytics': return tracked(job, handleSnapshotAnalytics);
     case 'cleanup_media': return handleCleanupMedia(job);
+    case 'cleanup_payg_post': return handleCleanupPaygPost(job);
+    case 'deliver_webhook': return handleDeliverWebhook(job);
     case 'send_invite': return handleSendInvite(job);
     case 'sync_avatars': return handleSyncAvatars(job);
     case 'send_push': return handleSendPush(job);
     case 'delete_post_target': return handleDeletePostTarget(job);
+    case 'delete_channel_post': return handleDeleteChannelPost(job);
+    case 'sync_channel_posts': return tracked(job, handleSyncChannelPosts);
     case 'sync_inbox': return tracked(job, handleSyncInbox);
-    case 'sync_comments': return tracked(job, handleSyncComments);
+    case 'sync_comments':
+      return tracked(job, async (j) => {
+        await handleSyncComments(j);
+        // Mentions ride along with the comments sweep (p251), at most hourly.
+        const ch = String(j.payload?.channel_id ?? '');
+        if (ch) await sweepMentions(ch, j.payload?.on_demand === true).catch((e) => warn(`mentions: ${String(e?.message ?? e)}`));
+      });
+    case 'sync_mentions': return tracked(job, handleSyncMentions);
     case 'send_message': return handleSendMessage(job);
     case 'reply_comment': return handleReplyComment(job);
+    case 'send_private_reply': return handleSendPrivateReply(job);
+    case 'start_conversation': return handleStartConversation(job);
     case 'moderate_comment': return handleModerateComment(job);
     case 'auto_reply': return handleAutoReply(job);
     case 'push_user': return handlePushUser(job);
     case 'learn_bank': return handleLearnBank(job);
+    case 'zap_daily': return handleZapDaily(job);
+    case 'zap_report': return handleZapReport(job);
     default: throw new Error(`unknown job kind '${String((job as any)?.kind)}' (job ${job.id})`);
   }
 }

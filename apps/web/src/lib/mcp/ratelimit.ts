@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 
 /**
- * Per-token rate limiting (in-process; serverless-safe enough for one region
- *, counts reset per isolate, which errs on the generous side rather than
- * blocking legitimate agents). Window: 60s. Writes are capped tighter than
- * reads. The counters are keyed by keyId only, never by content.
+ * Shared per-workspace tool operation limiter (in-process second layer;
+ * resets per isolate, so it errs generous rather than blocking legitimate
+ * agents). Window: 60s. Writes are capped tighter than reads. The counters
+ * are keyed by workspace id only, never by content. The durable request and
+ * social-action limits live in Postgres.
  */
 
 const WINDOW_MS = 60_000;
@@ -19,8 +20,8 @@ function prune(now: number) {
   }
 }
 
-export function mcpRate(_admin: unknown, keyId: string) {
-  const idHash = createHash('sha256').update(keyId).digest('hex').slice(0, 16);
+export function mcpRate(_admin: unknown, workspaceId: string) {
+  const idHash = createHash('sha256').update(workspaceId).digest('hex').slice(0, 16);
   return {
     take(tool: string, kind: 'read' | 'write'): { allowed: boolean; retryAfterSeconds: number } {
       const now = Date.now();

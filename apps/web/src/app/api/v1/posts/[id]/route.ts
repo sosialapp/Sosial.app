@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
+import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { deletePostAction, getPostDetail, updatePostAction, type UpdateInput } from '@/lib/postActions';
 import { actionResponse, badRequest, isPostId, needAnyScope, notFound, readJson, readTimezone } from '../shared';
+import { meterPaygCall } from '@/lib/apiPaygMeter';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,11 +12,14 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(req: Request, { params }: Ctx) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
+  if (ctx.rateLimited) return ctx.rateLimited;
   const denied = needAnyScope(ctx, ['posts:read', 'posts:write']);
   if (denied) return denied;
   const { id } = await params;
   if (!isPostId(id)) return notFound();
-  return actionResponse(await getPostDetail(supabaseAdmin(), ctx.workspaceId, id));
+  return meterPaygCall(req, ctx, 'read', async () =>
+    actionResponse(await getPostDetail(supabaseAdmin(), ctx.workspaceId, id)),
+  );
 }
 
 /**
@@ -25,6 +29,7 @@ export async function GET(req: Request, { params }: Ctx) {
 export async function PATCH(req: Request, { params }: Ctx) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
+  if (ctx.rateLimited) return ctx.rateLimited;
   const denied = needAnyScope(ctx, ['posts:write']);
   if (denied) return denied;
   const { id } = await params;
@@ -54,7 +59,16 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (input.content === undefined && input.title === undefined && input.scheduled_at === undefined) {
     return badRequest('Send at least one of `text`, `title` or `scheduled_at`.');
   }
-  return actionResponse(await updatePostAction(supabaseAdmin(), ctx.workspaceId, id, input));
+  if (ctx.postingMode !== 'auto') {
+    const { data: p } = await supabaseAdmin().from('posts').select('status').eq('id', id).eq('workspace_id', ctx.workspaceId).maybeSingle();
+    if (input.scheduled_at !== undefined || (p as { status?: string } | null)?.status !== 'draft') {
+      const held = postingModeBlock(ctx, 'change a post that is scheduled or going out');
+      if (held) return held;
+    }
+  }
+  return meterPaygCall(req, ctx, 'profile_write', async () =>
+    actionResponse(await updatePostAction(supabaseAdmin(), ctx.workspaceId, id, input)),
+  );
 }
 
 /**
@@ -65,27 +79,30 @@ export async function PATCH(req: Request, { params }: Ctx) {
 export async function DELETE(req: Request, { params }: Ctx) {
   const ctx = await verifyApiKey(req);
   if (!ctx) return unauthorized();
+  if (ctx.rateLimited) return ctx.rateLimited;
   const denied = needAnyScope(ctx, ['posts:write', 'posts:delete']);
   if (denied) return denied;
   const { id } = await params;
   if (!isPostId(id)) return notFound();
 
-  const admin = supabaseAdmin();
-  if (!ctx.scopes.includes('posts:delete')) {
-    const { data } = await admin
-      .from('posts')
-      .select('status')
-      .eq('id', id)
-      .eq('workspace_id', ctx.workspaceId)
-      .maybeSingle();
-    const status = (data as { status: string } | null)?.status;
-    if (!status) return notFound();
-    if (status === 'sent' || status === 'partial') {
-      return Response.json(
-        { error: 'Deleting a published post needs the posts:delete permission.', code: 'insufficient_scope' },
-        { status: 403 },
-      );
+  return meterPaygCall(req, ctx, 'profile_write', async () => {
+    const admin = supabaseAdmin();
+    if (!ctx.scopes.includes('posts:delete')) {
+      const { data } = await admin
+        .from('posts')
+        .select('status')
+        .eq('id', id)
+        .eq('workspace_id', ctx.workspaceId)
+        .maybeSingle();
+      const status = (data as { status: string } | null)?.status;
+      if (!status) return notFound();
+      if (status === 'sent' || status === 'partial') {
+        return Response.json(
+          { error: 'Deleting a published post needs the posts:delete permission.', code: 'insufficient_scope' },
+          { status: 403 },
+        );
+      }
     }
-  }
-  return actionResponse(await deletePostAction(admin, ctx.workspaceId, id));
+    return actionResponse(await deletePostAction(admin, ctx.workspaceId, id));
+  });
 }

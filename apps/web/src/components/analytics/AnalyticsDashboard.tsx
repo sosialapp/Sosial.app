@@ -6,7 +6,7 @@ import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import { imageThumb, THUMB_WIDTHS } from '@/lib/media';
 import Link from 'next/link';
 import {
-  CalendarDays, Download, Eye, FileDown, FileText, Heart, Info, MessageCircle, Percent, Repeat2, Send, Users,
+  CalendarDays, Download, ExternalLink, Eye, FileDown, FileText, Heart, Info, MessageCircle, Percent, Repeat2, Send, Users,
 } from '@/components/icons';
 import StatusIcon from '@/components/StatusIcon';
 import type { DateRange } from 'react-day-picker';
@@ -133,6 +133,7 @@ export interface NativePostRow {
   provider: string;
   url: string | null;
   body: string | null;
+  thumbnail?: string | null;
   posted_at: string | null;
   likes: number;
   comments: number;
@@ -468,10 +469,21 @@ export default function AnalyticsDashboard({
   const weekdayCounts = countWeekdays(sentTimes(sent));
   const weekdayData = weekdayNames(locale).map((label, i) => ({ label, count: weekdayCounts[i] }));
 
-  const recent = [...sent]
-    .filter((p) => p.sent_at)
-    .sort((a, b) => +new Date(b.sent_at!) - +new Date(a.sent_at!))
+  // Recently sent mixes Sosial's posts with ones posted directly on the
+  // network (labelled), following the source filter above.
+  const recentItems: (
+    | { kind: 'sosial'; at: string; post: PostWithTargets }
+    | { kind: 'native'; at: string; row: NativePostRow }
+  )[] = [
+    ...sentInScope.filter((p) => p.sent_at).map((p) => ({ kind: 'sosial' as const, at: p.sent_at!, post: p })),
+    ...nativeScoped
+      // Nothing to show (a Threads repost has no text or picture of its own).
+      .filter((r) => r.posted_at && (r.body?.trim() || r.thumbnail))
+      .map((r) => ({ kind: 'native' as const, at: r.posted_at!, row: r })),
+  ]
+    .sort((a, b) => +new Date(b.at) - +new Date(a.at))
     .slice(0, 8);
+  const recent = recentItems.flatMap((it) => (it.kind === 'sosial' ? [it.post] : []));
 
   // Pictures for the Recently sent grid: fetched once for just these posts and
   // shared with the preview's cache, so opening one shows its media at once.
@@ -1216,14 +1228,78 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           </div>
         </CardHeader>
         <CardContent className="pt-0">
-          {recent.length === 0 ? (
+          {recentItems.length === 0 ? (
             <p className="text-sm text-muted">{t('anNoSends')}</p>
           ) : (
             // A grid of equal cards. The picture sits in a small fixed frame and is
             // shown whole (fitted, never cropped); the text, the networks it went to
             // and the date sit inside the card.
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {recent.map((p) => {
+              {recentItems.map((it) => {
+                if (it.kind === 'native') {
+                  const r = it.row;
+                  const net = providerMeta(r.provider).label;
+                  const inner = (
+                    <>
+                      {r.thumbnail ? (
+                        <span className="relative flex h-32 items-center justify-center overflow-hidden bg-paper-dim">
+                          <SafeImg src={r.thumbnail} alt="" loading="lazy" className="block max-h-full max-w-full object-contain" />
+                        </span>
+                      ) : null}
+                      <span className="flex flex-1 flex-col p-3">
+                        <span className="mb-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-muted">
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          {fill(t('directOn'), { p: net })}
+                        </span>
+                        {r.body ? (
+                          <span
+                            className={`block break-words text-ink ${
+                              r.thumbnail ? 'line-clamp-3 text-[13px] leading-snug' : 'line-clamp-[8] font-display text-[15px] leading-snug font-medium tracking-tight'
+                            }`}
+                          >
+                            {r.body}
+                          </span>
+                        ) : null}
+                        <span className="mt-auto flex items-center gap-2 pt-2.5 text-xs text-muted">
+                          <span title={net} className="flex shrink-0 rounded-full ring-2 ring-surface dark:outline dark:outline-1 dark:-outline-offset-1 dark:outline-white/25">
+                            <BrandIcon provider={r.provider as BrandProvider} className="block h-[18px] w-[18px]" />
+                          </span>
+                          <span className="tabular-nums">{fmtDate(r.posted_at, locale)}</span>
+                          {r.likes + r.comments > 0 ? (
+                            <span className="ml-auto flex items-center gap-2.5 tabular-nums">
+                              {r.likes > 0 ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <Heart className="h-3 w-3" aria-hidden="true" />
+                                  {full(r.likes)}
+                                </span>
+                              ) : null}
+                              {r.comments > 0 ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <MessageCircle className="h-3 w-3" aria-hidden="true" />
+                                  {full(r.comments)}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </>
+                  );
+                  const cls =
+                    'group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-line-soft bg-surface text-left transition hover:border-line';
+                  return (
+                    <li key={`native:${r.id}`}>
+                      {r.url ? (
+                        <a href={r.url} target="_blank" rel="noopener noreferrer" className={cls}>
+                          {inner}
+                        </a>
+                      ) : (
+                        <div className={cls}>{inner}</div>
+                      )}
+                    </li>
+                  );
+                }
+                const p = it.post;
                 const providers = [...new Set((p.post_targets ?? []).map((tg) => tg.provider))];
                 const agg = statsByPost.get(p.id);
                 const text = p.title || p.body || (requiresTitle(providers) ? t('untitled') : '');

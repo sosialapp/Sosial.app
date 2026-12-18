@@ -9,6 +9,8 @@
 import { readSecret } from './db';
 import { storageSign, storageDownload } from './rest';
 import { info } from './logger';
+import { planMentions } from './mentions';
+import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 
 const MAX_IMAGES = 4;
 const MAX_TEXT = 500;
@@ -111,9 +113,14 @@ async function postStatus(base: string, token: string, text: string, mediaIds: s
 }
 
 /** Full target publish. Returns the head status id + permalink. */
-export async function publishMastodonTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
-  const b = bundle as Bundle;
+export async function publishMastodonTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
+  let b = bundle as Bundle;
   const base = normalizeBase(b.channel.instance_url);
+  // Tagged people as `@user@instance` (a bare name lives on this instance);
+  // Mastodon links and notifies them itself.
+  const tags = tagsOf(b);
+  const plan = tags.length ? planMentions('mastodon', tags, { instanceHost: base }) : null;
+  if (plan) b = withMentionText(b, plan);
   if (!b.secrets.access_secret_id) throw new Error('Mastodon token missing, re-enable cloud publishing.');
   const token = await readSecret(b.secrets.access_secret_id);
   if (!token) throw new Error('Mastodon session expired, reconnect Mastodon in Connect.');
@@ -182,5 +189,5 @@ export async function publishMastodonTarget(bundle: Bundle): Promise<{ remoteId:
     const acct = String(vj?.acct ?? vj?.username ?? '').replace(/^@/, '').trim();
     if (v.ok && acct) remoteUrl = `${base}/@${encodeURIComponent(acct)}/${encodeURIComponent(remoteId)}`;
   } catch {}
-  return { remoteId, remoteUrl };
+  return { remoteId, remoteUrl, ...(plan ? { tagResult: tagResultOf(plan) } : {}) };
 }

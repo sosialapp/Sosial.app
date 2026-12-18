@@ -10,12 +10,25 @@ export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 /** Video upload ceiling, the YouTube limit, also the hard R2 object ceiling. */
 export const VIDEO_MAX_BYTES = 10 * 1024 * 1024 * 1024;
 
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
 /** YouTube: ≤10 GB AND ≤4 hours. */
-export const YOUTUBE_MAX_BYTES = 10 * 1024 * 1024 * 1024;
+export const YOUTUBE_MAX_BYTES = 10 * GB;
 export const YOUTUBE_MAX_DURATION_MS = 4 * 60 * 60 * 1000;
 
-/** Every other video platform: ≤1 GB. */
-export const VIDEO_PLATFORM_MAX_BYTES = 1 * 1024 * 1024 * 1024;
+/** Per-platform video ceilings (PAYG matches Zernio's published limits). */
+export const VIDEO_PLATFORM_MAX_BYTES: Record<string, number> = {
+  youtube: 10 * GB,
+  linkedin: 5 * GB,
+  facebook: 4 * GB,
+  tiktok: 4 * GB,
+  pinterest: 2 * GB,
+  threads: 1 * GB,
+  instagram: 300 * MB,
+  x: 512 * MB,
+};
+const DEFAULT_VIDEO_MAX_BYTES = 1 * GB;
 
 /** Providers that accept images. */
 export const IMAGE_PROVIDERS = [
@@ -101,13 +114,14 @@ export function targetWarnings(files: MediaFile[], providers: string[]): string[
     for (const f of files) {
       if (f.kind === 'video') {
         if (!VIDEO_PROVIDERS.includes(p as (typeof VIDEO_PROVIDERS)[number])) continue;
+        const cap = VIDEO_PLATFORM_MAX_BYTES[p] ?? DEFAULT_VIDEO_MAX_BYTES;
         if (p === 'youtube') {
-          if (f.size > YOUTUBE_MAX_BYTES) out.push(`${f.name} is over YouTube's 10 GB limit.`);
+          if (f.size > cap) out.push(`${f.name} is over YouTube's 10 GB limit.`);
           else if (f.durationMs && f.durationMs > YOUTUBE_MAX_DURATION_MS) {
             out.push(`${f.name} is longer than YouTube's 4-hour limit.`);
           }
-        } else if (f.size > VIDEO_PLATFORM_MAX_BYTES) {
-          out.push(`${f.name} is over 1 GB, too big for ${p}.`);
+        } else if (f.size > cap) {
+          out.push(`${f.name} is over ${formatBytes(cap)}, too big for ${p}.`);
         }
       }
     }
