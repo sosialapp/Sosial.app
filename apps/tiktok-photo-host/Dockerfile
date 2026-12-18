@@ -4,7 +4,7 @@
 #
 # Required env: BASE_URL, UPLOAD_KEY. Recommended: DATA_DIR=/data on a volume,
 # TTL_HOURS=24. Listens on PORT (default 3000).
-FROM node:20-slim
+FROM node:25-slim
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
