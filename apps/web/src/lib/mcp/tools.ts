@@ -671,7 +671,7 @@ export function createMcpTools(opts: {
       destructive: false,
       shape: {},
       summaryText:
-        'List connected channels (id, platform, display name, handle, status, can_post). Includes inbox-only channels such as TikTok Business, which cannot be posted to but can be used for comments, DMs, latest posts and analytics. Never tokens.',
+        'List connected channels (id, platform, display name, handle, status, can_post). can_post is false only for inbox-only channels, which still serve comments, DMs, latest posts and analytics. Never tokens.',
       run: async () => {
         const g = await guardTyped('get_channels', {}, { summary: () => 'List channels' });
         if (g.blocked) return g.blocked;

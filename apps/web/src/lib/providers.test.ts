@@ -24,9 +24,9 @@ describe('providerMeta', () => {
     expect(meta.color).toBe('#78716C');
   });
 
-  it('keeps TikTok Business out of publishing destinations', () => {
+  it('publishes to TikTok Business like any channel', () => {
     expect(providerMeta('tiktok_business').label).toBe('TikTok Business');
-    expect(isPublishableProvider('tiktok_business')).toBe(false);
+    expect(isPublishableProvider('tiktok_business')).toBe(true);
     expect(isPublishableProvider('tiktok')).toBe(true);
   });
 });

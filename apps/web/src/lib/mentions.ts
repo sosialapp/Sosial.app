@@ -64,7 +64,7 @@ export const MAX_TAGS = 20;
 const PHOTO = new Set(['instagram']);
 const LINK = new Set(['x', 'threads', 'telegram', 'mastodon', 'bluesky', 'vk', 'discord']);
 const ORG = new Set(['linkedin']);
-const PLAIN = new Set(['youtube', 'tiktok', 'pinterest', 'facebook']);
+const PLAIN = new Set(['youtube', 'tiktok', 'tiktok_business', 'pinterest', 'facebook']);
 
 /** The network-wide behaviour, used by the composer preview. */
 export function tagBehaviour(provider: string): TagBehaviour {

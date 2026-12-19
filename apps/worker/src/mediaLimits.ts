@@ -24,6 +24,7 @@ export const VIDEO_PLATFORM_MAX_BYTES: Record<string, number> = {
   linkedin: 5 * GB,
   facebook: 4 * GB,
   tiktok: 4 * GB,
+  tiktok_business: 4 * GB,
   pinterest: 2 * GB,
   threads: 1 * GB,
   instagram: 300 * MB,

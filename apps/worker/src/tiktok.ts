@@ -453,7 +453,7 @@ async function publishVideoFromUrl(token: string, url: string, title: string, tt
 }
 
 /** Upload one photo's bytes to the user's verified host (same contract as the app). */
-async function hostPhoto(host: string, buf: Buffer, mime: string, tag: string): Promise<string> {
+export async function hostPhoto(host: string, buf: Buffer, mime: string, tag: string): Promise<string> {
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(buf) as unknown as BlobPart], { type: mime }), 'sosial.jpg');
   const r = await fetch(host, { method: 'POST', body: form });

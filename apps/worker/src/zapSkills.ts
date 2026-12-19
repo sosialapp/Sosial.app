@@ -335,7 +335,7 @@ const NET = (provider: string, limit: number, needs: 'none' | 'media' = 'none', 
 export const POST_NETWORKS: Record<string, PostNetwork> = Object.fromEntries(
   [
     NET('facebook', 3000), NET('linkedin', 3000), NET('threads', 500), NET('bluesky', 300), NET('mastodon', 500),
-    NET('telegram', 1024), NET('vk', 3000, 'none', ['image']), NET('instagram', 2200, 'media'), NET('tiktok', 2200, 'media'),
+    NET('telegram', 1024), NET('vk', 3000, 'none', ['image']), NET('instagram', 2200, 'media'), NET('tiktok', 2200, 'media'), NET('tiktok_business', 2200, 'media'),
   ].map((n) => [n.provider, n]),
 );
 

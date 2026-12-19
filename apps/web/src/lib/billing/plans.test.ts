@@ -175,11 +175,11 @@ describe('canonical pricing', () => {
     expect(canConnectProvider('ultimate', 'x')).toBe(true);
   });
 
-  it('gates TikTok Business to the Ultimate plan only', () => {
-    expect(canConnectProvider('free', 'tiktok_business')).toBe(false);
-    expect(canConnectProvider('solo', 'tiktok_business')).toBe(false);
-    expect(canConnectProvider('team', 'tiktok_business')).toBe(false);
-    expect(canConnectProvider('business', 'tiktok_business')).toBe(false);
+  it('lets every plan connect TikTok Business', () => {
+    expect(canConnectProvider('free', 'tiktok_business')).toBe(true);
+    expect(canConnectProvider('solo', 'tiktok_business')).toBe(true);
+    expect(canConnectProvider('team', 'tiktok_business')).toBe(true);
+    expect(canConnectProvider('business', 'tiktok_business')).toBe(true);
     expect(canConnectProvider('ultimate', 'tiktok_business')).toBe(true);
   });
 });

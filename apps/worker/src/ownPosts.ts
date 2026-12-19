@@ -683,7 +683,7 @@ async function snapshotOwnPostsInner(
     const prev = c.provider === 'threads' || c.provider === 'pinterest' ? await prevRows(c.id) : new Map<string, PrevRow>();
     const [posts, targets, own] = await Promise.all([read(c, t, prev), sosialTargets(c.id), ownRepliesByPost(c)]);
     if (!posts.length) return { saved: 0, skipped: 'no posts', fresh };
-    const byTime = c.provider === 'tiktok' ? await pairByTime(c.id, posts, targets) : new Map<string, SosialTarget>();
+    const byTime = c.provider === 'tiktok' || c.provider === 'tiktok_business' ? await pairByTime(c.id, posts, targets) : new Map<string, SosialTarget>();
 
     const now = new Date().toISOString();
     const rows = posts.map((p) => {

@@ -297,8 +297,9 @@ export function limitsFor(plan: PlanKey): PlanLimits {
  *  working; only new connects are gated. */
 export const PAID_ONLY_PROVIDERS: string[] = ['x'];
 
-/** Providers limited to the lifetime Ultimate plan (TikTok Business API). */
-export const ULTIMATE_ONLY_PROVIDERS: string[] = ['tiktok_business'];
+/** Providers limited to the lifetime Ultimate plan. None today: TikTok Business
+ *  opened to every plan on 2026-12-19 once it could post. */
+export const ULTIMATE_ONLY_PROVIDERS: string[] = [];
 
 /** Whether a plan may start a new connection to a provider. */
 export function canConnectProvider(plan: PlanKey, provider: string): boolean {

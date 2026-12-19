@@ -17,7 +17,7 @@ export interface ProviderInfo {
 export const PROVIDER_META: Record<ProviderKey, ProviderInfo> = {
   instagram: { label: 'Instagram', color: '#E1306C', glyph: 'IG', limit: 2200, kind: 'visual' },
   tiktok: { label: 'TikTok', color: '#111111', glyph: 'TT', limit: 2200, kind: 'video' },
-  tiktok_business: { label: 'TikTok Business', color: '#111111', glyph: 'TB', limit: 2200, kind: 'video', inboxOnly: true },
+  tiktok_business: { label: 'TikTok Business', color: '#111111', glyph: 'TB', limit: 2200, kind: 'video' },
   x: { label: 'X', color: '#000000', glyph: 'X', limit: 280, kind: 'social' },
   facebook: { label: 'Facebook', color: '#1877F2', glyph: 'f', limit: 63206, kind: 'social' },
   youtube: { label: 'YouTube', color: '#FF0000', glyph: 'YT', limit: 5000, kind: 'video' },
@@ -83,6 +83,10 @@ export const POST_TYPE_OPTIONS: Partial<Record<ProviderKey, { id: string; label:
     { id: 'ghost', label: 'Ghost post' },
   ],
   tiktok: [
+    { id: 'video', label: 'Video' },
+    { id: 'photo', label: 'Photo' },
+  ],
+  tiktok_business: [
     { id: 'video', label: 'Video' },
     { id: 'photo', label: 'Photo' },
   ],

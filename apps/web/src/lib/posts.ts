@@ -195,7 +195,7 @@ export async function fetchLiveChannels(sb: SupabaseClient, workspaceId: string)
 }
 
 /** Channels that refuse text-only posts (mobile mediaBlock parity). */
-const MEDIA_PROVIDERS = ['tiktok', 'instagram', 'pinterest', 'youtube'];
+const MEDIA_PROVIDERS = ['tiktok', 'tiktok_business', 'instagram', 'pinterest', 'youtube'];
 
 /**
  * Text-only posts can't go to media channels, YouTube additionally needs
@@ -383,7 +383,7 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
   if (mode === 'schedule' && args.leadCheck !== false) assertQueueLeadTime(scheduledIso);
   assertTikTokAudience(mode, channels, args.targetOptions, args.perChannel);
   if (channels.some((c) => !isPublishableProvider(c.provider))) {
-    throw new Error('TikTok Business is for comments, messages and analytics only. Pick normal TikTok to publish.');
+    throw new Error('One of the picked channels cannot be published to.');
   }
 
   // Validate reused ids before creating the replacement post, so a bad id

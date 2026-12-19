@@ -71,7 +71,7 @@ export function tagResultOf(plan: MentionPlan, resolved?: Set<string>): TagResul
  * Pinterest and Facebook cannot tag through their APIs. The dispatcher
  * applies these before the publisher runs.
  */
-export const TEXT_ONLY_TAG_PROVIDERS = new Set(['x', 'threads', 'telegram', 'youtube', 'tiktok', 'pinterest', 'facebook']);
+export const TEXT_ONLY_TAG_PROVIDERS = new Set(['x', 'threads', 'telegram', 'youtube', 'tiktok', 'tiktok_business', 'pinterest', 'facebook']);
 
 /** Apply text-only tags for `provider`; null when the target has none. */
 export function textOnlyTags<B extends TaggableBundle>(provider: string, b: B): { bundle: B; result: TagResult } | null {

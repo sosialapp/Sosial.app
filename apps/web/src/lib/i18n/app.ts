@@ -879,8 +879,8 @@ const en: Record<string, string> = {
   cnConnectLabel: 'Connect {label}',
   cnSwitchNote: 'The browser sends whichever {label} account is signed in there, switch the login on {label} first to add a different one. A login page instead of permissions just means signing in there once; after that Connect goes straight through.',
   cnTikTokNote: ' TikTok always shows the consent page, so you can see exactly which account you are authorizing.',
-  cnSubTikTokBusiness: 'Comments, DMs and analytics on Ultimate',
-  cnTikTokBusinessNote: ' TikTok Business handles comments, DMs and analytics. Keep normal TikTok connected for publishing.',
+  cnSubTikTokBusiness: 'Videos, photos, comments and analytics',
+  cnTikTokBusinessNote: ' TikTok Business posts videos and photos, answers comments and shows analytics.',
   cnXPaywall: 'X needs a paid plan, its posting API is paywalled. Upgrade in Billing to connect it.',
   // TeamManager
   tmTeamH1: 'Team',

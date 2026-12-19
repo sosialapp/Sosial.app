@@ -25,6 +25,7 @@ describe('compat profiles', () => {
       'telegram',
       'threads',
       'tiktok',
+      'tiktok_business',
       'vk',
       'wordpress',
       'x',

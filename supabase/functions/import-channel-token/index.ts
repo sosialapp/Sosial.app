@@ -190,20 +190,8 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     }
   }
 
-  // TikTok Business API is bundled with the Ultimate lifetime plan only.
-  if (provider === "tiktok_business") {
-    const { data: existing } = await admin
-      .from("connected_channels")
-      .select("id")
-      .eq("workspace_id", workspace_id)
-      .eq("provider", "tiktok_business")
-      .eq("external_id", external_id)
-      .in("status", ["connected", "inactive"])
-      .limit(1);
-    if ((!existing || existing.length === 0) && activePlan !== "ultimate") {
-      return bad("TikTok Business is available on the Ultimate plan only.", 402);
-    }
-  }
+  // TikTok Business is open to every plan (it posts since 2026-12-19); the
+  // channel cap below still applies.
 
   // Channel cap: channel_pool resolves the plan limit, the free channel-switch
   // beta and any active Custom limits override through channel_total_limit.

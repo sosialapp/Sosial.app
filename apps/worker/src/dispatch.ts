@@ -26,6 +26,7 @@ import { publishThreadsTarget } from './threads';
 import { publishXTarget } from './x';
 import { publishYouTubeTarget } from './youtube';
 import { publishTikTokTarget } from './tiktok';
+import { publishTikTokBusinessTarget } from './tiktokBusinessPublish';
 import { publishFacebookTarget, publishInstagramTarget } from './meta';
 import { publishMastodonTarget } from './mastodon';
 import { publishLinkedInTarget } from './linkedin';
@@ -216,6 +217,12 @@ async function handlePublishTarget(job: Job): Promise<void> {
       const { publishId } = await publishTikTokTarget(pub);
       await settle(publishId, '');
       debug(`target ${targetId} sent → ${publishId}`);
+      return;
+    }
+    if (provider === 'tiktok_business') {
+      const { remoteId, remoteUrl } = await publishTikTokBusinessTarget(pub);
+      await settle(remoteId, remoteUrl);
+      debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'youtube') {

@@ -33,7 +33,7 @@ function logSetup(kind: SetupKind, workspaceId: string, detail: string | null) {
 export default function StartPicker({ plan, copy, workspaceId }: { plan: PlanKey; copy: Copy; workspaceId: string }) {
   const router = useRouter();
   const [picked, setPicked] = useState<ProviderId[]>([]);
-  const providers = ORDER.filter((p) => !COMING_SOON.includes(p) && p !== 'tiktok_business');
+  const providers = ORDER.filter((p) => !COMING_SOON.includes(p));
 
   const toggle = (p: ProviderId) =>
     setPicked((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));

@@ -62,6 +62,14 @@ export const CAPABILITIES: Record<string, CapabilityProfile> = {
     boardRequired: false, titleRequired: false,
     limits: { text: 2200 },
   },
+  tiktok_business: {
+    label: 'TikTok Business',
+    supports: { text: true, image: true, video: true, carousel: false, document: false, poll: false, link: false },
+    thread: false, replyChain: false, article: false,
+    requiresMedia: true, requiresVideo: false,
+    boardRequired: false, titleRequired: false,
+    limits: { text: 2200 },
+  },
   youtube: {
     label: 'YouTube',
     supports: { text: true, image: false, video: true, carousel: false, document: false, poll: false, link: true },
