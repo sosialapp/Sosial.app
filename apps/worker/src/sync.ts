@@ -819,6 +819,9 @@ export async function handleSyncComments(job: Job): Promise<void> {
   for (const t of targets ?? []) {
     const id = String(t.remote_id ?? '');
     if (!id || deletedRemoteIds.has(id)) continue;
+    // A TikTok publish id alone (p_pub_url~…, v_pub_url~…) means TikTok gave the
+    // post no public id (private posts): there is no thread to read.
+    if (isTikTokPublishIdOnly(id)) continue;
     remoteIds.add(id);
     if (t.sent_at) postedAt.set(id, t.sent_at);
   }
@@ -1335,4 +1338,9 @@ export async function handleSyncMentions(job: Job): Promise<void> {
   const channelId = String(job.payload?.channel_id ?? '');
   if (!channelId) throw new Error(`job ${job.id}: sync_mentions needs channel_id`);
   await sweepMentions(channelId, job.payload?.on_demand === true);
+}
+
+/** TikTok returns only a publish id (no video id) for posts that are not public. */
+export function isTikTokPublishIdOnly(id: string): boolean {
+  return /^[a-z]_pub_[a-z]+~/i.test(id) && !id.includes(',');
 }

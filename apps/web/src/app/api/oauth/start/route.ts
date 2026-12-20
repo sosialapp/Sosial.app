@@ -51,6 +51,13 @@ export async function GET(req: Request) {
   const denied = await channelManageError(sb, workspaceId);
   if (denied) return refuse(denied);
 
+  // Second step of a TikTok connect: the same account's regular TikTok login,
+  // kept with the TikTok (Business) channel for photo posts. Not a channel of
+  // its own, so plan and channel caps don't apply.
+  const photoForRaw = provider === 'tiktok' ? url.searchParams.get('photo_for') : null;
+  const photoFor = photoForRaw && /^[0-9a-f-]{36}$/i.test(photoForRaw) ? photoForRaw : null;
+  if (!photoFor) {
+
   // Channel cap, enforced server-side for every plan (never trust the UI).
   // Reconnecting an already-connected provider is always allowed.
   const entitlement = await getEntitlement(workspaceId);
@@ -120,10 +127,13 @@ export async function GET(req: Request) {
     }
   }
 
+  }
+
   const flow: FlowState = {
     provider,
     workspace_id: workspaceId,
     nonce: randomBytes(16).toString('base64url'),
+    ...(photoFor ? { photoFor } : {}),
   };
   // Consent in its own tab: the callback hands the result to the opener and
   // closes that tab. Plain same-tab links omit it and keep the redirect.

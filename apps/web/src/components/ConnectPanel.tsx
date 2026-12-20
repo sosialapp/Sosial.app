@@ -15,6 +15,7 @@ import PinBoardPicker from './PinBoardPicker';
 import LiPagePicker from './LiPagePicker';
 import TikTokDefaultsPanel from './TikTokDefaults';
 import { OAUTH_PROVIDERS, oauthLabel, type OAuthProvider } from '@/lib/oauth';
+import { photoLoginUrl } from '@/lib/ttPhotoLogin';
 import { canConnectProvider, type PlanKey } from '@/lib/billing/plans';
 import type { ConnectedChannel } from '@/lib/types';
 import { useMessages, useT } from '@/lib/i18n/client';
@@ -1732,7 +1733,19 @@ export default function ConnectPanel({
 
                   {p === 'tiktok' && hasAny
                     ? list.map((c) => (
-                        <TikTokDefaultsPanel key={c.id} workspaceId={workspaceId} channel={c} canManage={canManage} />
+                        <div key={c.id}>
+                          {/* TikTok's Business API refuses photo posts: they go
+                              out with the account's regular TikTok login. */}
+                          {c.provider === 'tiktok_business' && c.metadata?.ttPhotoLogin !== true && canManage ? (
+                            <p className="mb-1 rounded-xl bg-paper px-3 py-2 text-[11px] leading-relaxed text-muted">
+                              {fill(t('cnTtPhotoStep'), { who: accountName(c) })}{' '}
+                              <a href={photoLoginUrl(c) + '&popup=1'} target="_blank" rel="noopener" className="font-bold text-accent-ink">
+                                {t('cnTtPhotoStepGo')}
+                              </a>
+                            </p>
+                          ) : null}
+                          <TikTokDefaultsPanel workspaceId={workspaceId} channel={c} canManage={canManage} />
+                        </div>
                       ))
                     : null}
 

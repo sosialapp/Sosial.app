@@ -10,7 +10,8 @@
  * post_info.is_branded_content (checked live against the API on 2026-12-19).
  */
 import { businessRequest, BusinessApiError, businessScopesOf, ensureToken } from './tiktokBusiness';
-import { hostPhoto, optionsOf } from './tiktok';
+import { hostPhoto, optionsOf, publishTikTokTarget, publishWith } from './tiktok';
+import { needsPhotoLogin, photoLoginToken, pickPhotoChannel, type PhotoCandidate } from './tiktokPhotoLogin';
 import { storageDownload, storageHeadSize, storageSign } from './rest';
 import { pullUrl } from './mediaPull';
 import { env } from './env';
@@ -28,7 +29,7 @@ export const BUSINESS_PRIVACY = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 
 
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: any; status: string };
-  post: { id: string; title: string; body: string };
+  post: { id: string; title: string; body: string; workspace_id?: string };
   media: {
     storage_path: string;
     kind: string;
@@ -196,6 +197,10 @@ export async function publishTikTokBusinessTarget(bundle: Bundle): Promise<{ rem
   if (videos.length && images.length) throw new Error('TikTok can’t mix photos and video, send one or the other.');
   if (!videos.length && !images.length) throw new Error('TikTok needs a photo or video, text-only is not allowed by their API.');
 
+  // Photos go out through the same account's original TikTok login (see
+  // tiktokPhotoLogin.ts); TikTok's Business photo publish refuses them all.
+  if (images.length) return publishPhotosViaLogin(b);
+
   const token = await ensureToken(b);
   const username = String(b.channel.metadata?.username ?? '').trim();
   try {
@@ -259,4 +264,38 @@ export async function publishTikTokBusinessTarget(bundle: Bundle): Promise<{ rem
   } catch (e) {
     throw friendly(e);
   }
+}
+
+/** Publish a Business account's photo post with its original TikTok login. */
+async function publishPhotosViaLogin(b: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
+  const { rest } = await import('./db.js');
+  const handle = String(b.channel.metadata?.username ?? '').trim();
+  // The login kept with the channel itself (connect flow, p310) comes first.
+  const own = await photoLoginToken(b.channel.id);
+  if (own) {
+    info(`tiktok_business target ${b.target.id}: PHOTOS via the channel's TikTok login`);
+    const { publishId } = await publishWith({ ...b, target: { ...b.target, provider: 'tiktok' } } as any, own);
+    return { remoteId: publishId, remoteUrl: '' };
+  }
+  const ws = String(b.post.workspace_id ?? '');
+  if (!ws) throw new Error(needsPhotoLogin(handle));
+  const originals = await rest<PhotoCandidate[]>(
+    `/rest/v1/connected_channels?workspace_id=eq.${encodeURIComponent(ws)}&provider=eq.tiktok&status=eq.connected&select=id,display_name,metadata`,
+  );
+  const pick = pickPhotoChannel(b.channel.metadata, originals ?? []);
+  if (!pick) throw new Error(needsPhotoLogin(handle));
+  const rows = await rest<any[]>(
+    `/rest/v1/connected_channels?id=eq.${pick.id}&select=id,external_id,instance_url,metadata,oauth_app_id,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)`,
+  );
+  const ch = rows?.[0];
+  const tok = Array.isArray(ch?.channel_tokens) ? ch.channel_tokens[0] : ch?.channel_tokens;
+  if (!ch || !tok) throw new Error(needsPhotoLogin(handle));
+  info(`tiktok_business target ${b.target.id}: PHOTOS via TikTok login ${pick.id}`);
+  const { publishId } = await publishTikTokTarget({
+    ...b,
+    target: { ...b.target, provider: 'tiktok' },
+    channel: { id: ch.id, external_id: ch.external_id, instance_url: ch.instance_url, metadata: ch.metadata, oauth_app_id: ch.oauth_app_id },
+    secrets: { access_secret_id: tok.access_token_secret_id, refresh_secret_id: tok.refresh_token_secret_id, expires_at: tok.expires_at },
+  } as any);
+  return { remoteId: publishId, remoteUrl: '' };
 }

@@ -212,7 +212,7 @@ async function patchExpiry(channelId: string, expiresAt: Date, refreshExpiresAt?
 }
 
 /** TikTok client key/secret: BYO app when the channel has one, else Sosial's. */
-async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ key: string; secret: string }> {
+export async function clientCreds(channel: { oauth_app_id?: string | null }): Promise<{ key: string; secret: string }> {
   const byo = await byoOAuthApp(channel.oauth_app_id);
   if (byo) return { key: byo.id, secret: byo.secret };
   const key = env('TT_CLIENT_KEY') || env('TIKTOK_CLIENT_KEY');
@@ -561,7 +561,9 @@ export async function publishTikTokTarget(bundle: Bundle): Promise<{ publishId: 
   }
 }
 
-async function publishWith(b: Bundle, token: string): Promise<{ publishId: string }> {
+/** Publish with a token the caller already holds (TikTok Business photos use
+ *  the account's regular TikTok login, see tiktokPhotoLogin.ts). */
+export async function publishWith(b: Bundle, token: string): Promise<{ publishId: string }> {
   const tt = optionsOf(b.target.options, b.channel.metadata?.ttDefaults);
   const creator = await creatorInfo(token);
   if (!tt.privacy) {

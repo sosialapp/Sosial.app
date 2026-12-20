@@ -5,6 +5,18 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
+## Unreleased
+
+### Fixed
+
+- **TikTok Business photo posts.** TikTok's Business API refuses photo
+  posts, so a TikTok Business account now also keeps the same account's
+  regular TikTok login, used only for photos. When TikTok (`TT_CLIENT_KEY`)
+  is set up too, connecting TikTok Business goes straight on to that second
+  approval; existing accounts get an "Approve now" link on Channels. Sosial
+  checks both logins are the same account. Run `selfhost/setup.sh` to apply
+  the new migration and install the `tiktok-photo-login` function.
+
 ## v2026.12.19
 
 ### New

@@ -13,6 +13,7 @@ import SendIcon from '@/components/SendIcon';
 import dynamic from 'next/dynamic';
 import MediaSourcesDialog from '@/components/MediaSourcesDialog';
 import PinBoardPicker from '@/components/PinBoardPicker';
+import { missingPhotoLogin, photoLoginUrl } from '@/lib/ttPhotoLogin';
 import TikTokOptions, { EMPTY_TIKTOK_CHOICE, OptRow, type TikTokChoice } from '@/components/TikTokOptions';
 import CoverOptions, { coverTargetOptions, type WebCovers } from '@/components/CoverOptions';
 import { GitBranch, Plus, WandSparkles } from '@/components/icons';
@@ -539,10 +540,16 @@ export default function CreatePost({
   });
   /** Why Post/Schedule is disabled for TikTok, shown on hover and under the
    *  button (the guidelines want the publish button itself to refuse). */
+  /** TikTok Business photo posts go out through the account's original
+   *  TikTok login (TikTok's Business API refuses photos); these lack one. */
+  const ttNoPhotoLogin = missingPhotoLogin(chosenTikTok, channels, segs[0]?.media.some((m) => m.kind === 'image') ?? false);
+  const ttPhotoMsg = ttNoPhotoLogin.length
+    ? `TikTok only takes photo posts through its regular login: connect TikTok once with ${ttNoPhotoLogin.map((c) => '@' + String(c.handle || c.display_name || '').replace(/^@+/, '')).join(', ')} (videos, comments and DMs stay on TikTok Business).`
+    : null;
   const ttHold =
     chosenTikTok.length === 0
       ? null
-      : ttBlock ??
+      : ttPhotoMsg ?? ttBlock ??
         (ttChoice.commercial && !ttChoice.brandOrganic && !ttChoice.brandContent
           ? t('ttCommercialNote')
           : ttChoice.brandContent && ttChoice.privacy === 'SELF_ONLY'
@@ -1187,6 +1194,16 @@ export default function CreatePost({
                         onBlock={setTtBlock}
                         format={postTypeOptions('tiktok').length > 1 ? formatPills('tiktok') : null}
                       />
+                      {ttPhotoMsg ? (
+                        <p className="mt-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+                          {ttPhotoMsg}{' '}
+                          {ttNoPhotoLogin.map((c) => (
+                            <a key={c.id} href={photoLoginUrl(c)} className="mr-2 text-ink underline">
+                              Connect TikTok{ttNoPhotoLogin.length > 1 ? ` (@${String(c.handle || c.display_name || '').replace(/^@+/, '')})` : ''}
+                            </a>
+                          ))}
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

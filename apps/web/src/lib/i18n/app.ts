@@ -881,6 +881,8 @@ const en: Record<string, string> = {
   cnTikTokNote: ' TikTok always shows the consent page, so you can see exactly which account you are authorizing.',
   cnSubTikTokBusiness: 'Videos, photos, comments and analytics',
   cnTikTokBusinessNote: ' TikTok Business posts videos and photos, answers comments and shows analytics.',
+  cnTtPhotoStep: 'Photo posts for {who} need one more TikTok approval (TikTok only takes photos through its regular login).',
+  cnTtPhotoStepGo: 'Approve now',
   cnXPaywall: 'X needs a paid plan, its posting API is paywalled. Upgrade in Billing to connect it.',
   // TeamManager
   tmTeamH1: 'Team',

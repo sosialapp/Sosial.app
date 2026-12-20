@@ -86,6 +86,22 @@ export async function finishConnect(
     return done(`?error=${encodeURIComponent(denied)}`);
   }
 
+  // Second step of a TikTok connect: keep this regular TikTok login with the
+  // TikTok (Business) channel for photo posts (p310), no channel of its own.
+  if (flow.photoFor) {
+    const { data: pd, error: pErr } = await sb.functions.invoke('tiktok-photo-login', {
+      body: {
+        workspace_id: flow.workspace_id,
+        channel_id: flow.photoFor,
+        code,
+        redirect_uri: flow.redirectUri || redirectUriFor('tiktok', origin),
+      },
+    });
+    const why = (pd as { error?: string } | null)?.error ?? (pErr ? (await edgeDetail(pErr)) ?? pErr.message : null);
+    if (why) return done(`?error=${encodeURIComponent(`TikTok is connected, but photo posts need one more step: ${why}`)}`);
+    return done('?connected=tiktok_business');
+  }
+
   const { data, error: fnErr } = await sb.functions.invoke('oauth-exchange', {
     body: {
       provider: flow.provider,
@@ -191,7 +207,7 @@ export async function finishConnect(
   // connected but fails (a token Meta or LinkedIn stopped honouring) gets
   // repaired. The channel's own settings survive the swap (import-channel-token
   // keeps its metadata).
-  const { error: impErr } = await sb.functions.invoke('import-channel-token', {
+  const { data: imported, error: impErr } = await sb.functions.invoke('import-channel-token', {
     body: {
       workspace_id: flow.workspace_id,
       provider: flow.provider,
@@ -211,6 +227,23 @@ export async function finishConnect(
     const detail = await edgeDetail(impErr);
     if (!detail) await log('error', `import-channel-token: ${impErr.message}`);
     return done(`?error=${encodeURIComponent(detail ?? impErr.message)}`);
+  }
+  // TikTok connects through TikTok Business, whose API refuses photo posts:
+  // go straight on to the same account's regular TikTok login (one more
+  // approval), kept with the channel for photos. Self-hosted instances without
+  // a regular TikTok app (TT_CLIENT_KEY) skip it: videos still post.
+  const newId = (imported as { channel_id?: string } | null)?.channel_id;
+  const { data: cfg } = flow.provider === 'tiktok_business' && newId
+    ? await sb.functions.invoke('oauth-config', { method: 'GET' })
+    : { data: null };
+  const ttKey = (cfg as { tiktok?: { client_key?: string } } | null)?.tiktok?.client_key;
+  if (flow.provider === 'tiktok_business' && newId && ttKey) {
+    const next = new URL('/api/oauth/start', origin);
+    next.searchParams.set('provider', 'tiktok');
+    next.searchParams.set('workspace_id', flow.workspace_id);
+    next.searchParams.set('photo_for', newId);
+    if (flow.popup) next.searchParams.set('popup', '1');
+    return Response.redirect(next.toString(), 302);
   }
   return done(`?connected=${flow.provider}`);
 }

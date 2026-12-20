@@ -20,6 +20,9 @@ export interface FlowState {
   verifier?: string;
   /** TikTok Business only: exact registered redirect URL used for exchange. */
   redirectUri?: string;
+  /** TikTok only: this regular TikTok login is the photo login of that
+   *  TikTok (Business) channel, not a channel of its own (p310). */
+  photoFor?: string;
   /** Mastodon only: instance + per-instance app credentials. */
   instance?: string;
   clientId?: string;
