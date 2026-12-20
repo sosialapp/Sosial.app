@@ -10,8 +10,11 @@
 //
 // Flow: creates (or refreshes) the invite row through the create_invite RPC
 // as the CALLER (single source of truth, the RPC enforces the role check),
-// then sends the email with auth.admin and enqueues a job_queue send_invite
-// job so the worker retries delivery if this call fails after row creation.
+// then sends a personal email ("<inviter> invited you to <team>", Reply-To
+// the inviter) through _shared/email.ts with a sign-in link from auth.admin
+// generateLink. Existing users get the redeem link by email too. Without an
+// email provider it falls back to Supabase Auth's invite email. A failed send
+// enqueues a job_queue send_invite job so the worker retries delivery.
 // The emailed link points at the web redeem page: {SITE_URL}/invite/<token>.
 //
 // Secrets (supabase secrets set): SITE_URL (public web origin, e.g.
@@ -19,6 +22,8 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { sendEmail } from "../_shared/email.ts";
+import { inviteEmail } from "../_shared/inviteEmail.ts";
 
 const ROLES = new Set(["admin", "member"]);
 
@@ -95,8 +100,26 @@ serve(async (req: Request): Promise<Response> => {
   }
 
   const admin = createClient(supaUrl, serviceKey);
+  const redeemUrl = `${siteUrl}/invite/${invite.token}`;
 
-  // Email via Auth admin (uses the project's SMTP sender, e.g. Resend).
+  // Personal email first: names who invited whom to which team.
+  const personal = await sendPersonalInvite(admin, {
+    email: String(invite.email),
+    workspaceId: workspace_id,
+    inviterId: ud.user.id,
+    inviterEmail: ud.user.email ?? "",
+    role,
+    redeemUrl,
+    expiresAt: (invite as { expires_at?: string }).expires_at,
+    data: { workspace_id, invite_id: invite.id },
+    siteUrl,
+  });
+  if (personal) {
+    await admin.from("invites").update({ emailed_at: new Date().toISOString() }).eq("id", invite.id);
+    return Response.json({ invite_id: invite.id, token: invite.token }, { headers: CORS });
+  }
+
+  // No email provider here (or it refused): Supabase Auth's invite email.
   const { error: mailErr } = await admin.auth.admin.inviteUserByEmail(String(invite.email), {
     redirectTo: `${siteUrl}/invite/${invite.token}`,
     data: { workspace_id, invite_id: invite.id },
@@ -134,3 +157,69 @@ serve(async (req: Request): Promise<Response> => {
 
   return Response.json({ invite_id: invite.id, token: invite.token }, { headers: CORS });
 });
+
+type Admin = ReturnType<typeof createClient>;
+
+/**
+ * Sends the personal invite email. A new address gets a one-time sign-in link
+ * (auth.admin.generateLink, no Auth email) that lands on the redeem page; an
+ * address already on Sosial gets the redeem page itself. False when no email
+ * provider is set up or the send failed, so the caller falls back.
+ */
+async function sendPersonalInvite(
+  admin: Admin,
+  o: {
+    email: string;
+    workspaceId: string;
+    inviterId: string;
+    inviterEmail: string;
+    role: string;
+    redeemUrl: string;
+    expiresAt?: string;
+    data: Record<string, unknown>;
+    siteUrl: string;
+  },
+): Promise<boolean> {
+  const [{ data: prof }, { data: ws }] = await Promise.all([
+    admin.from("profiles").select("full_name").eq("id", o.inviterId).maybeSingle(),
+    admin.from("workspaces").select("name").eq("id", o.workspaceId).maybeSingle(),
+  ]);
+  const fullName = String((prof as { full_name?: string } | null)?.full_name ?? "").trim();
+  const inviterName = fullName || o.inviterEmail.split("@")[0] || "A teammate";
+  const teamName = String((ws as { name?: string } | null)?.name ?? "").trim();
+
+  let link = o.redeemUrl;
+  const { data: gen, error: genErr } = await admin.auth.admin.generateLink({
+    type: "invite",
+    email: o.email,
+    options: { redirectTo: o.redeemUrl, data: o.data },
+  });
+  const action = (gen as { properties?: { action_link?: string } } | null)?.properties?.action_link;
+  if (action) link = action;
+  else if (genErr && !/already (been )?registered|already exists/i.test(String(genErr.message ?? genErr))) {
+    console.error("[send-invite] generateLink failed", genErr.message ?? genErr);
+    return false;
+  }
+
+  const days = o.expiresAt ? Math.ceil((new Date(o.expiresAt).getTime() - Date.now()) / 86_400_000) : undefined;
+  const mail = inviteEmail({ inviterName, teamName, role: o.role, link, expiresInDays: days });
+  // Sender: INVITE_FROM, else EMAIL_FROM's address, else no-reply@<site>.
+  let host = "";
+  try {
+    host = new URL(o.siteUrl).hostname.replace(/^www\./, "");
+  } catch { /* no SITE_URL */ }
+  const envFrom = (Deno.env.get("EMAIL_FROM") ?? "").trim();
+  const fromAddr = (Deno.env.get("INVITE_FROM") ?? "").trim() ||
+    (envFrom.match(/<([^>]+)>/)?.[1] ?? envFrom) ||
+    (host ? `no-reply@${host}` : "");
+  if (!fromAddr) return false;
+  const displayName = `${inviterName.replace(/["<>\r\n]/g, "").slice(0, 60)} via Sosial`;
+  return await sendEmail({
+    to: o.email,
+    from: fromAddr.includes("<") ? fromAddr : `"${displayName}" <${fromAddr}>`,
+    replyTo: o.inviterEmail || undefined,
+    subject: mail.subject,
+    html: mail.html,
+    text: mail.text,
+  });
+}
