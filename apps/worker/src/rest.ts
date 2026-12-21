@@ -95,6 +95,23 @@ async function supabaseRemove(bucket: string, path: string): Promise<void> {
   if (!r.ok && r.status !== 400 && r.status !== 404) await fail(r, 'storage remove');
 }
 
+/**
+ * Store a small public file (replacing an older one) and return its public
+ * link. Always Supabase Storage: the R2 media store is private. `version`
+ * changes the link when the content changes, so caches let go of the old one.
+ */
+export async function publicUpload(bucket: string, path: string, body: Buffer, contentType: string, version: string): Promise<string> {
+  const r = await fetch(`${base()}/storage/v1/object/${bucket}/${encodeURI(path)}`, {
+    method: 'POST',
+    headers: { apikey: key(), Authorization: `Bearer ${key()}`, 'Content-Type': contentType, 'x-upsert': 'true' },
+    body: new Uint8Array(body),
+  });
+  if (!r.ok) await fail(r, 'public upload');
+  // WORKER_SUPABASE_URL can be an address only this server can reach.
+  const open = (env('WORKER_PUBLIC_SUPABASE_URL') || base()).replace(/\/+$/, '');
+  return `${open}/storage/v1/object/public/${bucket}/${encodeURI(path)}?v=${encodeURIComponent(version)}`;
+}
+
 /** Download bytes (default cap 25 MB, video channels pass a larger cap). */
 export async function storageDownload(url: string, maxBytes = 25 * 1024 * 1024): Promise<Buffer> {
   const r = await fetch(url);

@@ -5,6 +5,17 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
+## Unreleased
+
+### Security
+
+- **Telegram channel photos no longer expose the bot token.** Telegram's photo
+  links contain the token, and they were saved where everyone in the workspace
+  could read them. Sosial now keeps its own copy of the photo. **Please
+  update:** run `selfhost/setup.sh` to apply the new migration (p315), which
+  also removes the links already saved. If someone in a workspace should not
+  have had the token, get a new one from @BotFather and reconnect the channel.
+
 ## v2026.12.21
 
 ### Security

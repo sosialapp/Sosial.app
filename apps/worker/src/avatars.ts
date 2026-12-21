@@ -8,7 +8,7 @@
  * the channel status untouched (publishing owns that lifecycle).
  */
 import { readSecret } from './db';
-import { restPatch } from './rest';
+import { publicUpload, restPatch } from './rest';
 import { required } from './env';
 import { info, warn } from './logger';
 import { ensureToken as ensureTikTokToken } from './tiktok';
@@ -249,8 +249,9 @@ async function avatarUrl(c: ChannelRow, token: string): Promise<string> {
     }
     case 'telegram': {
       // Chat photo lives behind two Bot API calls: getChat yields the file
-      // id, getFile resolves it to a downloadable path. The file URL is
-      // stable while the bot token is valid. Chats without a photo honestly
+      // id, getFile resolves it to a downloadable path. That link contains the
+      // bot token and channel rows are readable by the whole workspace, so we
+      // keep a copy and link to the copy. Chats without a photo honestly
       // return nothing (brand disc stays).
       const post = async (method: string, payload: Record<string, unknown>): Promise<any> => {
         const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -269,7 +270,12 @@ async function avatarUrl(c: ChannelRow, token: string): Promise<string> {
       if (typeof fileId !== 'string' || !fileId) return '';
       const file = await post('getFile', { file_id: fileId });
       if (typeof file?.file_path !== 'string' || !file.file_path) return '';
-      return `https://api.telegram.org/file/bot${token}/${file.file_path}`;
+      const photo = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`, {
+        signal: AbortSignal.timeout(15_000),
+      }).catch(() => null); // its error text would contain the link
+      if (!photo?.ok) throw new Error(`telegram photo download (${photo?.status ?? 'no answer'})`);
+      const version = String(file.file_unique_id ?? file.file_path).replace(/[^A-Za-z0-9_-]/g, '');
+      return publicUpload('channel-avatars', `${c.id}.jpg`, Buffer.from(await photo.arrayBuffer()), 'image/jpeg', version);
     }
     case 'wordpress': {
       // Site icon id lives on the REST index; the media item carries the

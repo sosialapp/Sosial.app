@@ -102,6 +102,8 @@ services:
       # works; on the same host as self-hosted Supabase you can point
       # SUPABASE_INTERNAL_URL at the gateway instead (see SELF_HOSTING.md).
       WORKER_SUPABASE_URL: ${SUPABASE_INTERNAL_URL:-${SUPABASE_URL}}
+      # The address browsers use, for links to public files.
+      WORKER_PUBLIC_SUPABASE_URL: ${SUPABASE_URL}
       WORKER_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       WORKER_SITE_URL: ${SITE_URL}
       INBOX_COPILOT_TOKEN: ${INBOX_COPILOT_TOKEN:-}
