@@ -50,3 +50,11 @@ it('keeps the token out of the logs when the photo cannot be fetched', async () 
   expect(t.patches).toEqual([]);
   expect(out.join('\n')).not.toContain('own-token');
 });
+
+it('looks at one account only when asked to', async () => {
+  setup(() => new Response('jpg'));
+  await syncWorkspaceAvatars('w1', false, 'c1');
+  await syncWorkspaceAvatars('w1');
+  const lists = vi.mocked(globalThis.fetch).mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/connected_channels?status='));
+  expect(lists.map((u) => u.includes('&id=eq.c1&'))).toEqual([true, false]);
+});

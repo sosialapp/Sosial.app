@@ -121,8 +121,8 @@ async function saveIdentity(c: ChannelRow, username: string): Promise<void> {
 }
 
 /** Check every connected, checkable account (one workspace, or all). */
-export async function verifyIdentities(workspaceId?: string): Promise<{ checked: number; saved: number; failed: string[] }> {
-  const all = await listChannels();
+export async function verifyIdentities(workspaceId?: string, channelId?: string): Promise<{ checked: number; saved: number; failed: string[] }> {
+  const all = await listChannels(channelId);
   const rows = all.filter((c) => CHECKABLE.has(c.provider) && (!workspaceId || c.workspace_id === workspaceId));
   const failed: string[] = [];
   let saved = 0;

@@ -516,5 +516,16 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     idempotency_key: `snapshot:connect:${ch.id}:${Math.floor(Date.now() / 60000)}`,
   });
 
+  // Profile photo, without waiting for someone to open the Channels page. The
+  // worker skips an account that already has a working one. A few seconds
+  // later, because the caller may still be saving the account. Best-effort,
+  // never fail the import.
+  await admin.from("job_queue").insert({
+    kind: "sync_avatars",
+    payload: { workspace_id, channel_id: ch.id },
+    run_at: new Date(Date.now() + 10_000).toISOString(),
+    idempotency_key: `sync_avatars:connect:${ch.id}:${Math.floor(Date.now() / 60000)}`,
+  });
+
   return Response.json({ channel_id: ch.id });
 }

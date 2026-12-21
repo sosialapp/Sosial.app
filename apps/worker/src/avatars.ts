@@ -314,10 +314,11 @@ async function avatarUrl(c: ChannelRow, token: string): Promise<string> {
   }
 }
 
-export async function listChannels(): Promise<ChannelRow[]> {
+export async function listChannels(channelId?: string): Promise<ChannelRow[]> {
   const url =
     `${base()}/rest/v1/connected_channels?status=in.(connected,inactive)` +
     `&select=id,workspace_id,provider,external_id,instance_url,metadata,oauth_app_id,channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)` +
+    (channelId ? `&id=eq.${encodeURIComponent(channelId)}` : '') +
     `&limit=1000`;
   const r = await fetch(url, {
     headers: { apikey: key(), Authorization: `Bearer ${key()}` },
@@ -345,12 +346,14 @@ async function urlAlive(url: string): Promise<boolean> {
 /**
  * Fetch + persist avatars for every connected channel. Safe to call anytime:
  * live avatars are kept unless `force` is set; dead ones are refetched.
+ * With a channel id only that account is looked at (right after connecting).
  */
 export async function syncWorkspaceAvatars(
   workspaceId?: string,
   force = false,
+  channelId?: string,
 ): Promise<{ checked: number; saved: number; failed: string[] }> {
-  const all = await listChannels();
+  const all = await listChannels(channelId);
   const rows = workspaceId ? all.filter((c) => c.workspace_id === workspaceId) : all;
   const failed: string[] = [];
   let saved = 0;

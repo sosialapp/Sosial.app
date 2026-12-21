@@ -5,6 +5,14 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
+## Unreleased
+
+### Improved
+
+- **New accounts get their profile photo right after connecting.** Before,
+  a missing photo was only fetched when someone opened the Channels page. Run
+  `selfhost/setup.sh`, then `docker compose up -d --build` to update the worker.
+
 ## v2026.12.21.1
 
 ### Security

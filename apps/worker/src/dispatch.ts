@@ -397,10 +397,12 @@ async function handleSyncChannelPosts(job: Job): Promise<void> {
 async function handleSyncAvatars(job: Job): Promise<void> {
   const workspaceId = job.payload?.workspace_id ? String(job.payload.workspace_id) : undefined;
   debug(`sync_avatars workspace ${workspaceId ?? '(all)'} (job ${job.id})`);
-  const { checked, saved, failed } = await syncWorkspaceAvatars(workspaceId);
+  // Set right after connecting: only that account, not the whole workspace.
+  const channelId = job.payload?.channel_id ? String(job.payload.channel_id) : undefined;
+  const { checked, saved, failed } = await syncWorkspaceAvatars(workspaceId, false, channelId);
   debug(`sync_avatars done: ${checked} checked, ${saved} saved, ${failed.length} failed`);
   // Then who each account really is, for the link page verified-owner badge (p193).
-  const ids = await verifyIdentities(workspaceId);
+  const ids = await verifyIdentities(workspaceId, channelId);
   debug(`verify_identities done: ${ids.checked} checked, ${ids.saved} saved, ${ids.failed.length} failed`);
 }
 
