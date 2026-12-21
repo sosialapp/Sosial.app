@@ -5,7 +5,7 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
-## Unreleased
+## v2026.12.21
 
 ### Security
 
