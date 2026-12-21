@@ -5,7 +5,7 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
-## Unreleased
+## v2026.12.21.1
 
 ### Security
 
@@ -15,6 +15,15 @@ database migrations and installs new edge functions.
   update:** run `selfhost/setup.sh` to apply the new migration (p315), which
   also removes the links already saved. If someone in a workspace should not
   have had the token, get a new one from @BotFather and reconnect the channel.
+
+### Fixed
+
+- **Connecting channels works with paid plans on.** With
+  `SOSIAL_SELF_HOSTED=0`, free workspaces could not connect any channel, and
+  paid ones with a channel limit could not either, because two database
+  functions were missing. In every setup, the Channels page now shows how many
+  channels are in use again. Run `selfhost/setup.sh` to apply the new
+  migration (p316).
 
 ## v2026.12.21
 
