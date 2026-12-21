@@ -188,15 +188,23 @@ async function sendPersonalInvite(
   const inviterName = fullName || o.inviterEmail.split("@")[0] || "A teammate";
   const teamName = String((ws as { name?: string } | null)?.name ?? "").trim();
 
+  // The link needs the site's address: without SITE_URL, Auth sends the email.
+  if (!o.siteUrl) return false;
   let link = o.redeemUrl;
   const { data: gen, error: genErr } = await admin.auth.admin.generateLink({
     type: "invite",
     email: o.email,
     options: { redirectTo: o.redeemUrl, data: o.data },
   });
-  const action = (gen as { properties?: { action_link?: string } } | null)?.properties?.action_link;
-  if (action) link = action;
-  else if (genErr && !/already (been )?registered|already exists/i.test(String(genErr.message ?? genErr))) {
+  // Link to the web's /auth/confirm with the hashed token, never the raw
+  // action_link: that one returns the session in a #fragment the server-side
+  // invite page cannot read, so the invitee arrived signed out (or as
+  // whoever was signed in on that browser) and the invite failed.
+  const hashed = (gen as { properties?: { hashed_token?: string } } | null)?.properties?.hashed_token;
+  if (hashed) {
+    const redeem = new URL(o.redeemUrl);
+    link = `${redeem.origin}/auth/confirm?token_hash=${encodeURIComponent(hashed)}&type=invite&next=${encodeURIComponent(redeem.pathname)}`;
+  } else if (genErr && !/already (been )?registered|already exists/i.test(String(genErr.message ?? genErr))) {
     console.error("[send-invite] generateLink failed", genErr.message ?? genErr);
     return false;
   }

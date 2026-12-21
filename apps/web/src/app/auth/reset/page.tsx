@@ -23,8 +23,12 @@ export default function ResetPasswordPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // ?joined=1: a new teammate who just joined from an invite email picks a
+  // password for the account the invite created, and stays signed in.
+  const [joined, setJoined] = useState(false);
 
   useEffect(() => {
+    setJoined(new URLSearchParams(window.location.search).get('joined') === '1');
     const sb = createClient();
     sb.auth
       .getSession()
@@ -46,6 +50,10 @@ export default function ResetPasswordPage() {
       const sb = createClient();
       const { error } = await sb.auth.updateUser({ password: pw1 });
       if (error) throw error;
+      if (joined) {
+        window.location.assign('/calendar');
+        return;
+      }
       setDone(true);
       // The recovery session is consumed server-side by the password change.
       await sb.auth.signOut().catch(() => undefined);
@@ -88,7 +96,8 @@ export default function ResetPasswordPage() {
             </div>
           ) : (
             <>
-              <p className="eyebrow mb-4">{t('resetEyebrow')}</p>
+              <p className="eyebrow mb-4">{joined ? t('joinedEyebrow') : t('resetEyebrow')}</p>
+              {joined ? <p className="mb-4 text-sm leading-relaxed text-muted">{t('joinedBody')}</p> : null}
               <form onSubmit={submit} className="space-y-3">
                 <PasswordInput
                   className="field"
@@ -113,6 +122,11 @@ export default function ResetPasswordPage() {
                   {t('resetSubmit')}
                 </button>
               </form>
+              {joined ? (
+                <a href="/calendar" className="btn btn-ghost mt-2 w-full">
+                  {t('joinedSkip')}
+                </a>
+              ) : null}
             </>
           )}
           {err && <p className="mt-4 text-sm text-[#9F2F2D]">{err}</p>}

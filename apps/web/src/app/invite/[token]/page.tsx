@@ -3,8 +3,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { createClient } from '@/lib/supabase/server';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { INVITE_ERROR_TEXT, isInviteToken, type InviteErrorCode } from '@/lib/invite';
 
 function Card({ title, body, action }: { title: string; body: string; action: ReactNode }) {
   return (
@@ -34,7 +33,7 @@ export default async function InvitePage({
   const { token } = await params;
   const sp = await searchParams;
 
-  if (!UUID.test(token)) {
+  if (!isInviteToken(token)) {
     return (
       <Card
         title="This invite link is broken"
@@ -48,15 +47,45 @@ export default async function InvitePage({
     );
   }
 
+  if (sp?.err === 'email') {
+    // Signed in as another account (often the inviter's own browser): offer
+    // to switch, then come straight back here to accept.
+    const sb = await createClient();
+    const {
+      data: { user },
+    } = await sb.auth.getUser();
+    return (
+      <Card
+        title="This invite is for another email"
+        body={`You are signed in as ${user?.email ?? 'another account'}. Sign out, then sign in (or create an account) with the email address the invite was sent to.`}
+        action={
+          <form action="/auth/signout" method="post">
+            <input type="hidden" name="next" value={`/invite/${token}`} />
+            <button type="submit" className="btn btn-primary w-full">
+              Switch account
+            </button>
+          </form>
+        }
+      />
+    );
+  }
+
   if (sp?.err) {
+    const code: InviteErrorCode = Object.hasOwn(INVITE_ERROR_TEXT, sp.err) ? (sp.err as InviteErrorCode) : 'failed';
     return (
       <Card
         title="Could not accept this invite"
-        body={sp.err}
+        body={INVITE_ERROR_TEXT[code]}
         action={
-          <Link href="/calendar" className="btn btn-ghost w-full">
-            Back to calendar
-          </Link>
+          code === 'failed' || code === 'full' ? (
+            <Link href={`/invite/${token}`} className="btn btn-primary w-full">
+              Try again
+            </Link>
+          ) : (
+            <Link href="/calendar" className="btn btn-ghost w-full">
+              Go to Sosial
+            </Link>
+          )
         }
       />
     );
@@ -71,11 +100,16 @@ export default async function InvitePage({
     return (
       <Card
         title="You have been invited to Sosial"
-        body="Sign in (or create an account) with the invited email address to join the workspace."
+        body="Use the email address the invite was sent to. You join the team as soon as you are in."
         action={
-          <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className="btn btn-primary w-full">
-            Sign in to accept
-          </Link>
+          <div className="space-y-2">
+            <Link href={`/login?mode=up&next=${encodeURIComponent(`/invite/${token}`)}`} className="btn btn-primary w-full">
+              Create account and join
+            </Link>
+            <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className="btn btn-ghost w-full">
+              I already have an account
+            </Link>
+          </div>
         }
       />
     );

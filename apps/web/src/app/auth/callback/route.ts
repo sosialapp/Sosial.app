@@ -47,5 +47,8 @@ export async function GET(request: Request) {
     const why = searchParams.get('error_description') || searchParams.get('error') || 'no code returned';
     console.warn(`[auth/callback] ${errCode}: ${why.slice(0, 300)}`);
   }
-  return NextResponse.redirect(`${origin}/login?error=${errCode}`);
+  // Keep where they were headed (a team invite), e.g. when the confirmation
+  // link opened in another browser and they have to sign in by hand.
+  const keep = next === '/dashboard' ? '' : `&next=${encodeURIComponent(next)}`;
+  return NextResponse.redirect(`${origin}/login?error=${errCode}${keep}`);
 }

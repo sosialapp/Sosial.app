@@ -4,6 +4,7 @@ import { isGated, needsSession } from '@/lib/authRoutes';
 import { DEFAULT_LOCALE, LOCALE_COOKIE, isPublicLocale } from '@/lib/i18n/locales';
 import { LOCALE_HEADER, isLocalizedPath, splitLocalePath } from '@/lib/i18n/routing';
 import { publicOrigin } from '@/lib/site';
+import { INVITE_COOKIE, inviteTokenFromPath, isInviteToken } from '@/lib/invite';
 
 /** A redirect target on the address people actually use. Self-hosted, nextUrl
  *  can carry the server's own bind address (https://0.0.0.0:3000), so a
@@ -94,6 +95,19 @@ export async function middleware(request: NextRequest) {
 
   if (!user && isGated(path)) {
     return NextResponse.redirect(publicUrl(request, '/login'));
+  }
+  // Signed out on an invite: remember it until they are in.
+  const invite = inviteTokenFromPath(path);
+  if (invite && !user && !request.nextUrl.searchParams.has('err')) {
+    response.cookies.set(INVITE_COOKIE, invite, { path: '/', maxAge: 7 * 24 * 3600, sameSite: 'lax', httpOnly: true });
+  }
+  // Signed in, however they got here: finish the invite, once.
+  const pending = request.cookies.get(INVITE_COOKIE)?.value;
+  if (user && isInviteToken(pending) && (path === '/login' || isGated(path)) && !request.headers.has('next-router-prefetch')) {
+    const join = NextResponse.redirect(new URL(`/invite/${pending}`, publicOrigin(request)));
+    response.cookies.getAll().forEach((c) => join.cookies.set(c));
+    join.cookies.delete(INVITE_COOKIE);
+    return join;
   }
   if (user && path === '/login') {
     return NextResponse.redirect(publicUrl(request, '/dashboard'));

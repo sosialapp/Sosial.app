@@ -7,7 +7,21 @@ database migrations and installs new edge functions.
 
 ## Unreleased
 
+### Security
+
+- **Team functions now refuse people who are not on the team.** Any signed-in
+  user who knew the ids could cancel invites, remove members, or change roles,
+  channel access and billing access in someone else's team, and could create
+  invites for it. **Please update:** run `selfhost/setup.sh` to apply the new
+  migrations (p311 and p312).
+
 ### Fixed
+
+- **Accepting a team invite works again.** Every accept failed and undid the
+  join. New teammates now join straight from the email and then pick a
+  password, and an invite survives signing up, signing in or resetting a
+  password on the way. If you pasted `supabase/email-templates/invite.html`
+  into Supabase Auth, paste the new version: its link changed.
 
 - **TikTok Business photo posts.** TikTok's Business API refuses photo
   posts, so a TikTok Business account now also keeps the same account's
