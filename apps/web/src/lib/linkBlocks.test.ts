@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab, cleanBlockData, cleanMapGo, clickTarget, countdownText, inkOn, mapGoLook, type LinkBlockKind } from './linkBlocks';
+import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab, cleanBlockData, cleanMapGo, clickTarget, countdownText, inkOn, mapGoLook, slideRepeats, type LinkBlockKind } from './linkBlocks';
 import { cleanBlock } from './linkPageClient';
 import type { LinkBlock } from './linkPage';
 
@@ -98,14 +98,25 @@ describe('block registry', () => {
     expect(blockTab(block('link', { layout: { tab: 'shop' } }))).toBe('shop');
   });
 
-  it('cleans banners: a known look, short button words, a sensible countdown and label', () => {
+  it('cleans banners: a known look, short button words, a sensible countdown, and no old paid label', () => {
     expect(cleanBlockData('banner', { look: 'image', cta: '  Shop now  ', ends: '2028-06-01T10:00:00+08:00', tag: 'sponsored', pin: 'top', junk: 1 })).toEqual({
-      look: 'image', cta: 'Shop now', ends: '2028-06-01T02:00:00.000Z', tag: 'sponsored', pin: 'top',
+      look: 'image', cta: 'Shop now', ends: '2028-06-01T02:00:00.000Z', pin: 'top',
     });
     expect(cleanBlockData('banner', { look: 'video', cta: 'x'.repeat(80), ends: 'soon', tag: 'paid', pin: 'bottom' })).toEqual({ look: 'text', cta: 'x'.repeat(30) });
     // Too far ahead or long ago: no countdown.
     expect(cleanBlockData('banner', { ends: '2999-01-01T00:00:00Z' }).ends).toBeUndefined();
     expect(cleanBlockData('banner', { ends: '1999-01-01T00:00:00Z' }).ends).toBeUndefined();
+  });
+
+  it('lets a colour strip slide, never a picture', () => {
+    expect(cleanBlockData('banner', { look: 'text', slide: true, pin: 'top' })).toEqual({ look: 'text', slide: true, pin: 'top' });
+    expect(cleanBlockData('banner', { look: 'image', slide: true })).toEqual({ look: 'image' });
+    expect(cleanBlockData('banner', { look: 'text', slide: 'yes' })).toEqual({ look: 'text' });
+    expect(blockSummary(block('banner', { data: { look: 'text', slide: true, pin: 'top' } }))).toBe('Sliding text · pinned to the top');
+    // Short words repeat to fill the strip; long ones don't need to.
+    expect(slideRepeats(4)).toBe(8);
+    expect(slideRepeats(25)).toBe(3);
+    expect(slideRepeats(200)).toBe(1);
   });
 
   it('puts a countdown where it was placed: top, top banner, below the header, links or bottom', () => {

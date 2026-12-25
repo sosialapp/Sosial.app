@@ -37,6 +37,12 @@ export async function GET(req: Request) {
   const admin = supabaseAdmin();
   const ws = ctx.workspace.id;
 
+  // ?count=1: only how many there are, for the editor's "12 / 50 responses" (p308).
+  if (q.get('count') === '1') {
+    const { count } = await admin.from('link_form_responses').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('block_id', blockId);
+    return NextResponse.json({ count: count ?? 0 }, { headers: { 'cache-control': 'no-store' } });
+  }
+
   const [{ data, count }, { data: blockRow }] = await Promise.all([
     admin
       .from('link_form_responses')

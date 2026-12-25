@@ -8,8 +8,9 @@ import LinkCountdownBlock from '@/components/LinkCountdownBlock';
 import { LazyCoverVideo as LinkCoverVideo } from '@/components/LinkLazy';
 import { BlockIconMark } from '@/components/linkBlocks/icons';
 import { ICON_EM, resolveIcon, type BrandTone, type ResolvedIcon } from '@/lib/linkBlockStyle';
-import { BANNER_TAGS, MAP_ASPECTS, mapEmbedSrc, mapPlaceUrl, salePct, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
+import { MAP_ASPECTS, mapEmbedSrc, mapPlaceUrl, salePct, slideRepeats, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
 import { embedFor, socialOf, type LinkBlock } from '@/lib/linkPage';
+import { cleanFormGate, formButtonLook } from '@/lib/linkForms';
 
 /**
  * How each kind of link page block renders (the block registry's view part;
@@ -269,21 +270,54 @@ function FlipView({ block: b, ctx }: BlockViewProps) {
 }
 
 /**
+ * A sliding banner's words on one line: two equal halves, moved by exactly one
+ * half, so the loop has no seam (linkPage.css). Only the first copy is read
+ * out, and it's the only one left when a visitor prefers less motion.
+ */
+function SlidingWords({ b }: { b: LinkBlock }) {
+  const d = b.data ?? {};
+  const cta = d.cta && b.url ? d.cta : '';
+  const chars = b.title.length + (b.subtitle?.length ?? 0) + cta.length + (d.ends ? 16 : 0);
+  const repeats = slideRepeats(chars);
+  const words = (key: string, first: boolean) => (
+    <span key={key} className="lp-slide-item" dir="auto" {...(first ? {} : { 'aria-hidden': true })}>
+      <span className="font-extrabold">{b.title}</span>
+      {b.subtitle ? <span className="opacity-85">{b.subtitle}</span> : null}
+      {d.ends ? <span className="font-bold tabular-nums"><LinkCountdown ends={d.ends} /></span> : null}
+      {cta ? <span className="lp-banner-cta">{cta}</span> : null}
+    </span>
+  );
+  return (
+    <span className="lp-slide">
+      {/* The time follows the length, so long and short words move at the same pace. */}
+      <span className="lp-slide-track" style={{ '--lp-slide-s': `${Math.max(10, Math.round((chars + 6) * repeats * 0.2))}s` } as CSSProperties}>
+        {[0, 1].map((half) => (
+          <span key={half} className="lp-slide-half">
+            {Array.from({ length: repeats }, (_, i) => words(`${half}-${i}`, half === 0 && i === 0))}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/**
  * A banner: a strip in the accent colour, or a picture with its words over
- * it; the whole banner is the link when it has one. A paid banner says so
- * (tag), and a countdown ticks toward data.ends.
+ * it; the whole banner is the link when it has one. A countdown ticks toward
+ * data.ends, and a strip can slide its words across in a loop (data.slide).
  */
 function BannerView({ block: b, ctx }: BlockViewProps) {
   const d = b.data ?? {};
   const pic = d.look === 'image' && b.media_id ? ctx.images[b.media_id] : undefined;
   if (d.look === 'image' ? !pic : !b.title) return null;
-  const tag = BANNER_TAGS.find((t) => t.value === d.tag)?.label;
-  const body = (
+  const slide = !!d.slide && d.look !== 'image';
+  const body = slide ? (
+    <SlidingWords b={b} />
+  ) : (
     <>
       {pic ? (
         <Image src={pic} alt="" fill sizes="(max-width: 640px) 100vw, 640px" className="lp-banner-pic" />
       ) : null}
-      {tag ? <span className="lp-banner-tag">{tag}</span> : null}
       {b.title || b.subtitle || d.ends || (d.cta && b.url) ? (
         <span className="lp-banner-words">
           {b.title ? <span className="block font-extrabold">{b.title}</span> : null}
@@ -294,9 +328,9 @@ function BannerView({ block: b, ctx }: BlockViewProps) {
       ) : null}
     </>
   );
-  const attrs = { className: 'lp-banner', 'data-look': d.look === 'image' ? 'image' : 'text' } as const;
+  const attrs = { className: 'lp-banner', 'data-look': d.look === 'image' ? 'image' : 'text', ...(slide ? { 'data-slide': '' } : {}) } as const;
   return b.url ? (
-    <a href={ctx.hrefFor(b)} target="_blank" rel={`noopener noreferrer${d.tag ? ' sponsored' : ''}`} {...attrs} aria-label={pic && !b.title ? tag ?? 'Banner' : undefined}>
+    <a href={ctx.hrefFor(b)} target="_blank" rel="noopener noreferrer" {...attrs} aria-label={pic && !b.title ? 'Banner' : undefined}>
       {body}
     </a>
   ) : (
@@ -474,6 +508,8 @@ function FormView({ block: b, ctx }: BlockViewProps) {
       media={media}
       submit={b.data?.submit}
       thanks={b.data?.thanks}
+      gate={cleanFormGate(b.data)}
+      button={formButtonLook(b.data)}
     />
   );
 }

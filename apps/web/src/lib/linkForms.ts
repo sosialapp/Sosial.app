@@ -6,6 +6,7 @@
  *   data.fields   the questions, in order (FormField)
  *   data.submit   the button's words
  *   data.thanks   what visitors see after sending
+ *   data.limit / opens / closes   when it stops taking answers (FormGate, p308)
  *   block.title / subtitle / media_id   the form's heading, intro and cover picture
  *   field.help / field.media            a question's description and its picture or clip
  *
@@ -239,6 +240,154 @@ export function checkSubmission(fields: FormField[], raw: unknown): { answers: F
     else if (r.value !== null) answers.push({ id: f.id, label: f.label, type: f.type, value: r.value });
   }
   return Object.keys(errors).length ? { errors } : { answers };
+}
+
+/* ------------------------- response limit and timing ------------------------- */
+
+/**
+ * A form can stop taking answers on its own (p308):
+ *
+ *   data.limit    the most responses it takes in all (1 to FORM_LIMIT_MAX)
+ *   data.opens    when it starts taking answers (ISO time)
+ *   data.closes   when it stops (ISO time)
+ *
+ * All three are optional. The submit route checks them again inside the
+ * database (link_form_respond), so parallel sends can't pass the limit.
+ */
+export const FORM_LIMIT_MAX = 100000;
+
+export interface FormGate {
+  limit?: number;
+  opens?: string;
+  closes?: string;
+}
+
+/** Where a form stands: taking answers, not open yet, past its close time, or full. */
+export type FormStatus =
+  | { state: 'open'; closes?: string }
+  | { state: 'soon'; opens: string }
+  | { state: 'closed'; closes: string }
+  | { state: 'full' };
+
+const isoOf = (v: unknown): string | undefined => {
+  const t = typeof v === 'string' && v ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+};
+
+/** The limit and times a block's data holds, cleaned (anything malformed is dropped). */
+export function cleanFormGate(d: unknown): FormGate {
+  const r = d && typeof d === 'object' ? (d as Record<string, unknown>) : {};
+  const out: FormGate = {};
+  const n = typeof r.limit === 'string' ? Number(r.limit.trim()) : r.limit;
+  if (typeof n === 'number' && Number.isFinite(n) && n >= 1) out.limit = Math.min(FORM_LIMIT_MAX, Math.floor(n));
+  const opens = isoOf(r.opens);
+  const closes = isoOf(r.closes);
+  if (opens) out.opens = opens;
+  if (closes) out.closes = closes;
+  return out;
+}
+
+/**
+ * The form's send button: a colour, a text colour and a shape of its own.
+ * Unset = the look it always had: the page accent with its ink, and the
+ * page's button corners.
+ *
+ *   data.btnColor   #RRGGBB fill
+ *   data.btnText    #RRGGBB words (unset with a fill = black or white, whichever reads)
+ *   data.btnShape   'square' | 'rounded' | 'pill'
+ */
+export const FORM_BUTTON_SHAPES = [
+  { value: 'square', label: 'Square' },
+  { value: 'rounded', label: 'Rounded' },
+  { value: 'pill', label: 'Pill' },
+] as const;
+export type FormButtonShape = (typeof FORM_BUTTON_SHAPES)[number]['value'];
+/** Corners in px, the same as the page's own button shapes. */
+export const FORM_BUTTON_RADIUS: Record<FormButtonShape, number> = { square: 0, rounded: 14, pill: 999 };
+
+export interface FormButton {
+  btnColor?: string;
+  btnText?: string;
+  btnShape?: FormButtonShape;
+}
+
+const HEX6 = /^#[0-9a-f]{6}$/i;
+
+/** The button settings a block's data holds, cleaned (anything malformed is dropped). */
+export function cleanFormButton(d: unknown): FormButton {
+  const r = d && typeof d === 'object' ? (d as Record<string, unknown>) : {};
+  const out: FormButton = {};
+  if (typeof r.btnColor === 'string' && HEX6.test(r.btnColor)) out.btnColor = r.btnColor.toUpperCase();
+  if (typeof r.btnText === 'string' && HEX6.test(r.btnText)) out.btnText = r.btnText.toUpperCase();
+  const shape = FORM_BUTTON_SHAPES.find((s) => s.value === r.btnShape);
+  if (shape) out.btnShape = shape.value;
+  return out;
+}
+
+/** Black or white, whichever reads better on a #RRGGBB colour. */
+export function inkOnColor(hex: string): '#111111' | '#FFFFFF' {
+  const ch = (i: number) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
+  return 1.05 / (l + 0.05) >= (l + 0.05) / 0.0556 ? '#FFFFFF' : '#111111';
+}
+
+/**
+ * How the send button looks: null = the page's default for that part
+ * (`bg` the accent, `fg` its ink, `radius` the page's button corners).
+ */
+export function formButtonLook(d: unknown): { bg: string | null; fg: string | null; radius: number | null } {
+  const b = cleanFormButton(d);
+  return {
+    bg: b.btnColor ?? null,
+    fg: b.btnText ?? (b.btnColor ? inkOnColor(b.btnColor) : null),
+    radius: b.btnShape ? FORM_BUTTON_RADIUS[b.btnShape] : null,
+  };
+}
+
+/** Why a form's limit or times can't be saved, or null. */
+export function gateProblem(d: unknown): string | null {
+  const r = d && typeof d === 'object' ? (d as Record<string, unknown>) : {};
+  const raw = typeof r.limit === 'string' ? r.limit.trim() : r.limit;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > FORM_LIMIT_MAX) return `The response limit must be a whole number from 1 to ${FORM_LIMIT_MAX}.`;
+  }
+  const g = cleanFormGate(d);
+  if (g.opens && g.closes && Date.parse(g.closes) <= Date.parse(g.opens)) return 'The form must close after it opens.';
+  return null;
+}
+
+/**
+ * Where a form stands now. `count` is how many responses it has, or null
+ * when it isn't known (the page's own render): then only the times decide.
+ */
+export function formStatus(gate: FormGate, count: number | null, now = Date.now()): FormStatus {
+  if (gate.opens && now < Date.parse(gate.opens)) return { state: 'soon', opens: gate.opens };
+  if (gate.closes && now >= Date.parse(gate.closes)) return { state: 'closed', closes: gate.closes };
+  if (gate.limit && count !== null && count >= gate.limit) return { state: 'full' };
+  return gate.closes ? { state: 'open', closes: gate.closes } : { state: 'open' };
+}
+
+/** "12 / 50 responses", or "12 responses" with no limit. */
+export function responsesCount(count: number, limit?: number): string {
+  const noun = (limit ?? count) === 1 ? 'response' : 'responses';
+  return limit ? `${count} / ${limit} ${noun}` : `${count} ${noun}`;
+}
+
+/** How long until a time, in words: "2 days 3 h", "5 h 10 min", "4 min". Null once it has passed. */
+export function timeLeft(iso: string, now = Date.now()): string | null {
+  const ms = Date.parse(iso) - now;
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const min = Math.ceil(ms / 60000);
+  const d = Math.floor(min / 1440);
+  const h = Math.floor((min % 1440) / 60);
+  const m = min % 60;
+  if (d) return h ? `${d} ${d === 1 ? 'day' : 'days'} ${h} h` : `${d} ${d === 1 ? 'day' : 'days'}`;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${m} min`;
 }
 
 /** An answer as one line of text (the responses list, CSV). Files show their name. */

@@ -78,6 +78,8 @@ export interface QrLook {
   logo?: true;
   /** The page's own link off the wheel (it is on by default, first). */
   page?: false;
+  /** The wheel's outline: a ring (absent), or a shape with a corner per link (qrShape). */
+  shape?: 'polygon';
 }
 
 export const QR_TEXT_MAX = 40;
@@ -100,6 +102,7 @@ export function cleanQrLook(raw: unknown): QrLook | undefined {
   }
   if (r.logo === true) out.logo = true;
   if (r.page === false) out.page = false;
+  if (r.shape === 'polygon') out.shape = 'polygon';
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -229,6 +232,155 @@ export function sliceAt(dx: number, dy: number, n: number): number {
 export function polar(cx: number, cy: number, r: number, deg: number): [number, number] {
   const a = ((deg - 90) * Math.PI) / 180;
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+}
+
+/**
+ * The wheel's outline (QrLook.shape). A ring by default; 'polygon' gives the
+ * links a shape with one corner each: 4 a square, 5 a pentagon, 6 a
+ * hexagon. Up to 3 links stay a ring: a triangle round the code would have
+ * to be far wider than the card, or the code far smaller.
+ *
+ * A polygon is that shape all through: the white middle, the slices' inner
+ * edge and the outline, one inside the other, the middle just big enough
+ * for the code (qrSide wide, centred). Slices sit on the corners, split by
+ * lines from the middle through each side's midpoint. Odd counts point up,
+ * even ones sit flat (a square, not a diamond). All in the wheel's own
+ * units: centre (c, c), ring radii rIn < rOut; `vb` is the box to show (a
+ * pentagon is wider than it is tall).
+ */
+export interface QrShape {
+  polygon: boolean;
+  /** The viewBox to draw in: x, y, width, height. */
+  vb: [number, number, number, number];
+  /** Slice i's angles (degrees clockwise from 12): its centre, start and end. */
+  angles: (i: number) => { mid: number; start: number; end: number };
+  /** Which slice a point falls in (dx, dy from the centre, y down). */
+  at: (dx: number, dy: number) => number;
+  /** A point in the middle (inside the slices' inner edge), where a touch picks nothing. */
+  inside: (dx: number, dy: number) => boolean;
+  /** Slice i's outline. */
+  path: (i: number) => string;
+  /** The highlight: slice 0's outline drawn at 12 o'clock, to be turned by angles(i).mid about the centre. */
+  cursor: string;
+  /** The white middle the code sits on: a polygon's outline, or null for the ring's circle. */
+  disc: string | null;
+  /** Where the code's centre sits, from the wheel's centre: a pentagon holds it a little low, where it is wide. */
+  qr: [number, number];
+  /** How far from the centre a slice's icon sits. */
+  iconR: number;
+  /** The farthest any slice reaches from the centre. */
+  reach: number;
+}
+
+type Pt = [number, number];
+
+export function qrShape(n: number, look: QrLook | undefined, c: number, rIn: number, rOut: number, gap = 1.8, qrSide = 118): QrShape {
+  if (look?.shape !== 'polygon' || n < 4) {
+    const g = n > 1 ? gap : 0;
+    return {
+      polygon: false,
+      vb: [0, 0, c * 2, c * 2],
+      angles: (i) => sliceAngles(i, n),
+      at: (dx, dy) => sliceAt(dx, dy, n),
+      inside: (dx, dy) => Math.hypot(dx, dy) < rIn - 4,
+      path: (i) => {
+        const a = sliceAngles(i, n);
+        return slicePath(c, c, rIn, rOut, a.start, a.end, g);
+      },
+      cursor: n > 1 ? slicePath(c, c, rIn, rOut, -180 / n, 180 / n, gap) : slicePath(c, c, rIn, rOut, 0, 360, 0),
+      disc: null,
+      qr: [0, 0],
+      iconR: (rIn + rOut) / 2,
+      reach: rOut,
+    };
+  }
+  const span = 360 / n;
+  const turn = n % 2 ? 0 : span / 2;
+  const cos = Math.cos((Math.PI / 180) * (span / 2));
+  // Each side's outward direction (a corner sits between two of them).
+  const normals: Pt[] = Array.from({ length: n }, (_, i) => polar(0, 0, 1, turn + span / 2 + i * span));
+  // The middle: as small as still holds the code's square (and a little air round it).
+  const h = qrSide / 2;
+  const corners: Pt[] = [[-h, -h], [h, -h], [h, h], [-h, h]];
+  // How far out the code reaches toward each side with its centre moved down by qy.
+  const need = (qy: number) => Math.max(...normals.map(([nx, ny]) => qy * ny + Math.max(...corners.map(([x, y]) => x * nx + y * ny))));
+  // Odd shapes point up, so they are wider low down: slide the code to where the middle can be smallest.
+  let qy = 0;
+  if (n % 2) for (let t = 0; t <= 40; t += 0.5) if (need(t) < need(qy) - 1e-9) qy = t;
+  const aDisc = need(qy) + 9;
+  const aIn = aDisc + 6; // the gap between the white and the slices
+  // The band: each corner about as thick as the ring is.
+  const aOut = aIn + (rOut - rIn + 6) * cos;
+  const round = (a: number) => Math.min(16, (a / cos) * 0.14);
+  const angles = (i: number) => {
+    const mid = (turn + i * span) % 360;
+    return { mid, start: mid - span / 2, end: mid + span / 2 };
+  };
+  const fx = (p: Pt) => `${+p[0].toFixed(2)} ${+p[1].toFixed(2)}`;
+  const toward = (from: Pt, to: Pt, by: number): Pt => {
+    const len = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+    return [to[0] + ((from[0] - to[0]) / len) * by, to[1] + ((from[1] - to[1]) / len) * by];
+  };
+  // A side's midpoint (apothem a, on the line at angle deg), moved along the side toward a corner.
+  const side = (a: number, deg: number, dir: 1 | -1, off: number): Pt => {
+    const [x, y] = polar(c, c, a, deg);
+    const [tx, ty] = polar(0, 0, 1, deg + dir * 90);
+    return [x + tx * off, y + ty * off];
+  };
+  const g = (gap * Math.PI * rIn) / 180 / 2; // the ring's gap, as a half width
+  // One slice around the corner at angle `mid`: outer edge out to the corner and back, inner edge back.
+  const pathAt = (mid: number) => {
+    const s = mid - span / 2;
+    const e = mid + span / 2;
+    const vo = polar(c, c, aOut / cos, mid);
+    const vi = polar(c, c, aIn / cos, mid);
+    const ai = side(aIn, s, 1, g);
+    const bo = side(aOut, s, 1, g);
+    const d = side(aOut, e, -1, g);
+    const fi = side(aIn, e, -1, g);
+    const ro = round(aOut);
+    const ri = round(aIn) * 0.7;
+    return `M${fx(ai)}L${fx(bo)}L${fx(toward(bo, vo, ro))}Q${fx(vo)} ${fx(toward(d, vo, ro))}L${fx(d)}L${fx(fi)}L${fx(toward(fi, vi, ri))}Q${fx(vi)} ${fx(toward(ai, vi, ri))}Z`;
+  };
+  // The white middle: the same shape, corners rounded.
+  const disc = (() => {
+    const vs = Array.from({ length: n }, (_, i) => polar(c, c, aDisc / cos, angles(i).mid));
+    const r = round(aDisc);
+    let d = '';
+    vs.forEach((v, i) => {
+      const prev = vs[(i + n - 1) % n];
+      const next = vs[(i + 1) % n];
+      d += `${i ? 'L' : 'M'}${fx(toward(prev, v, r))}Q${fx(v)} ${fx(toward(next, v, r))}`;
+    });
+    return `${d}Z`;
+  })();
+  const R = aOut / cos;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const [x, y] = polar(c, c, R, angles(i).mid);
+    xs.push(x);
+    ys.push(y);
+  }
+  const pad = 2;
+  const x0 = Math.min(...xs) - pad;
+  const y0 = Math.min(...ys) - pad;
+  return {
+    polygon: true,
+    vb: [x0, y0, Math.max(...xs) + pad - x0, Math.max(...ys) + pad - y0],
+    angles,
+    at: (dx, dy) => {
+      const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      return Math.floor(((((deg - turn + span / 2) % 360) + 360) % 360) / span) % n;
+    },
+    inside: (dx, dy) => normals.every(([nx, ny]) => dx * nx + dy * ny < aIn - 4),
+    path: (i) => pathAt(angles(i).mid),
+    cursor: pathAt(0),
+    disc,
+    qr: [0, +qy.toFixed(2)],
+    iconR: (aIn / cos + R - round(aOut)) / 2,
+    reach: R,
+  };
 }
 
 /** An SVG path for a ring slice between radii r1 < r2, with a small gap at each end (degrees). */

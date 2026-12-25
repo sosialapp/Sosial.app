@@ -1,8 +1,37 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { checkSubmission, FORM_FILE_MAX, type FormFileAnswer } from '@/lib/linkForms';
-import { formFilePrefix, liveForm, storedSize, tooMany } from '@/lib/linkFormsServer';
+import { checkSubmission, FORM_FILE_MAX, type FormFileAnswer, type FormStatus } from '@/lib/linkForms';
+import { formFilePrefix, liveForm, liveFormStatus, storedSize, tooMany } from '@/lib/linkFormsServer';
 import { clientIp, visitOf } from '@/lib/linkPageServer';
+
+const CLOSED = 'This form is no longer accepting responses.';
+const SOON = 'This form isn’t open yet.';
+
+/** A form that isn't taking answers: 403 with where it stands, so the page can show it. */
+const closedReply = (status: Exclude<FormStatus, { state: 'open' }>) =>
+  NextResponse.json({ error: status.state === 'soon' ? SOON : CLOSED, status }, { status: 403, headers: { 'cache-control': 'no-store' } });
+
+/**
+ * GET /api/link/form?handle=&block=: whether a live form is taking answers
+ * (p308). The page itself is cached, so it asks this for the limit.
+ *
+ *   200 { status: FormStatus }
+ *   404 { error }   no such live form
+ */
+export async function GET(req: Request) {
+  try {
+    const ip = clientIp(req.headers) ?? 'unknown';
+    if (tooMany(`form-status:${ip}`, 60, 10 * 60_000)) return NextResponse.json({ error: 'Try again in a few minutes.' }, { status: 429 });
+    const q = new URL(req.url).searchParams;
+    const admin = supabaseAdmin();
+    const form = await liveForm(admin, q.get('handle'), q.get('block'));
+    if (!form) return NextResponse.json({ error: 'This form isn’t taking answers right now.' }, { status: 404 });
+    return NextResponse.json({ status: await liveFormStatus(admin, form) }, { headers: { 'cache-control': 'no-store' } });
+  } catch (e) {
+    console.error('[link/form]', e);
+    return NextResponse.json({ error: 'This form isn’t taking answers right now. Try again later.' }, { status: 503 });
+  }
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,6 +72,9 @@ async function handle(req: Request) {
   const admin = supabaseAdmin();
   const form = await liveForm(admin, body.handle, body.block);
   if (!form) return NextResponse.json({ error: 'This form isn’t taking answers right now.' }, { status: 404 });
+  // Not open yet, closed or full: said before any answers are checked.
+  const now = await liveFormStatus(admin, form);
+  if (now.state !== 'open') return closedReply(now);
 
   const checked = checkSubmission(form.fields, body.answers);
   if ('errors' in checked) return NextResponse.json({ error: 'Check the answers marked in red.', errors: checked.errors }, { status: 400 });
@@ -72,17 +104,26 @@ async function handle(req: Request) {
     return NextResponse.json({ error: 'This form is getting a lot of answers. Try again in a few minutes.' }, { status: 429 });
   }
 
-  const { error } = await admin.from('link_form_responses').insert({
-    workspace_id: form.page.workspace_id,
-    page_id: form.page.id,
-    block_id: form.block.id,
-    answers: checked.answers,
-    visitor: visit.visitor,
-    country: visit.country,
+  // Saved by the database, which checks the times and the limit again under
+  // a lock per form, so parallel sends can't pass the limit (p308).
+  const { data: saved, error } = await admin.rpc('link_form_respond', {
+    p_workspace: form.page.workspace_id,
+    p_page: form.page.id,
+    p_block: form.block.id,
+    p_answers: checked.answers,
+    p_visitor: visit.visitor,
+    p_country: visit.country,
+    p_limit: form.gate.limit ?? null,
+    p_opens: form.gate.opens ?? null,
+    p_closes: form.gate.closes ?? null,
   });
   if (error) {
     console.error('[link/form]', error.message);
     return NextResponse.json({ error: 'That didn’t send. Try again in a moment.' }, { status: 500 });
   }
+  if (saved === 'full') return closedReply({ state: 'full' });
+  if (saved === 'soon' && form.gate.opens) return closedReply({ state: 'soon', opens: form.gate.opens });
+  if (saved === 'closed' && form.gate.closes) return closedReply({ state: 'closed', closes: form.gate.closes });
+  if (saved !== 'ok') return NextResponse.json({ error: CLOSED }, { status: 403 });
   return NextResponse.json({ ok: true }, { headers: { 'cache-control': 'no-store' } });
 }

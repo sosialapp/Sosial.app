@@ -63,10 +63,30 @@ export default function LinkInteractions({ effects, compact = false, intensity =
         { rootMargin: '0px 0px -8% 0px', threshold: 0.05 },
       );
       items.forEach((el) => io.observe(el));
+      // Blocks drawn later (the app's live preview adds, saves and re-shows
+      // blocks while editing) are watched too: unwatched, they sat hidden
+      // forever, even on screen.
+      const seen = new Set(items);
+      const mo = new MutationObserver((muts) => {
+        for (const m of muts) {
+          m.addedNodes.forEach((node) => {
+            if (!(node instanceof HTMLElement)) return;
+            const found = node.matches('[data-enter]') ? [node] : [];
+            found.push(...node.querySelectorAll<HTMLElement>('[data-enter]'));
+            for (const el of found) {
+              if (seen.has(el)) continue;
+              seen.add(el);
+              io.observe(el);
+            }
+          });
+        }
+      });
+      mo.observe(root, { childList: true, subtree: true });
       undo.push(() => {
+        mo.disconnect();
         io.disconnect();
         root.removeAttribute('data-lp-reveal-ready');
-        items.forEach((el) => el.classList.remove('lp-in', 'lp-late'));
+        seen.forEach((el) => el.classList.remove('lp-in', 'lp-late'));
       });
     }
 

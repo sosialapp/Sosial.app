@@ -3,8 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, Film, FlipHorizontal, GripVertical, HelpCircle, ImagePlus, LayoutGrid, Link2, Megaphone, Music, Plus, ShoppingBag, Trash2, Type, Users } from '@/components/icons';
 import { ClipboardList, MapPin, Timer } from 'lucide-react';
-import { BANNER_CTA_MAX, BANNER_TAGS, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type BannerTag, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
-import { FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
+import { BANNER_CTA_MAX, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
+import { cleanFormGate, formStatus, gateProblem, responsesCount, FORM_LIMIT_MAX, FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
 import { embedFor, isShortSoundcloud, type LinkBlock } from '@/lib/linkPage';
 import { Checkbox } from '@/components/linkEditor/controls';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
@@ -590,7 +590,7 @@ function localInput(iso?: string): string {
   return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}:${two(t.getMinutes())}`;
 }
 
-/** Banner: a coloured strip or a picture, its words, an optional link and button, a countdown, a label and pinning. */
+/** Banner: a coloured strip or a picture, its words, an optional link and button, a countdown, sliding and pinning. */
 function BannerFields({ edit, set, images, onPhoto }: BlockEditorProps) {
   const d = edit.data ?? {};
   const look = d.look === 'image' ? 'image' : 'text';
@@ -673,19 +673,12 @@ function BannerFields({ edit, set, images, onPhoto }: BlockEditorProps) {
           ) : null}
         </span>
       </label>
-      <label className="block">
-        <span className="mb-1 block px-1 text-xs font-semibold text-soft">Paid for? Say so</span>
-        <select id="lp-edit-tag" value={d.tag ?? ''} onChange={(e) => put({ tag: (e.target.value || undefined) as BannerTag | undefined })} className={FIELD}>
-          <option value="">No label</option>
-          {BANNER_TAGS.map((t) => (
-            <option key={t.value} value={t.value}>{t.label}</option>
-          ))}
-        </select>
-      </label>
+      {look === 'text' ? (
+        // Sliding strips belong at the top, so turning it on pins it too; the pin can still be unticked.
+        <Checkbox checked={!!d.slide} onChange={(on) => put(on ? { slide: true, pin: 'top' } : { slide: undefined })} label="Slide the words across" />
+      ) : null}
       <Checkbox checked={d.pin === 'top'} onChange={(on) => put({ pin: on ? 'top' : undefined })} label="Pin above your name" />
-      <p className="px-1 text-xs text-faint">
-        {d.cta && !edit.url ? 'Add a link to show the button. ' : ''}Label paid posts so visitors know.
-      </p>
+      {d.cta && !edit.url ? <p className="px-1 text-xs text-faint">Add a link to show the button.</p> : null}
     </div>
   );
 }
@@ -1202,7 +1195,100 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
           <input id="lp-edit-thanks" value={d.thanks ?? ''} onChange={(e) => put({ thanks: e.target.value.slice(0, FORM_THANKS_MAX) || undefined })} placeholder="Thanks! I’ll be in touch." className={FIELD} />
         </label>
       </div>
+      <p className="-mt-1 px-1 text-[11px] text-muted">Give the button its own colour and shape in the Style tab.</p>
+      <FormGateFields blockId={edit.id} data={d} put={put} />
       <p className="px-1 text-xs text-faint">Answers land in this block’s Responses tab once your page is published. More types (number, date, dropdown) are in each question’s type menu.</p>
+    </div>
+  );
+}
+
+const fromLocalInput = (v: string) => {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+};
+const whenText = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * A form's response limit and open/close times (p308), with where it stands:
+ * "12 / 50 responses", "Closes Tue, Dec 24, 6:00 PM".
+ */
+function FormGateFields({ blockId, data, put }: { blockId: string; data: NonNullable<LinkBlock['data']>; put: (patch: Partial<NonNullable<LinkBlock['data']>>) => void }) {
+  const saved = /^[0-9a-f-]{36}$/i.test(blockId);
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!saved) return;
+    let stale = false;
+    fetch(`/api/link/form/responses?block=${encodeURIComponent(blockId)}&count=1`, { cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<{ count?: number }>) : null))
+      .then((b) => !stale && typeof b?.count === 'number' && setCount(b.count))
+      .catch(() => null);
+    return () => {
+      stale = true;
+    };
+  }, [blockId, saved]);
+  const gate = cleanFormGate(data);
+  const status = formStatus(gate, count);
+  const problem = gateProblem(data);
+  const [on, setOn] = useState(!!(gate.limit || gate.opens || gate.closes));
+  const state =
+    status.state === 'soon' ? `Opens ${whenText(status.opens)}` :
+    status.state === 'closed' ? `Closed ${whenText(status.closes)}` :
+    status.state === 'full' ? 'Full: no longer accepting responses' :
+    status.closes ? `Open · closes ${whenText(status.closes)}` : 'Open';
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <span className="text-xs font-semibold text-soft">Response limit and timing</span>
+        <span className="text-xs text-muted">
+          {count !== null ? `${responsesCount(count, gate.limit)} · ` : null}
+          {state}
+        </span>
+      </div>
+      {!on ? (
+        <button type="button" onClick={() => setOn(true)} className="btn btn-ghost btn-sm">
+          <Plus className="h-4 w-4" aria-hidden="true" />Limit responses or set a time
+        </button>
+      ) : (
+        <>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label htmlFor="lp-edit-limit" className="block">
+              <span className="mb-1 block px-1 text-xs font-semibold text-soft">Max responses</span>
+              <input
+                id="lp-edit-limit"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={FORM_LIMIT_MAX}
+                step={1}
+                value={data.limit ?? ''}
+                onChange={(e) => {
+                  const n = Math.floor(Number(e.target.value));
+                  put({ limit: e.target.value && Number.isFinite(n) && n > 0 ? Math.min(FORM_LIMIT_MAX, n) : undefined });
+                }}
+                placeholder="No limit"
+                className={FIELD}
+              />
+            </label>
+            <label htmlFor="lp-edit-opens" className="block">
+              <span className="mb-1 block px-1 text-xs font-semibold text-soft">Opens</span>
+              <input id="lp-edit-opens" type="datetime-local" value={localInput(data.opens)} onChange={(e) => put({ opens: fromLocalInput(e.target.value) })} className={FIELD} />
+            </label>
+            <label htmlFor="lp-edit-closes" className="block">
+              <span className="mb-1 block px-1 text-xs font-semibold text-soft">Closes</span>
+              <input id="lp-edit-closes" type="datetime-local" value={localInput(data.closes)} onChange={(e) => put({ closes: fromLocalInput(e.target.value) })} className={FIELD} />
+            </label>
+          </div>
+          {problem ? <p className="px-1 text-xs font-semibold text-red-600">{problem}</p> : null}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <p className="text-[11px] text-muted">Leave a box empty for no limit or no time. When the form is full or outside its times, visitors see that it’s no longer accepting responses.</p>
+            {gate.limit || gate.opens || gate.closes ? (
+              <button type="button" onClick={() => put({ limit: undefined, opens: undefined, closes: undefined })} className="btn btn-ghost btn-sm">
+                Clear all
+              </button>
+            ) : null}
+          </div>
+        </>
+      )}
     </div>
   );
 }

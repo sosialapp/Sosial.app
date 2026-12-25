@@ -96,6 +96,8 @@ export default function LinkPreviewClient() {
       window.ReactNativeWebView = { postMessage: (m) => console.info('[preview → app]', m) };
     }
     if (!window.ReactNativeWebView) return;
+    // Lighter motion where the web view can't keep up (linkPage.css).
+    document.documentElement.dataset.lpApp = '';
     window.__sosialPreview = (d) => setDraft(d);
     // A block tapped in the preview: the app opens that block's editor (any
     // block, as clicking one does in the web editor). A tap on the header
@@ -135,6 +137,7 @@ export default function LinkPreviewClient() {
     post({ type: 'ready' });
     return () => {
       delete window.__sosialPreview;
+      delete document.documentElement.dataset.lpApp;
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('submit', onSubmit, true);
     };

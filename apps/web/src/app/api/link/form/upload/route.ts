@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { FORM_FILE_MAX } from '@/lib/linkForms';
-import { liveForm, startFormUpload, tooMany } from '@/lib/linkFormsServer';
+import { liveForm, liveFormStatus, startFormUpload, tooMany } from '@/lib/linkFormsServer';
 import { clientIp } from '@/lib/linkPageServer';
 
 export const runtime = 'nodejs';
@@ -34,9 +34,13 @@ async function handle(req: Request) {
   if (size <= 0) return NextResponse.json({ error: 'Pick a file to upload.' }, { status: 400 });
   if (size > FORM_FILE_MAX) return NextResponse.json({ error: 'That file is too big. The limit is 10 MB.' }, { status: 413 });
 
-  const form = await liveForm(supabaseAdmin(), body.handle, body.block);
+  const admin = supabaseAdmin();
+  const form = await liveForm(admin, body.handle, body.block);
   const field = form?.fields.find((f) => f.id === body.field && f.type === 'file');
   if (!form || !field) return NextResponse.json({ error: 'This form isn’t taking files right now.' }, { status: 404 });
+  // Not open yet, closed or full (p308): no uploads either.
+  const status = await liveFormStatus(admin, form);
+  if (status.state !== 'open') return NextResponse.json({ error: 'This form is no longer accepting responses.', status }, { status: 403 });
 
   const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'file';
   const started = startFormUpload(form.page.workspace_id, form.block.id, name);

@@ -37,7 +37,7 @@ import { BRAND_ICONS, cleanBlockStyle, isStylable, LUCIDE_ICONS, type BlockIcon,
 import { LUCIDE } from '@/components/linkBlocks/icons';
 import { draftKey } from '@/lib/linkPageDoc';
 import { cleanProfile, isBigHeader, isFormPage, pagePath, PROFILE_MAX, SHARE_MAX, SHARE_SIZE, type PageProfile } from '@/lib/linkProfile';
-import { fieldMediaIds } from '@/lib/linkForms';
+import { cleanFormButton, fieldMediaIds, formButtonLook, FORM_BUTTON_SHAPES, type FormButtonShape } from '@/lib/linkForms';
 import { QR_KINDS, QR_MAX, QR_PAGE, QR_TEXT_MAX, qrOrder, qrUrlOf, type QrLook } from '@/lib/linkQr';
 import { socialOf as socialOfUrl } from '@/lib/linkUrls';
 import { badgeText, PROVIDER_NAMES, verifiedAccounts, type Identity } from '@/lib/linkVerify';
@@ -1901,6 +1901,8 @@ export default function LinkPageEditor({
           <>
             {isStylable(draft.kind) ? (
               <ButtonStyleFields key={draft.id} alwaysOpen style={draft.style ?? {}} kind={draft.kind} images={images} pageButton={resolved.tokens.button} onChange={editStyle} onPicture={() => void openPicker('icon')} iconPicker={pickFor === 'icon' ? pickerCard : undefined} />
+            ) : draft.kind === 'form' ? (
+              <FormButtonFields data={draft.data ?? {}} pageAccent={{ color: resolved.accent, text: resolved.accentFg, radius: resolved.radius }} onChange={(patch) => editDraft({ data: { ...(draftRef.current?.data ?? {}), ...patch } })} />
             ) : draft.kind === 'faq' ? (
               <CardStyleFields style={draft.style ?? {}} pageCard={{ material: resolved.tokens.card.material, color: resolved.tokens.card.color, text: resolved.tokens.card.text }} onChange={editStyle} />
             ) : (
@@ -3639,6 +3641,59 @@ function CardStyleFields({ style, pageCard, onChange }: {
 }
 
 /**
+ * A form's send button (lib/linkForms formButtonLook): its own fill, words
+ * colour and corners. Unset parts keep the page's accent and button corners.
+ */
+function FormButtonFields({ data, pageAccent, onChange }: {
+  data: NonNullable<LinkBlock['data']>;
+  pageAccent: { color: string; text: string; radius: string };
+  onChange: (patch: Partial<NonNullable<LinkBlock['data']>>) => void;
+}) {
+  const b = cleanFormButton(data);
+  const look = formButtonLook(data);
+  const own = !!(b.btnColor || b.btnText);
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-faint">Send button</p>
+        <Segments<string>
+          label="Button colours"
+          value={own ? 'own' : 'page'}
+          options={[{ value: 'page', label: 'Page accent' }, { value: 'own', label: 'Its own' }]}
+          onChange={(v) => onChange(v === 'own' ? { btnColor: pageAccent.color.toUpperCase(), btnText: pageAccent.text.toUpperCase() } : { btnColor: undefined, btnText: undefined })}
+        />
+        {own ? (
+          <div className="flex flex-wrap gap-4">
+            <ColorField id="lp-form-btn" label="Button colour" value={look.bg ?? pageAccent.color} onChange={(v) => onChange({ btnColor: v.toUpperCase() })} />
+            <ColorField id="lp-form-btn-text" label="Text colour" value={look.fg ?? pageAccent.text} onChange={(v) => onChange({ btnText: v.toUpperCase() })} />
+          </div>
+        ) : (
+          <p className="text-xs text-muted">The button uses your page’s accent colour. Change it in Design.</p>
+        )}
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-ink">Shape</p>
+        <Segments<string>
+          label="Button shape"
+          value={b.btnShape ?? 'page'}
+          options={[{ value: 'page', label: 'Page' }, ...FORM_BUTTON_SHAPES.map((s) => ({ value: s.value, label: s.label }))]}
+          onChange={(v) => onChange({ btnShape: v === 'page' ? undefined : (v as FormButtonShape) })}
+        />
+      </div>
+      <div className="rounded-2xl bg-surface p-3">
+        <span
+          className="block py-3 text-center text-sm font-extrabold"
+          style={{ background: look.bg ?? pageAccent.color, color: look.fg ?? pageAccent.text, borderRadius: look.radius ?? pageAccent.radius }}
+        >
+          {data.submit || 'Send'}
+        </span>
+      </div>
+      <p className="text-xs text-muted">The button’s words are in Details.</p>
+    </div>
+  );
+}
+
+/**
  * A button's own style (lib/linkBlockStyle): an icon beside its words, where
  * the words sit, and a look of its own. `onChange` gets only what changed
  * (null = back to the page's look, no icon).
@@ -4228,6 +4283,21 @@ function QrCard({
       {!live.length ? <p className="mt-2 text-xs text-faint">Nothing picked: the QR button is hidden.</p> : null}
 
       <div className="mt-5 space-y-4">
+        <div>
+          <p className="mb-1.5 text-xs font-bold text-soft">Style</p>
+          <Segments<'wheel' | 'polygon'>
+            label="Style"
+            value={look.shape === 'polygon' ? 'polygon' : 'wheel'}
+            options={[
+              { value: 'wheel', label: 'Wheel' },
+              { value: 'polygon', label: 'Polygon' },
+            ]}
+            onChange={(v) => setLook({ shape: v === 'polygon' ? 'polygon' : undefined })}
+          />
+          {look.shape === 'polygon' ? (
+            <p className="mt-1.5 text-xs text-muted">One corner per link: 4 links make a square, 5 a pentagon, 6 a hexagon. Up to 3 links stay a circle.</p>
+          ) : null}
+        </div>
         <div>
           <p className="mb-1.5 text-xs font-bold text-soft">Chosen slice colour</p>
           <Segments<'theme' | 'brand' | 'custom'>

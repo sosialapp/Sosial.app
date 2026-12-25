@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { presign } from '@/lib/r2Sign';
 import { liveContent } from '@/lib/linkPageServer';
 import { r2, safeName } from '@/lib/linkFilesServer';
-import { cleanFields, type FormAnswer, type FormField, type FormFileAnswer } from '@/lib/linkForms';
+import { cleanFields, cleanFormGate, formStatus, type FormAnswer, type FormField, type FormFileAnswer, type FormGate, type FormStatus } from '@/lib/linkForms';
 import type { LinkBlock } from '@/lib/linkPage';
 
 /**
@@ -20,6 +20,8 @@ export interface LiveForm {
   page: { id: string; workspace_id: string };
   block: LinkBlock;
   fields: FormField[];
+  /** Its response limit and open/close times. */
+  gate: FormGate;
 }
 
 /** The form block a visitor can see on a published page, or null. */
@@ -32,7 +34,15 @@ export async function liveForm(admin: SupabaseClient, handle: unknown, blockId: 
   const block = live?.blocks.find((b) => b.id === blockId && b.kind === 'form' && b.visible);
   if (!block) return null;
   const fields = cleanFields(block.data?.fields);
-  return fields.length ? { page, block, fields } : null;
+  return fields.length ? { page, block, fields, gate: cleanFormGate(block.data) } : null;
+}
+
+/** Where a live form stands now, counting its responses only when it has a limit (p308). */
+export async function liveFormStatus(admin: SupabaseClient, form: LiveForm, now = Date.now()): Promise<FormStatus> {
+  const byTime = formStatus(form.gate, null, now);
+  if (byTime.state !== 'open' || !form.gate.limit) return byTime;
+  const { count } = await admin.from('link_form_responses').select('id', { count: 'exact', head: true }).eq('block_id', form.block.id);
+  return formStatus(form.gate, count ?? 0, now);
 }
 
 /* ------------------------------------------------------------ limits --- */

@@ -7,7 +7,7 @@ import { BrandIcon, brandColor } from '@/components/BrandIcon';
 import SosialBolt from '@/components/SosialBolt';
 import { holdBackground } from '@/components/linkTilt';
 import { qrBrand, qrLogoBox, qrLogoMarkup, qrSvg } from '@/components/qrLogo';
-import { polar, qrPaint, qrSoftLayers, sliceAngles, sliceAt, sliceLabel, slicePath, type QrItem, type QrLook } from '@/lib/linkQr';
+import { polar, qrPaint, qrShape, qrSoftLayers, sliceLabel, type QrItem, type QrLook } from '@/lib/linkQr';
 
 /**
  * The QR wheel (lib/linkQr), opened from the page's top-right corner: the
@@ -22,7 +22,8 @@ import { polar, qrPaint, qrSoftLayers, sliceAngles, sliceAt, sliceLabel, slicePa
  *
  * The owner's QrLook picks the highlight colour (accent, brand or a hex),
  * dots in that colour, where the caption sits (or a line of their own) and
- * a logo in the middle of the code. Slices show their icon only.
+ * a logo in the middle of the code. Slices show their icon only. Its shape
+ * picks the outline: the ring, or a polygon with a corner per link (qrShape).
  */
 
 const SIZE = 300;
@@ -83,6 +84,8 @@ export default function LinkQrWheel({
   const paint = item ? paintOf(item) : null;
   const logo = useMemo(() => (open && item && paint && logoOn ? qrLogoMarkup(item, paint.code, branded) : null), [open, item, paint?.code, logoOn, branded]); // eslint-disable-line react-hooks/exhaustive-deps
   const caption = look?.caption ?? 'bottom';
+  const shape = useMemo(() => qrShape(n, look, C, R_IN, R_OUT, 1.8, QR_SIDE), [n, look?.shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [vx, vy, vw, vh] = shape.vb;
 
   const show = useCallback(() => {
     setHost(triggerRef.current?.closest('.lp-root') as HTMLElement | null);
@@ -115,9 +118,9 @@ export default function LinkQrWheel({
   // The highlight turns to the chosen slice the short way round.
   useEffect(() => {
     if (n < 2) return;
-    const target = sliceAngles(Math.min(sel, n - 1), n).mid;
+    const target = shape.angles(Math.min(sel, n - 1)).mid;
     setRot((cur) => cur + ((((target - cur) % 360) + 540) % 360) - 180);
-  }, [sel, n]);
+  }, [sel, n, shape]);
 
   // The sheet lives inside the page root (it needs the page's colours), at its end.
   useEffect(() => {
@@ -157,11 +160,11 @@ export default function LinkQrWheel({
   const sliceFrom = (e: React.PointerEvent) => {
     const r = wheelRef.current?.getBoundingClientRect();
     if (!r) return null;
-    const scale = SIZE / r.width;
-    const dx = (e.clientX - r.left) * scale - C;
-    const dy = (e.clientY - r.top) * scale - C;
-    if (Math.hypot(dx, dy) < R_IN - 4) return null;
-    return sliceAt(dx, dy, n);
+    const scale = vw / r.width;
+    const dx = (e.clientX - r.left) * scale + vx - C;
+    const dy = (e.clientY - r.top) * scale + vy - C;
+    if (shape.inside(dx, dy)) return null;
+    return shape.at(dx, dy);
   };
 
   const share = async () => {
@@ -243,10 +246,18 @@ export default function LinkQrWheel({
           </div>
 
           {caption === 'top' ? now : null}
-          <div className="lp-qr-wheel" role="radiogroup" aria-label="Choose a link" tabIndex={0} onKeyDown={onWheelKey}>
+          <div
+            className="lp-qr-wheel"
+            data-shape={shape.polygon ? 'polygon' : undefined}
+            style={shape.polygon ? { aspectRatio: `${vw} / ${vh}`, width: 'min(100%, 320px)' } : undefined}
+            role="radiogroup"
+            aria-label="Choose a link"
+            tabIndex={0}
+            onKeyDown={onWheelKey}
+          >
             <svg
               ref={wheelRef}
-              viewBox={`0 0 ${SIZE} ${SIZE}`}
+              viewBox={`${vx} ${vy} ${vw} ${vh}`}
               className="lp-qr-svg"
               onPointerDown={(e) => {
                 const i = sliceFrom(e);
@@ -263,42 +274,41 @@ export default function LinkQrWheel({
               onPointerUp={() => (dragging.current = false)}
               onPointerCancel={() => (dragging.current = false)}
             >
-              {items.map((it, i) => {
-                const a = sliceAngles(i, n);
-                return (
-                  <path key={it.id} d={slicePath(C, C, R_IN, R_OUT, a.start, a.end, n > 1 ? 1.8 : 0)} className="lp-qr-slice" fillRule="evenodd" />
-                );
-              })}
+              {items.map((it, i) => (
+                <path key={it.id} d={shape.path(i)} className="lp-qr-slice" fillRule="evenodd" />
+              ))}
               {/* The highlight: one slice's shape, turned to the chosen one. */}
               <path
-                d={n > 1 ? slicePath(C, C, R_IN, R_OUT, -180 / n, 180 / n, 1.8) : slicePath(C, C, R_IN, R_OUT, 0, 360, 0)}
+                d={shape.cursor}
                 className="lp-qr-cursor"
                 fillRule="evenodd"
                 style={{ transform: `rotate(${rot}deg)`, fill: paint.fill }}
               />
-              <circle cx={C} cy={C} r={DISC} className="lp-qr-disc" />
+              {shape.disc ? <path d={shape.disc} className="lp-qr-disc" /> : <circle cx={C} cy={C} r={DISC} className="lp-qr-disc" />}
               {gone ? (
-                <g transform={`translate(${C - QR_SIDE / 2} ${C - QR_SIDE / 2}) scale(${QR_SIDE / gone.n})`}>
+                <g transform={`translate(${C + shape.qr[0] - QR_SIDE / 2} ${C + shape.qr[1] - QR_SIDE / 2}) scale(${QR_SIDE / gone.n})`}>
                   <path key={gone.key} d={gone.d} fill={gone.ink} fillRule="evenodd" className="lp-qr-out" />
                 </g>
               ) : null}
-              <g key={item.url} transform={`translate(${C - QR_SIDE / 2} ${C - QR_SIDE / 2}) scale(${QR_SIDE / qr.n})`}>
-                <path d={layers!.eyes} fill={paint.code} fillRule="evenodd" className="lp-qr-eyes" />
-                {layers!.rings.map((d, i) => (
-                  <path key={i} d={d} fill={paint.code} className="lp-qr-ring" style={{ animationDelay: `${60 + i * 34}ms` }} />
-                ))}
-                {logo && layers!.hole ? (
-                  // Placed by the outer group; the inner one pops in (a CSS transform would replace the placement).
-                  <g transform={`translate(${qrLogoBox(qr.n, layers!.hole).x} ${qrLogoBox(qr.n, layers!.hole).x}) scale(${qrLogoBox(qr.n, layers!.hole).s / 24})`}>
-                    <g className="lp-qr-logo" dangerouslySetInnerHTML={{ __html: logo }} />
-                  </g>
-                ) : null}
+              <g key={item.url} transform={`translate(${C + shape.qr[0] - QR_SIDE / 2} ${C + shape.qr[1] - QR_SIDE / 2}) scale(${QR_SIDE / qr.n})`}>
+                {/* The whole code as one piece, for the app preview's lighter motion (a CSS transform would replace the placement above). */}
+                <g className="lp-qr-code">
+                  <path d={layers!.eyes} fill={paint.code} fillRule="evenodd" className="lp-qr-eyes" />
+                  {layers!.rings.map((d, i) => (
+                    <path key={i} d={d} fill={paint.code} className="lp-qr-ring" style={{ animationDelay: `${60 + i * 34}ms` }} />
+                  ))}
+                  {logo && layers!.hole ? (
+                    // Placed by the outer group; the inner one pops in (a CSS transform would replace the placement).
+                    <g transform={`translate(${qrLogoBox(qr.n, layers!.hole).x} ${qrLogoBox(qr.n, layers!.hole).x}) scale(${qrLogoBox(qr.n, layers!.hole).s / 24})`}>
+                      <g className="lp-qr-logo" dangerouslySetInnerHTML={{ __html: logo }} />
+                    </g>
+                  ) : null}
+                </g>
               </g>
             </svg>
             {/* The slice icons, laid over the ring (names are in aria-label and the caption). */}
             {items.map((it, i) => {
-              const a = sliceAngles(i, n);
-              const [x, y] = polar(C, C, (R_IN + R_OUT) / 2, n === 1 ? 0 : a.mid);
+              const [x, y] = polar(C, C, shape.iconR, n === 1 ? 0 : shape.angles(i).mid);
               const brand = qrBrand(it);
               const on = i === sel;
               return (
@@ -311,7 +321,7 @@ export default function LinkQrWheel({
                   tabIndex={-1}
                   className="lp-qr-label"
                   data-on={on ? '' : undefined}
-                  style={{ left: `${(x / SIZE) * 100}%`, top: `${(y / SIZE) * 100}%`, ...(on ? { color: paintOf(it).ink } : {}) }}
+                  style={{ left: `${((x - vx) / vw) * 100}%`, top: `${((y - vy) / vh) * 100}%`, ...(on ? { color: paintOf(it).ink } : {}) }}
                   onClick={() => pick(i)}
                 >
                   {brand ? (
@@ -339,7 +349,7 @@ export default function LinkQrWheel({
               Save QR
             </button>
           </div>
-          {n > 1 ? <p className="lp-qr-hint">Tap a slice, or slide your finger round the ring.</p> : null}
+          {n > 1 ? <p className="lp-qr-hint">{shape.polygon ? 'Tap a corner, or slide your finger round the shape.' : 'Tap a slice, or slide your finger round the ring.'}</p> : null}
         </div>
       </div>
     ) : null;

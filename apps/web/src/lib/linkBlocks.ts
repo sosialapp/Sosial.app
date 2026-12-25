@@ -3,7 +3,7 @@ import { BRAND_ICONS, type BlockStyle } from './linkBlockStyle';
 import type { LinkBlock } from './linkPage';
 import { cleanSell, formatPrice, type ProductSell } from './linkSelling';
 import { detectLink, normalizeUrl } from './linkUrls';
-import { cleanFields, emptyForm, FORM_SUBMIT_MAX, FORM_THANKS_MAX, type FormField } from './linkForms';
+import { cleanFields, cleanFormButton, cleanFormGate, emptyForm, FORM_SUBMIT_MAX, FORM_THANKS_MAX, type FormButtonShape, type FormField } from './linkForms';
 
 /**
  * The block registry (Sosial Pages phase 1, slice 3): what each kind of link
@@ -24,12 +24,10 @@ export type LinkBlockKind = (typeof BLOCK_KINDS)[number];
 export type FlipSide = 'text' | 'image';
 /** Banner (phase 4, slice 2): a coloured strip with words, or a picture with words over it. */
 export type BannerLook = 'text' | 'image';
-/** A label that tells visitors a banner is paid for. */
-export type BannerTag = 'ad' | 'sponsored';
-export const BANNER_TAGS: { value: BannerTag; label: string }[] = [
-  { value: 'sponsored', label: 'Sponsored' },
-  { value: 'ad', label: 'Ad' },
-];
+/** How many times a sliding banner's words repeat in one loop, so short words fill the strip without a gap. */
+export function slideRepeats(chars: number): number {
+  return Math.min(8, Math.max(1, Math.ceil(60 / Math.max(1, chars))));
+}
 export const BANNER_CTA_MAX = 30;
 /** Video (phase 4, slice 3): the clip's shape. */
 export const VIDEO_ASPECTS = [
@@ -245,12 +243,13 @@ export interface LinkBlockData {
   /** flip: what each side shows. Text: title (front) / subtitle (back). Image: media_id / media2_id. */
   front?: FlipSide;
   back?: FlipSide;
-  /** banner: its look, button words, countdown end (ISO time), disclosure label, and pinned above the header. */
+  /** banner: its look, button words, countdown end (ISO time), and pinned above the header. */
   look?: BannerLook;
   cta?: string;
   ends?: string;
-  tag?: BannerTag;
   pin?: 'top';
+  /** banner, colour strip only: its words slide across in a loop. */
+  slide?: true;
   /** video: its shape, and whether it plays itself as a silent loop (no controls). */
   aspect?: VideoAspect;
   loop?: true;
@@ -273,6 +272,14 @@ export interface LinkBlockData {
   fields?: FormField[];
   submit?: string;
   thanks?: string;
+  /** form: the send button's own fill, words colour and shape (formButtonLook); unset = the page accent and corners. */
+  btnColor?: string;
+  btnText?: string;
+  btnShape?: FormButtonShape;
+  /** form: the most responses it takes, and when it opens and closes (FormGate, p308). */
+  limit?: number;
+  opens?: string;
+  closes?: string;
   /** countdown: its style, the message when it's over (or hide it then); `ends`, `cta` as for a banner. */
   timer?: CountdownStyle;
   done?: string;
@@ -474,15 +481,15 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
       if (cta) out.cta = cta;
       const ends = cleanEnds(d.ends);
       if (ends) out.ends = ends;
-      if (BANNER_TAGS.some((t) => t.value === d.tag)) out.tag = d.tag as BannerTag;
       if (d.pin === 'top') out.pin = 'top';
+      if (d.slide === true && out.look === 'text') out.slide = true;
       return out;
     },
     check: (d, data) =>
       data.look === 'image' ? (d.media_id ? null : 'Pick the banner’s picture.') : d.title.trim() ? null : 'Give the banner some words.',
     // A text banner keeps no picture.
     finish: (row, _d, data) => (data.look === 'image' ? row : { ...row, media_id: null }),
-    summary: (b) => [b.data?.look === 'image' ? 'Picture' : 'Text', b.data?.ends ? 'countdown' : '', b.data?.pin === 'top' ? 'pinned to the top' : ''].filter(Boolean).join(' · '),
+    summary: (b) => [b.data?.look === 'image' ? 'Picture' : b.data?.slide ? 'Sliding text' : 'Text', b.data?.ends ? 'countdown' : '', b.data?.pin === 'top' ? 'pinned to the top' : ''].filter(Boolean).join(' · '),
   },
 
   video: {
@@ -562,6 +569,7 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
       if (submit) out.submit = submit;
       const thanks = str(d.thanks, FORM_THANKS_MAX);
       if (thanks) out.thanks = thanks;
+      Object.assign(out, cleanFormGate(d), cleanFormButton(d));
       // The banner's own shape, so it shows whole (not cropped).
       return { ...out, ...mediaSize(d) };
     },

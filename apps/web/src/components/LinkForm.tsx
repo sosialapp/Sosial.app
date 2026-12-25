@@ -1,8 +1,18 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Image from 'next/image';
-import { checkAnswer, FORM_FILE_MAX, FORM_LONG_MAX, FORM_SHORT_MAX, type FormAnswerValue, type FormField, type FormFileAnswer } from '@/lib/linkForms';
+import { checkAnswer, formStatus, FORM_FILE_MAX, FORM_LONG_MAX, FORM_SHORT_MAX, timeLeft, type FormAnswerValue, type FormField, type FormFileAnswer, type FormGate, type FormStatus } from '@/lib/linkForms';
+
+/** A date and time in the visitor's own words: "Dec 24, 6:00 PM". */
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** What a form that isn't taking answers says instead of its questions (p308). */
+export function closedText(s: Exclude<FormStatus, { state: 'open' }>): { head: string; more?: string } {
+  if (s.state === 'soon') return { head: 'This form isn’t open yet.', more: `Opens on ${when(s.opens)}.` };
+  if (s.state === 'full') return { head: 'This form is no longer accepting responses.', more: 'It has all the responses it needs.' };
+  return { head: 'This form is no longer accepting responses.', more: `It closed on ${when(s.closes)}.` };
+}
 
 /**
  * A form block on a link page (lib/linkForms): the visitor answers, attaches
@@ -69,6 +79,8 @@ export default function LinkForm({
   media = {},
   submit,
   thanks,
+  gate = {},
+  button,
 }: {
   blockId: string;
   /** The live page's handle; null = the editor's preview, which never sends. */
@@ -83,8 +95,39 @@ export default function LinkForm({
   media?: Record<string, QuestionMediaSrc>;
   submit?: string;
   thanks?: string;
+  /** Its response limit and open/close times (p308). */
+  gate?: FormGate;
+  /** The send button's own colours and corners (formButtonLook); null parts keep the page's. */
+  button?: { bg: string | null; fg: string | null; radius: number | null };
 }) {
   const uid = useId();
+  const sendStyle: CSSProperties | undefined = button && (button.bg || button.fg || button.radius !== null)
+    ? {
+        ...(button.bg ? { background: button.bg } : {}),
+        ...(button.fg ? { color: button.fg } : {}),
+        ...(button.radius !== null ? { borderRadius: button.radius } : {}),
+      }
+    : undefined;
+  // The clock starts after the page loads (the page is cached), and ticks while a time is set.
+  const [now, setNow] = useState<number | null>(null);
+  const timed = !!(gate.opens || gate.closes);
+  useEffect(() => {
+    setNow(Date.now());
+    if (!timed) return;
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, [timed]);
+  // The limit needs a count only the server has: asked once the page loads, and after each send.
+  const [server, setServer] = useState<FormStatus | null>(null);
+  const check = useCallback(async () => {
+    if (!handle || !gate.limit) return;
+    const res = await fetch(`/api/link/form?handle=${encodeURIComponent(handle)}&block=${encodeURIComponent(blockId)}`, { cache: 'no-store' }).catch(() => null);
+    const body = res?.ok ? ((await res.json().catch(() => null)) as { status?: FormStatus } | null) : null;
+    if (body?.status) setServer(body.status);
+  }, [handle, blockId, gate.limit]);
+  useEffect(() => void check(), [check]);
+  const byTime: FormStatus = now === null ? { state: 'open' } : formStatus(gate, null, now);
+  const status: FormStatus = byTime.state === 'open' && server && server.state !== 'open' ? server : byTime;
   const [values, setValues] = useState<Record<string, FormAnswerValue>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [uploads, setUploads] = useState<Record<string, Upload>>({});
@@ -161,9 +204,16 @@ export default function LinkForm({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ handle, block: blockId, answers: values, hp: honey.current?.value ?? '' }),
       });
-      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; errors?: Record<string, string> };
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; errors?: Record<string, string>; status?: FormStatus };
       if (res.ok && body.ok) {
         setState('sent');
+        if (gate.limit) void check();
+        return;
+      }
+      // Closed or full since the page loaded: show it instead of the questions.
+      if (res.status === 403 && body.status && body.status.state !== 'open') {
+        setServer(body.status);
+        setState('idle');
         return;
       }
       if (body.errors) setErrors(body.errors);
@@ -179,19 +229,39 @@ export default function LinkForm({
       <section className="lp-card lp-form w-full px-5 py-8 text-center" aria-live="polite">
         <span className="lp-form-done" aria-hidden="true">✓</span>
         <p className="mt-3 whitespace-pre-line font-bold">{thanks || 'Thanks! Your answers were sent.'}</p>
-        <button
-          type="button"
-          className="lp-form-again mt-3"
-          onClick={() => {
-            setValues({});
-            setState('idle');
-          }}
-        >
-          Send another
-        </button>
+        {status.state === 'open' ? (
+          <button
+            type="button"
+            className="lp-form-again mt-3"
+            onClick={() => {
+              setValues({});
+              setState('idle');
+              void check();
+            }}
+          >
+            Send another
+          </button>
+        ) : null}
       </section>
     );
   }
+
+  if (status.state !== 'open') {
+    const t = closedText(status);
+    return (
+      <section className="lp-card lp-form w-full overflow-hidden" aria-label={title || 'Form'}>
+        <div className="flex flex-col gap-3 px-5 py-6">
+          {title ? <h2 className="text-[1.125em]/[calc(1.5/1.125)] font-extrabold">{title}</h2> : null}
+          <div className="lp-form-closed" role="status">
+            <p className="font-bold">{t.head}</p>
+            {t.more ? <p className="mt-1 text-[0.875em]/[calc(1.25/0.875)] opacity-75">{t.more}</p> : null}
+          </div>
+          {!handle ? <p className="text-[0.8125em] opacity-60">Preview: visitors see this until you change the form’s limit or times.</p> : null}
+        </div>
+      </section>
+    );
+  }
+  const left = status.closes ? timeLeft(status.closes, now ?? Date.now()) : null;
 
   return (
     <form ref={formRef} onSubmit={send} noValidate className="lp-card lp-form w-full overflow-hidden" aria-label={title || 'Form'}>
@@ -327,7 +397,12 @@ export default function LinkForm({
         {problem ? (
           <p className="lp-form-err" role="alert">{problem}</p>
         ) : null}
-        <button type="submit" className="lp-form-send" disabled={state === 'sending'}>
+        {status.closes && left ? (
+          <p className="lp-form-closes">
+            Closes {when(status.closes)} · {left} left
+          </p>
+        ) : null}
+        <button type="submit" className="lp-form-send" disabled={state === 'sending'} style={sendStyle}>
           {state === 'sending' ? 'Sending…' : submit || 'Send'}
         </button>
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanQr, cleanQrLook, inkOnWhite, qrItems, qrOrder, qrPaint, qrPath, qrSoftLayers, sliceAngles, sliceAt, sliceLabel } from './linkQr';
+import { cleanQr, cleanQrLook, inkOnWhite, qrItems, qrOrder, qrPaint, qrPath, qrShape, qrSoftLayers, sliceAngles, sliceAt, sliceLabel } from './linkQr';
 import type { LinkBlock } from './linkPage';
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -125,5 +125,49 @@ describe('soft QR layers', () => {
     expect(l.rings).toHaveLength(7);
     expect(l.rings.every((r) => r.length > 0)).toBe(true);
     expect(l.eyes + l.rings.join('')).toBe(qrSoftPath('https://example.com/@maya').d);
+  });
+});
+
+describe('qrShape', () => {
+  const poly = { shape: 'polygon' as const };
+
+  it('keeps the shape field and drops junk', () => {
+    expect(cleanQrLook({ shape: 'polygon' })).toEqual({ shape: 'polygon' });
+    expect(cleanQrLook({ shape: 'star' })).toBeUndefined();
+  });
+
+  it('is the ring for the wheel, and for up to three links', () => {
+    expect(qrShape(4, undefined, 150, 98, 148).polygon).toBe(false);
+    expect(qrShape(1, poly, 150, 98, 148).polygon).toBe(false);
+    expect(qrShape(2, poly, 150, 98, 148).polygon).toBe(false);
+    expect(qrShape(3, poly, 150, 98, 148).polygon).toBe(false);
+    expect(qrShape(4, undefined, 150, 98, 148).vb).toEqual([0, 0, 300, 300]);
+    expect(qrShape(4, undefined, 150, 98, 148).disc).toBeNull();
+    expect(qrShape(4, undefined, 150, 98, 148).qr).toEqual([0, 0]);
+  });
+
+  it('gives 4 to 6 links a corner each: odd counts point up, even ones sit flat', () => {
+    for (let n = 4; n <= 6; n++) {
+      const s = qrShape(n, poly, 150, 98, 148);
+      expect(s.polygon).toBe(true);
+      expect(s.path(0)).toMatch(/^M.*Q.*Q.*Z$/);
+      // The middle is the same shape, and holds the whole code (118 wide).
+      expect(s.disc).toMatch(/^M.*Z$/);
+      for (const [x, y] of [[-59, -59], [59, -59], [59, 59], [-59, 59]]) expect(s.inside(x + s.qr[0], y + s.qr[1])).toBe(true);
+      expect(s.inside(0, -s.reach + 5)).toBe(false);
+      // Every corner's own direction lands on its own slice.
+      for (let i = 0; i < n; i++) {
+        const rad = (s.angles(i).mid * Math.PI) / 180;
+        expect(s.at(Math.sin(rad), -Math.cos(rad))).toBe(i);
+      }
+
+    }
+    expect(qrShape(5, poly, 150, 98, 148).angles(0).mid).toBe(0);
+    expect(qrShape(4, poly, 150, 98, 148).angles(0).mid).toBe(45);
+    // A pentagon holds the code a little low, where it is wide; even shapes keep it centred.
+    expect(qrShape(5, poly, 150, 98, 148).qr[1]).toBeGreaterThan(0);
+    expect(qrShape(4, poly, 150, 98, 148).qr).toEqual([0, 0]);
+    const [, , w, h] = qrShape(4, poly, 150, 98, 148).vb;
+    expect(Math.abs(w - h)).toBeLessThan(0.01);
   });
 });
