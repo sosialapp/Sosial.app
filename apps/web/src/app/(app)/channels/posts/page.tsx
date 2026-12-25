@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from '@/components/icons';
 import ChannelPostsView from '@/components/ChannelPostsView';
-import { fetchLiveChannels } from '@/lib/posts';
+import { fetchPostingChannels } from '@/lib/posts';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 import { getLocale } from '@/lib/i18n/server';
 import { channelPostMessages } from '@/lib/i18n/channelPosts';
@@ -15,7 +15,7 @@ export default async function ChannelPostsPage({ searchParams }: { searchParams:
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
   const sb = await createClient();
-  const channels = await fetchLiveChannels(sb, ctx.workspace.id);
+  const channels = await fetchPostingChannels(sb, ctx.workspace.id, ctx.workspace.role);
   const params = await searchParams;
   const locale = await getLocale();
   const m = channelPostMessages[locale] ?? channelPostMessages.en;

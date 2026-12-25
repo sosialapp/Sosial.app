@@ -3,8 +3,8 @@
  *
  * deleteOnNetwork() is the one place that knows each platform's delete call.
  * Two jobs use it:
- *  - 'delete_post_target' { post_target_id }: a Sosial post was deleted
- *    (p88 trigger), so its sent targets go too.
+ *  - 'delete_post_target' { channel_id, remote_id, channel_post_id }: the user
+ *    deleted a Sosial post from the networks too (p333), so its sent copies go.
  *  - 'delete_channel_post' { channel_post_id }: the Posts view (p248) deletes
  *    any of the latest posts, made in Sosial or not.
  *
@@ -25,8 +25,8 @@ import { pinContentApi, pinContentToken } from './pinterest';
 import { ghostJwt } from './ghost';
 import { warn, info, debug } from './logger';
 
-const FB_GRAPH = 'https://graph.facebook.com/v21.0';
-const IG_GRAPH = 'https://graph.instagram.com/v21.0';
+const FB_GRAPH = 'https://graph.facebook.com/v27.0';
+const IG_GRAPH = 'https://graph.instagram.com/v27.0';
 const THREADS_API = 'https://graph.threads.net/v1.0';
 const X_API = 'https://api.x.com/2';
 const YT_API = 'https://www.googleapis.com/youtube/v3';
@@ -46,7 +46,7 @@ export class DeleteUnsupported extends Error {}
 /** Where the user can delete it themselves, for the unsupported case. */
 export const IN_APP_ONLY: Record<string, string> = {
   tiktok: 'TikTok does not let apps delete videos. Open the video in the TikTok app and delete it there.',
-  tiktok_business: 'TikTok Business does not let apps delete videos. Open the video in the TikTok app and delete it there.',
+  tiktok_business: 'TikTok does not let apps delete videos. Open the video in the TikTok app and delete it there.',
 };
 
 /** Instagram only lets apps delete posts on accounts connected through a
@@ -338,38 +338,38 @@ export async function handleDeletePostTarget(job: Job): Promise<void> {
   if (!postTargetId) throw new Error(`job ${job.id}: missing post_target_id`);
   debug(`delete_post_target ${postTargetId} (job ${job.id})`);
 
-  const rows = await rest<any[]>(
-    `/rest/v1/post_targets?id=eq.${encodeURIComponent(postTargetId)}` +
-      `&select=id,provider,remote_id,remote_url,channel_id,status&limit=1`,
-  );
-  const target = rows?.[0];
-  if (!target) {
-    debug(`target ${postTargetId} gone, nothing to delete remotely`);
+  // The target's row went with the post, so the job itself says what to delete.
+  const remoteId = String(job.payload?.remote_id ?? '');
+  const channelId = String(job.payload?.channel_id ?? '');
+  if (!remoteId || !channelId) {
+    warn(`delete_post_target ${postTargetId}: queued without the post's network id, left live`);
     return;
   }
-  // Never sent = nothing exists on the platform.
-  if (!target.remote_id) {
-    debug(`target ${postTargetId} has no remote_id, skipping remote delete`);
-    return;
-  }
-  const ch = target.channel_id ? await getChannel(target.channel_id) : null;
+  // The post's row in Latest posts outlives it: it shows how the delete went.
+  const note = async (body: Record<string, unknown>) => {
+    const id = String(job.payload?.channel_post_id ?? '');
+    if (id) await patchChannelPost(id, body).catch(() => undefined);
+  };
+  const ch = await getChannel(channelId);
   if (!ch) {
-    debug(`channel for target ${postTargetId} gone, cannot delete remotely`);
+    info(`channel for target ${postTargetId} gone, ${remoteId} left live`);
+    return;
+  }
+  if (ch.c.status && ch.c.status !== 'connected') {
+    info(`${ch.c.provider} ${remoteId}: channel disconnected, left live`);
+    await note({ delete_error: 'This channel is disconnected. Reconnect it in Connect, then try again.' });
     return;
   }
 
   try {
-    const how = await deleteOnNetwork(ch.c, ch.t, String(target.remote_id));
-    info(`remote post ${how} ${ch.c.provider}/${target.remote_id}`);
-    await rest(`/rest/v1/channel_posts?channel_id=eq.${encodeURIComponent(ch.c.id)}&post_target_id=eq.${encodeURIComponent(postTargetId)}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ deleted_at: new Date().toISOString() }),
-    }).catch(() => undefined);
+    const how = await deleteOnNetwork(ch.c, ch.t, remoteId);
+    info(`remote post ${how} ${ch.c.provider}/${remoteId}`);
+    await note({ deleted_at: new Date().toISOString(), delete_outcome: how, delete_error: null });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    await note({ delete_error: msg });
     if (e instanceof DeleteUnsupported) {
-      info(`${ch.c.provider} ${target.remote_id}: ${msg}, left live`);
+      info(`${ch.c.provider} ${remoteId}: ${msg}, left live`);
       return;
     }
     warn(`delete_post_target failed: ${msg}`);

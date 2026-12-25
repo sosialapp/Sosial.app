@@ -29,6 +29,7 @@ import { createClient } from '@/lib/supabase/client';
 import {
   approvePost,
   deletePost,
+  deletePostEverywhere,
   deletePostKeepRemote,
   requestChanges,
   retryFailedTargets,
@@ -41,6 +42,8 @@ import { mediaThumbUrl, imageThumb, THUMB_WIDTHS } from '@/lib/media';
 import { formatDateTime } from '@/lib/format';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import SocialPost from '@/components/SocialPost';
+import { ShopPostSales } from '@/components/TikTokShopSales';
+import { ShopPostStats } from '@/components/TikTokShopSeller';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
@@ -509,6 +512,9 @@ function PreviewDialog({
             </section>
           ) : null}
 
+          {sent ? <ShopPostSales targets={sentTargets} /> : null}
+          {sent ? <ShopPostStats workspaceId={workspaceId} targets={sentTargets} /> : null}
+
           <footer className="flex items-center justify-end gap-2 border-t border-line-soft px-5 py-3">
             <button type="button" onClick={onClose} className="btn btn-sm btn-ghost">
               {t('close')}
@@ -627,7 +633,7 @@ export default function PostList({
       else setDirect((prev) => prev.filter((x) => x.id !== d.id));
       return;
     }
-    await runMany(ask.key, ask.ids, (sb, id) => (mode === 'sosial' ? deletePostKeepRemote(sb, id) : deletePost(sb, id)));
+    await runMany(ask.key, ask.ids, (sb, id) => (mode === 'sosial' ? deletePostKeepRemote(sb, id) : deletePostEverywhere(sb, id)));
   }
 
   // Sent and All also list what was posted straight on the network.

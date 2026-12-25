@@ -36,6 +36,7 @@ function fakeSb(mediaRows: { id: string; kind: string }[]) {
           data: table === 'media_assets' ? mediaRows : null,
           error: null,
         });
+      q.maybeSingle = () => Promise.resolve({ data: null, error: null });
       q.single = () => Promise.resolve({ data: { id: 'p1' }, error: null });
       return q;
     },

@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ALL_PROVIDERS, formatList, isMultiFormat, isPublishableProvider } from './providers';
 import { assertQueueLeadTime } from './queue';
+import { VK_NO_MEDIA } from './compat';
+import { missingPhotoLogin, photoLoginRefusal } from './ttPhotoLogin';
 import { uploadMedia } from './mediaUpload';
 import type { ConnectedChannel, MediaAssetRow, PostMediaRow, PostWithTargets, WorkspaceInfo } from './types';
 
@@ -194,7 +196,54 @@ export async function fetchLiveChannels(sb: SupabaseClient, workspaceId: string)
   return orderChannels((data ?? []) as unknown as ConnectedChannel[]);
 }
 
-/** Channels that refuse text-only posts (mobile mediaBlock parity). */
+/**
+ * The live channels this person may post to (p342): a teammate limited to some
+ * channels in Team only sees those in the pickers. The database refuses the
+ * others anyway, so a failed lookup shows them all.
+ */
+export async function fetchPostingChannels(
+  sb: SupabaseClient,
+  workspaceId: string,
+  role: WorkspaceInfo['role'],
+): Promise<ConnectedChannel[]> {
+  const [channels, usable] = await Promise.all([fetchLiveChannels(sb, workspaceId), usableChannelIds(sb, role)]);
+  return usable ? channels.filter((c) => usable.has(c.id)) : channels;
+}
+
+/** The channels a teammate has in Team. null: no limit, or the lookup failed. */
+async function usableChannelIds(sb: SupabaseClient, role: WorkspaceInfo['role']): Promise<Set<string> | null> {
+  if (role !== 'member') return null;
+  const { data, error } = await sb.rpc('my_channel_ids');
+  return error ? null : new Set((data ?? []) as string[]);
+}
+
+/**
+ * Posts and channels for Analytics (p345): a limited teammate gets their own
+ * channels only. The database keeps the other channels' numbers back anyway;
+ * this also leaves out those channels and what was posted to them.
+ */
+export async function fetchAnalyticsScope(
+  sb: SupabaseClient,
+  workspaceId: string,
+  role: WorkspaceInfo['role'],
+): Promise<{ posts: PostWithTargets[]; channels: ConnectedChannel[] }> {
+  const [posts, channels, usable] = await Promise.all([
+    fetchPostsLite(sb, workspaceId),
+    fetchChannels(sb, workspaceId),
+    usableChannelIds(sb, role),
+  ]);
+  return usable ? { posts: postsOn(posts, usable), channels: channels.filter((c) => usable.has(c.id)) } : { posts, channels };
+}
+
+/** Posts with only the targets on these channels; posts left with none go. */
+export function postsOn<P extends { post_targets?: { channel_id: string }[] | null }>(posts: P[], usable: Set<string>): P[] {
+  return posts
+    .map((p) => ({ ...p, post_targets: (p.post_targets ?? []).filter((t) => usable.has(t.channel_id)) }))
+    .filter((p) => p.post_targets.length > 0);
+}
+
+/** Channels that refuse text-only posts (mobile mediaBlock parity). VK is the
+ *  other way round: it refuses any photo or video. */
 const MEDIA_PROVIDERS = ['tiktok', 'tiktok_business', 'instagram', 'pinterest', 'youtube'];
 
 /**
@@ -205,6 +254,7 @@ export function mediaBlock(
   providers: string[],
   media: { kind: string }[],
 ): { message: string } | null {
+  if (media.length && providers.includes('vk')) return { message: VK_NO_MEDIA };
   const flagged = [...new Set(providers.filter((p) => MEDIA_PROVIDERS.includes(p)))];
   const missing = flagged.filter((p) =>
     p === 'youtube' ? !media.some((m) => m.kind === 'video') : media.length === 0,
@@ -240,7 +290,7 @@ export function threadSegments(bodies: string[]): string[] {
  */
 export type MediaInput =
   | { file: File; kind: 'image' | 'video' }
-  | { mediaId: string; kind: 'image' | 'video' };
+  | { mediaId: string; kind: 'image' | 'video' | 'document' };
 
 export interface ComposeArgs {
   workspaceId: string;
@@ -371,6 +421,42 @@ export function assertTikTokAudience(
   }
 }
 
+/**
+ * TikTok photo posts go out with the account's regular TikTok login (TikTok's
+ * Business API refuses photos), so refuse them up front for a TikTok channel
+ * that has none, instead of queueing a post that will fail. Drafts pass.
+ */
+async function assertTikTokPhotoReady(
+  sb: SupabaseClient,
+  workspaceId: string,
+  mode: ComposeMode,
+  channels: ConnectedChannel[],
+  media: MediaInput[],
+  perChannel?: ComposeArgs['perChannel'],
+  targetOptions?: ComposeArgs['targetOptions'],
+): Promise<void> {
+  if (mode === 'draft') return;
+  // With a shop link the photos go out through the TikTok Shop login instead.
+  const shopFor = (c: ConnectedChannel): boolean =>
+    !!(perChannel?.[c.id]?.options?.ttShop ?? targetOptions?.[c.provider]?.ttShop);
+  const isPhotoFor = (c: ConnectedChannel): boolean => {
+    const pos = perChannel?.[c.id]?.mediaPositions;
+    const items = Array.isArray(pos) ? pos.map((i) => media[i]).filter(Boolean) : media;
+    return items.length > 0 && items.every((m) => m.kind === 'image');
+  };
+  const photoTt = channels.filter((c) => c.provider === 'tiktok_business' && isPhotoFor(c) && !shopFor(c) && c.metadata?.ttPhotoLogin !== true);
+  if (!photoTt.length) return;
+  const { data } = await sb
+    .from('connected_channels')
+    .select(CHANNEL_COLUMNS)
+    .eq('workspace_id', workspaceId)
+    .eq('provider', 'tiktok')
+    .eq('status', 'connected');
+  const originals = (data ?? []) as unknown as ConnectedChannel[];
+  const why = photoLoginRefusal(missingPhotoLogin(photoTt, [...channels, ...originals], true));
+  if (why) throw new Error(why);
+}
+
 export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise<string> {
   const { workspaceId, userId, title, body, mode, channels } = args;
   const media = args.media ?? args.files ?? [];
@@ -382,6 +468,7 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
   const targetStatus = mode === 'draft' ? 'pending' : needsApproval ? 'needs_approval' : 'queued';
   if (mode === 'schedule' && args.leadCheck !== false) assertQueueLeadTime(scheduledIso);
   assertTikTokAudience(mode, channels, args.targetOptions, args.perChannel);
+  await assertTikTokPhotoReady(sb, workspaceId, mode, channels, media, args.perChannel, args.targetOptions);
   if (channels.some((c) => !isPublishableProvider(c.provider))) {
     throw new Error('One of the picked channels cannot be published to.');
   }
@@ -431,6 +518,12 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
     linked.push(res.mediaId);
   }
 
+  // A caller's own key may name a post that already exists; that one is never
+  // removed below.
+  const isNew = args.clientId
+    ? !(await sb.from('posts').select('id').eq('client_id', clientId).maybeSingle()).data
+    : true;
+
   const { data: prow, error: pErr } = await sb
     .from('posts')
     .upsert(
@@ -451,14 +544,14 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
     )
     .select('id')
     .single();
-  if (pErr || !prow) throw new Error(`Could not save the post: ${pErr?.message ?? 'no row'}`);
+  if (pErr || !prow) throw new Error(friendlyLimit(`Could not save the post: ${pErr?.message ?? 'no row'}`));
   const postId = String((prow as { id: string }).id);
 
   // Always reset links, even when the edit removed every attachment; otherwise
   // an upsert would keep the old post_media rows and "remove media" would not
   // stick. A brand-new post simply has nothing to delete.
   const { error: delErr } = await sb.from('post_media').delete().eq('post_id', postId);
-  if (delErr) throw new Error(`Could not reset media links: ${delErr.message}`);
+  if (delErr) throw new Error(friendlyLimit(`Could not reset media links: ${delErr.message}`));
   for (let i = 0; i < linked.length; i++) {
     const { error: linkErr } = await sb
       .from('post_media')
@@ -470,6 +563,7 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
   // duplicate entry would insert the same idempotency_key twice and trip
   // post_targets' unique constraint on it.
   const seen = new Set<string>();
+  let targeted = 0;
   for (const ch of channels) {
     if (seen.has(ch.id)) continue;
     seen.add(ch.id);
@@ -499,7 +593,13 @@ export async function createPost(sb: SupabaseClient, args: ComposeArgs): Promise
       },
       { onConflict: 'post_id,channel_id' },
     );
-    if (tErr) throw new Error(friendlyLimit(`Could not target ${ch.provider}: ${tErr.message}`));
+    if (tErr) {
+      // Refused before any channel was saved (plan limit...): a post with no
+      // channel can never publish and would only turn up later as "failed".
+      if (isNew && targeted === 0) await sb.from('posts').delete().eq('id', postId);
+      throw new Error(friendlyLimit(`Could not target ${ch.provider}: ${tErr.message}`));
+    }
+    targeted += 1;
   }
 
   if (needsApproval) {
@@ -614,12 +714,13 @@ export async function createChain(sb: SupabaseClient, args: ChainArgs): Promise<
 export async function reschedulePost(sb: SupabaseClient, postId: string, iso: string): Promise<void> {
   assertQueueLeadTime(iso);
   const { error } = await sb.from('posts').update({ scheduled_at: iso }).eq('id', postId);
-  if (error) throw new Error(error.message);
-  await sb
+  if (error) throw new Error(friendlyLimit(error.message));
+  const { error: tErr } = await sb
     .from('post_targets')
     .update({ scheduled_at: iso })
     .eq('post_id', postId)
     .in('status', ['queued', 'pending']);
+  if (tErr) throw new Error(friendlyLimit(tErr.message));
 }
 
 /**
@@ -636,7 +737,7 @@ export async function rescheduleChannels(
   for (const t of times) assertQueueLeadTime(t.iso);
   const earliest = times.map((t) => t.iso).sort()[0];
   const { error } = await sb.from('posts').update({ scheduled_at: earliest }).eq('id', postId);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(friendlyLimit(error.message));
   for (const t of times) {
     const { error: tErr } = await sb
       .from('post_targets')
@@ -644,7 +745,7 @@ export async function rescheduleChannels(
       .eq('post_id', postId)
       .eq('channel_id', t.channelId)
       .in('status', ['queued', 'pending']);
-    if (tErr) throw new Error(tErr.message);
+    if (tErr) throw new Error(friendlyLimit(tErr.message));
   }
 }
 
@@ -718,9 +819,23 @@ export async function assertTikTokTargetsReady(sb: SupabaseClient, postId: strin
   }
 }
 
+/**
+ * The post row is lifted before its channels (the publish trigger needs that
+ * order), so when the plan limit refuses the channels the post must go back
+ * to where it was: a "queued" post with nothing queued never publishes.
+ * Returns the function that puts it back.
+ */
+async function rememberPost(sb: SupabaseClient, postId: string): Promise<() => Promise<void>> {
+  const { data } = await sb.from('posts').select('status, scheduled_at').eq('id', postId).maybeSingle();
+  return async () => {
+    if (data) await sb.from('posts').update(data).eq('id', postId);
+  };
+}
+
 /** Publish a draft right away: queue the post and its targets for this minute. */
 export async function publishPostNow(sb: SupabaseClient, postId: string): Promise<void> {
   await assertTikTokTargetsReady(sb, postId);
+  const putBack = await rememberPost(sb, postId);
   const now = new Date().toISOString();
   const { error } = await sb
     .from('posts')
@@ -732,9 +847,13 @@ export async function publishPostNow(sb: SupabaseClient, postId: string): Promis
     .update({ status: 'queued', scheduled_at: now })
     .eq('post_id', postId)
     .in('status', ['pending', 'queued', 'failed']);
-  if (tErr) throw new Error(tErr.message);
+  if (tErr) {
+    await putBack();
+    throw new Error(friendlyLimit(tErr.message));
+  }
 }
 
+/** Delete from Sosial. What is already live on the networks stays there (p333). */
 export async function deletePost(sb: SupabaseClient, postId: string): Promise<void> {
   // .select() is a tripwire: without it, an RLS-blocked delete returns zero
   // rows and NO error, silently leaving the post in the list after refresh.
@@ -748,10 +867,16 @@ export async function deletePost(sb: SupabaseClient, postId: string): Promise<vo
 
 /**
  * Delete from Sosial only (p260): the post leaves Sosial but stays live on
- * the networks. deletePost() above also deletes the network copies (p88).
+ * the networks.
  */
 export async function deletePostKeepRemote(sb: SupabaseClient, postId: string): Promise<void> {
   const { error } = await sb.rpc('delete_post_keep_remote', { p_post: postId });
+  if (error) throw new Error(error.message);
+}
+
+/** Delete from Sosial and from the networks (p333). Only when the user chose that. */
+export async function deletePostEverywhere(sb: SupabaseClient, postId: string): Promise<void> {
+  const { error } = await sb.rpc('delete_post_everywhere', { p_post: postId });
   if (error) throw new Error(error.message);
 }
 
@@ -783,6 +908,7 @@ export async function retryFailedTargets(sb: SupabaseClient, postId: string): Pr
     .eq('post_id', postId)
     .eq('status', 'sent');
   const next = (count ?? 0) > 0 ? 'partial' : 'queued';
+  const putBack = await rememberPost(sb, postId);
   const { error: postErr, data: postRows } = await sb.from('posts').update({ status: next }).eq('id', postId).select('id');
   if (postErr) throw new Error(postErr.message);
   if (!postRows || postRows.length === 0) throw new Error('Retry was blocked (permissions). Reload the page and try again.');
@@ -793,14 +919,17 @@ export async function retryFailedTargets(sb: SupabaseClient, postId: string): Pr
     .update({ status: 'queued', last_error: null, attempts: 0, scheduled_at: now })
     .in('id', ids)
     .select('id');
-  if (targetErr) throw new Error(targetErr.message);
+  if (targetErr) {
+    await putBack();
+    throw new Error(friendlyLimit(targetErr.message));
+  }
   if (!updated || updated.length === 0) throw new Error('Retry was blocked (permissions). Reload the page and try again.');
   return updated.length;
 }
 
 /* ------------------------------ approvals ------------------------------ */
 
-async function openApproval(
+export async function openApproval(
   sb: SupabaseClient,
   postId: string,
   workspaceId: string,
@@ -827,13 +956,18 @@ export async function submitForApproval(
   sb: SupabaseClient,
   args: { postId: string; workspaceId: string; userId: string },
 ): Promise<void> {
+  const putBack = await rememberPost(sb, args.postId);
   const { error } = await sb.from('posts').update({ status: 'approval' }).eq('id', args.postId);
   if (error) throw new Error(error.message);
-  await sb
+  const { error: tErr } = await sb
     .from('post_targets')
     .update({ status: 'needs_approval' })
     .eq('post_id', args.postId)
     .in('status', ['pending', 'queued']);
+  if (tErr) {
+    await putBack();
+    throw new Error(friendlyLimit(tErr.message));
+  }
   await openApproval(sb, args.postId, args.workspaceId, args.userId);
 }
 
@@ -850,17 +984,22 @@ export async function approvePost(
     .single();
   if (rErr) throw new Error(rErr.message);
   const iso = (prow as { scheduled_at: string | null } | null)?.scheduled_at ?? now;
+  const putBack = await rememberPost(sb, args.postId);
 
   const { error } = await sb
     .from('posts')
     .update({ status: 'queued', scheduled_at: iso })
     .eq('id', args.postId);
   if (error) throw new Error(error.message);
-  await sb
+  const { error: tErr } = await sb
     .from('post_targets')
     .update({ status: 'queued', scheduled_at: iso })
     .eq('post_id', args.postId)
     .in('status', ['needs_approval', 'pending']);
+  if (tErr) {
+    await putBack();
+    throw new Error(friendlyLimit(tErr.message));
+  }
   await sb
     .from('approvals')
     .update({ status: 'approved', decided_by: args.userId, decided_at: now, comment: args.comment ?? null })

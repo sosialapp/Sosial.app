@@ -1,4 +1,7 @@
 import type { Locale } from './locales';
+import { channelPosts as id } from './more/id';
+import { channelPosts as th } from './more/th';
+import { channelPosts as vi } from './more/vi';
 
 /**
  * Posts view (Channels → Posts, p248). `{network}`, `{name}`, `{when}` and
@@ -309,4 +312,4 @@ const ms: Record<string, string> = {
   postsLink: 'Siaran',
 };
 
-export const channelPostMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const channelPostMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };
