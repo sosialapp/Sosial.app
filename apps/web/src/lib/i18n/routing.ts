@@ -39,6 +39,9 @@ const HREFLANG: Record<Locale, string> = {
   ko: 'ko',
   zh: 'zh-Hans',
   ms: 'ms',
+  id: 'id',
+  th: 'th',
+  vi: 'vi',
 };
 
 /** Open Graph og:locale values. */
@@ -51,6 +54,9 @@ export const OG_LOCALE: Record<Locale, string> = {
   ko: 'ko_KR',
   zh: 'zh_CN',
   ms: 'ms_MY',
+  id: 'id_ID',
+  th: 'th_TH',
+  vi: 'vi_VN',
 };
 
 export function isLocalizedPath(path: string): boolean {

@@ -1,4 +1,7 @@
 import type { Locale } from './locales';
+import { auth as id } from './more/id';
+import { auth as th } from './more/th';
+import { auth as vi } from './more/vi';
 
 /**
  * Auth dictionary (sign-in / sign-up, modal + /login page). Segments the
@@ -70,6 +73,7 @@ const en: Record<string, string> = {
 };
 
 const es: Record<string, string> = {
+  errBot: "Completa la verificación contra bots e inténtalo de nuevo.",
   stEyebrow: 'Paso 2 de 2',
   stTitle: '¿Qué canales quieres conectar?',
   stSub: 'Elige todos los lugares donde publicas. Te los dejamos listos para conectar, con un toque cada uno.',
@@ -519,4 +523,4 @@ const ms: Record<string, string> = {
   unsubErr: 'Berlaku ralat. Sila cuba lagi.',
 };
 
-export const authMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const authMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };

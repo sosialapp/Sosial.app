@@ -1,4 +1,7 @@
 import type { Locale } from './locales';
+import { importer as id } from './more/id';
+import { importer as th } from './more/th';
+import { importer as vi } from './more/vi';
 
 /**
  * Import dictionary (Post → Import: Notion flow). Server
@@ -598,4 +601,4 @@ const ms: Record<string, string> = {
   nImportAnother: 'Import pangkalan data lain',
 };
 
-export const importerMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const importerMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };

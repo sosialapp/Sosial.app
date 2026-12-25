@@ -54,7 +54,7 @@ export const metadata: Metadata = {
 // critical path, and size-adjusted fallbacks keep text from shifting on swap.
 // Variable faces (any weight), so the 450 body weight is real, not rounded.
 const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin', 'latin-ext'],
+  subsets: ['latin', 'latin-ext', 'vietnamese'],
   display: 'swap',
   variable: '--font-jakarta',
 });

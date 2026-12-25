@@ -1,6 +1,10 @@
 import LoginForm from '@/components/LoginForm';
 import ThemeScope from '@/components/ThemeScope';
+import LanguageSwitcher from '@/components/site/LanguageSwitcher';
 import { oauthErrorMessage } from '@/lib/auth';
+import { appMessages } from '@/lib/i18n/app';
+import { translator } from '@/lib/i18n/locales';
+import { getLocale } from '@/lib/i18n/server';
 import { hasSupabaseEnv } from '@/lib/supabase/server';
 
 export default async function LoginPage({
@@ -9,10 +13,14 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; next?: string; confirmed?: string; mode?: string }>;
 }) {
   const { error, next, confirmed, mode } = await searchParams;
+  const locale = await getLocale();
   // ?mode=up opens Create account (the trial buttons send new visitors here).
   return (
     <ThemeScope>
-      <main className="flex min-h-screen items-center justify-center bg-bone p-6 text-ink">
+      <main className="relative flex min-h-screen items-center justify-center bg-bone p-6 text-ink">
+      <div className="absolute right-4 top-4">
+        <LanguageSwitcher locale={locale} label={translator(appMessages, locale)('asLangRow')} />
+      </div>
       {hasSupabaseEnv() ? (
         <LoginForm externalError={oauthErrorMessage(error)} next={next} confirmed={confirmed === '1'} initialMode={mode === 'up' ? 'up' : 'in'} />
       ) : (

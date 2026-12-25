@@ -1,4 +1,7 @@
 import type { Locale } from './locales';
+import { aiReplies as id } from './more/id';
+import { aiReplies as th } from './more/th';
+import { aiReplies as vi } from './more/vi';
 
 /**
  * Inbox copilot panel (Community → Automation → AI replies). Worker reasons
@@ -349,4 +352,4 @@ const ms: Record<string, string> = {
   someone: 'Seseorang',
 };
 
-export const aiReplyMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const aiReplyMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };

@@ -1,12 +1,13 @@
 /** Supported locales. All LTR. */
-export const LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh', 'ms'] as const;
+export const LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh', 'ms', 'id', 'th', 'vi'] as const;
 export type Locale = (typeof LOCALES)[number];
 
 /**
  * Locales with public locale-prefixed URLs (/ms, /ms/pricing) and hreflang /
  * sitemap entries. A locale is added here only once every page in
  * LOCALIZED_PATHS has a full translation; blog and resource content stays
- * English and is never prefixed.
+ * English and is never prefixed. id, th and vi cover sign-in and the app;
+ * the public pages stay English for them.
  */
 export const PUBLIC_LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'ko', 'zh', 'ms'] as const;
 
@@ -28,6 +29,9 @@ export const LOCALE_META: Record<Locale, { name: string; dir: 'ltr' | 'rtl' }> =
   ko: { name: '한국어', dir: 'ltr' },
   zh: { name: '简体中文', dir: 'ltr' },
   ms: { name: 'Bahasa Melayu', dir: 'ltr' },
+  id: { name: 'Bahasa Indonesia', dir: 'ltr' },
+  th: { name: 'ไทย', dir: 'ltr' },
+  vi: { name: 'Tiếng Việt', dir: 'ltr' },
 };
 
 /** True when this locale has public locale-prefixed URLs (see PUBLIC_LOCALES). */
