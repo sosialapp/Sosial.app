@@ -9,13 +9,21 @@ import type { createClient } from '@/lib/supabase/server';
  *
  * Best effort: a logging failure never changes what the user sees.
  */
-export type ConnectKind = 'start' | 'blocked' | 'cancel' | 'error' | 'pick' | 'ok' | SetupKind;
+export type ConnectKind = 'start' | 'blocked' | 'cancel' | 'error' | 'pick' | 'ok' | SetupKind | FirstPostKind;
 
 /**
  * First-run channel step (p263): shown, went on to connect, skipped. Logged
  * with provider 'setup'; funnel report section 15e reads them.
  */
 export type SetupKind = 'setup_view' | 'setup_go' | 'setup_skip';
+
+/**
+ * First-post step (p327): page opened, AI wrote it, sent, refused, moved to
+ * Create, went to connect another account, skipped. Provider 'first_post';
+ * funnel report section 8 reads them. Never the post's own text.
+ */
+export type FirstPostKind =
+  | 'post_view' | 'post_write' | 'post_send' | 'post_error' | 'post_create' | 'post_connect' | 'post_skip';
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
 

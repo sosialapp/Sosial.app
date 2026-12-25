@@ -1,10 +1,18 @@
 import type { Locale } from './locales';
+import { firstPost as id } from './more/id';
+import { firstPost as th } from './more/th';
+import { firstPost as vi } from './more/vi';
 
 /**
  * First-post step (/start/post): right after a new account connects its
  * channels, Sosial writes the first post with them and sends it out.
  */
 const en: Record<string, string> = {
+  fpConnected: '{name} is connected',
+  fpConnectMore: '+ Connect another',
+  fpVideoNeeded: '{names} needs a video.',
+  fpVideoAdd: 'Add a video',
+  fpTextOnly: 'Post text to {names} only',
   fpEyebrow: 'Last step',
   fpTitle: 'Make your first post',
   fpSub: 'Say what it is about. Sosial writes it, you check it, and it goes out.',
@@ -45,6 +53,11 @@ const en: Record<string, string> = {
 };
 
 const es: Record<string, string> = {
+  fpConnected: '{name} está conectado',
+  fpConnectMore: '+ Conectar otra cuenta',
+  fpVideoNeeded: '{names} necesita un video.',
+  fpVideoAdd: 'Añadir video',
+  fpTextOnly: 'Publicar solo texto en {names}',
   fpEyebrow: 'Último paso',
   fpTitle: 'Haz tu primera publicación',
   fpSub: 'Di de qué trata. Sosial la escribe, tú la revisas y se publica.',
@@ -85,6 +98,11 @@ const es: Record<string, string> = {
 };
 
 const fr: Record<string, string> = {
+  fpConnected: '{name} est connecté',
+  fpConnectMore: '+ Connecter un autre compte',
+  fpVideoNeeded: '{names} demande une vidéo.',
+  fpVideoAdd: 'Ajouter une vidéo',
+  fpTextOnly: 'Publier seulement du texte sur {names}',
   fpEyebrow: 'Dernière étape',
   fpTitle: 'Faites votre première publication',
   fpSub: 'Dites de quoi elle parle. Sosial l’écrit, vous la vérifiez, et elle part.',
@@ -125,6 +143,11 @@ const fr: Record<string, string> = {
 };
 
 const de: Record<string, string> = {
+  fpConnected: '{name} ist verbunden',
+  fpConnectMore: '+ Weiteres Konto verbinden',
+  fpVideoNeeded: '{names} braucht ein Video.',
+  fpVideoAdd: 'Video hinzufügen',
+  fpTextOnly: 'Nur Text auf {names} posten',
   fpEyebrow: 'Letzter Schritt',
   fpTitle: 'Dein erster Beitrag',
   fpSub: 'Sag, worum es geht. Sosial schreibt ihn, du prüfst ihn, und er geht raus.',
@@ -165,6 +188,11 @@ const de: Record<string, string> = {
 };
 
 const ja: Record<string, string> = {
+  fpConnected: '{name}を接続しました',
+  fpConnectMore: '+ 別のアカウントを接続',
+  fpVideoNeeded: '{names}には動画が必要です。',
+  fpVideoAdd: '動画を追加',
+  fpTextOnly: '{names}だけにテキストで投稿',
   fpEyebrow: '最後のステップ',
   fpTitle: '最初の投稿を作りましょう',
   fpSub: '内容を一言で教えてください。Sosialが書き、あなたが確認して、投稿されます。',
@@ -205,6 +233,11 @@ const ja: Record<string, string> = {
 };
 
 const ko: Record<string, string> = {
+  fpConnected: '{name} 연결됨',
+  fpConnectMore: '+ 다른 계정 연결',
+  fpVideoNeeded: '{names}에는 동영상이 필요해요.',
+  fpVideoAdd: '동영상 추가',
+  fpTextOnly: '{names}에만 글로 올리기',
   fpEyebrow: '마지막 단계',
   fpTitle: '첫 게시물을 만들어 보세요',
   fpSub: '무엇에 관한 글인지 알려 주세요. Sosial이 쓰고, 확인하면 바로 올라갑니다.',
@@ -245,6 +278,11 @@ const ko: Record<string, string> = {
 };
 
 const zh: Record<string, string> = {
+  fpConnected: '{name} 已连接',
+  fpConnectMore: '+ 连接其他账号',
+  fpVideoNeeded: '{names} 需要一段视频。',
+  fpVideoAdd: '添加视频',
+  fpTextOnly: '只用文字发布到 {names}',
   fpEyebrow: '最后一步',
   fpTitle: '发布你的第一条内容',
   fpSub: '说说内容是关于什么的。Sosial 来写，你来确认，然后发出。',
@@ -285,6 +323,11 @@ const zh: Record<string, string> = {
 };
 
 const ms: Record<string, string> = {
+  fpConnected: '{name} telah disambungkan',
+  fpConnectMore: '+ Sambung akaun lain',
+  fpVideoNeeded: '{names} perlukan video.',
+  fpVideoAdd: 'Tambah video',
+  fpTextOnly: 'Siar teks ke {names} sahaja',
   fpEyebrow: 'Langkah terakhir',
   fpTitle: 'Buat hantaran pertama anda',
   fpSub: 'Beritahu tentang apa. Sosial tuliskan, anda semak, dan ia terus disiarkan.',
@@ -324,4 +367,4 @@ const ms: Record<string, string> = {
   fpDash: 'Pergi ke papan pemuka',
 };
 
-export const firstPostMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const firstPostMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };

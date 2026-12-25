@@ -82,7 +82,7 @@ export async function GET(req: Request) {
   if (!canConnectProvider(entitlement.plan, provider) && !canReconnect) {
     return refuse(
       provider === 'tiktok_business'
-        ? 'TikTok Business is available on the Ultimate plan only. Upgrade in Billing to connect it.'
+        ? 'TikTok is available on the Ultimate plan only. Upgrade in Billing to connect it.'
         : 'X needs a paid plan, its posting API is paywalled. Upgrade in Billing to connect it.',
     );
   }

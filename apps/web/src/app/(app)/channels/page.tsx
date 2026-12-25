@@ -4,6 +4,8 @@ import AvatarSync from '@/components/AvatarSync';
 import { channelAvatar } from '@/lib/channelAvatar';
 import ConnectPanel, { type FbPickPage, type GmbPickLocation } from '@/components/ConnectPanel';
 import { fetchChannels } from '@/lib/posts';
+import { FIRST_POST_SKIP_COOKIE, goToFirstPost } from '@/lib/firstPost';
+import { isPublishableProvider } from '@/lib/providers';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
@@ -21,7 +23,23 @@ export default async function ChannelsPage({
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
   const sb = await createClient();
+  const params = await searchParams;
   const channels = await fetchChannels(sb, ctx.workspace.id);
+
+  // Every way of connecting ends here with ?connected=. A workspace that has
+  // never posted goes on to its first post: most people who stopped on this
+  // list never started one.
+  if (params.connected && !params.error) {
+    const posted = await sb.from('posts').select('id').eq('workspace_id', ctx.workspace.id).neq('status', 'draft').limit(1);
+    const go = goToFirstPost({
+      connected: params.connected,
+      error: params.error,
+      hasLiveChannel: channels.some((c) => c.status === 'connected' && isPublishableProvider(c.provider)),
+      hasPosted: !!posted.error || !!posted.data?.length,
+      skipped: (await cookies()).get(FIRST_POST_SKIP_COOKIE)?.value === ctx.workspace.id,
+    });
+    if (go) redirect(`/start/post?connected=${encodeURIComponent(params.connected.slice(0, 40))}`);
+  }
   const entitlement = await getEntitlement(ctx.workspace.id);
   let channelPool: {
     cap: number | null;
@@ -53,7 +71,6 @@ export default async function ChannelsPage({
   } catch {
     channelPool = null;
   }
-  const params = await searchParams;
 
   // Facebook Page pick pending from the OAuth callback (httpOnly cookie).
   let fbPick: FbPickPage[] | null = null;

@@ -4,25 +4,48 @@ import type { AiVariant } from './ai';
 /**
  * First-post step (/start/post) rules, kept apart from the page so they can be
  * tested. The step publishes straight away only to channels that need nothing
- * beyond text and, at most, one photo or video. The rest open in Create with
- * the post filled in: TikTok (audience and disclosure choices), YouTube (a
- * video and a title), Pinterest (a board), Google Business, and article
- * channels (a title).
+ * beyond text and, at most, one photo or video. TikTok's own choices (audience,
+ * brand disclosure) are on the page too, and YouTube takes its title from the
+ * first line, as Create does. The rest open in Create with the post filled in:
+ * Pinterest (a board), Google Business, and article channels (a title).
  */
-const CREATE_ONLY = new Set(['tiktok', 'gmb']);
+const CREATE_ONLY = new Set(['gmb']);
 
 export type FirstPostRoute = 'quick' | 'create';
 
 export function firstPostRoute(provider: string): FirstPostRoute {
   const cap = CAPABILITIES[provider];
   if (!cap || CREATE_ONLY.has(provider)) return 'create';
-  if (cap.requiresVideo || cap.boardRequired || cap.titleRequired || cap.article) return 'create';
+  if (cap.boardRequired || cap.titleRequired || cap.article) return 'create';
   return 'quick';
 }
 
 /** Whether this channel can't publish without a photo or video (Instagram). */
 export function needsMedia(provider: string): boolean {
   return CAPABILITIES[provider]?.requiresMedia === true;
+}
+
+/** Whether this channel takes nothing but video (YouTube). */
+export function needsVideo(provider: string): boolean {
+  return CAPABILITIES[provider]?.requiresVideo === true;
+}
+
+/** Remembers which workspace said "later", so connecting never nags twice. */
+export const FIRST_POST_SKIP_COOKIE = 'sosial_first_post_skip';
+
+/**
+ * Whether a connect that just finished should go on to the first post instead
+ * of ending on the Channels list. Only for a workspace that has never sent
+ * anything and has not said "later".
+ */
+export function goToFirstPost(a: {
+  connected?: string;
+  error?: string;
+  hasLiveChannel: boolean;
+  hasPosted: boolean;
+  skipped: boolean;
+}): boolean {
+  return !!a.connected && !a.error && a.hasLiveChannel && !a.hasPosted && !a.skipped;
 }
 
 /** The text limit of a channel, or null when it has none worth checking. */

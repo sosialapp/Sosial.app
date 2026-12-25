@@ -21,10 +21,16 @@ export const dynamic = 'force-dynamic';
 export default async function StartPage({ searchParams }: { searchParams: Promise<{ trial?: string }> }) {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login?next=/start');
-  const ent = await getEntitlement(ctx.workspace.id);
+  const fromCheckout = (await searchParams).trial === 'on';
+  let ent = await getEntitlement(ctx.workspace.id);
+  // Stripe's webhook switches the trial on; it can land just after the visitor does.
+  for (let i = 0; fromCheckout && !ent.active && i < 4; i++) {
+    await new Promise((r) => setTimeout(r, 750));
+    ent = await getEntitlement(ctx.workspace.id);
+  }
   const { plan } = ent;
   // Arrived from a trial button (/trial/start) and the trial is running.
-  const trialOn = (await searchParams).trial === 'on' && ent.status === 'trialing' && !!ent.currentPeriodEnd;
+  const trialOn = fromCheckout && ent.status === 'trialing' && !!ent.currentPeriodEnd;
   // Funnel (p263): this step was shown. Best effort, never blocks the page.
   await logConnect(await createClient(), 'setup', 'setup_view', {
     workspaceId: ctx.workspace.id,
