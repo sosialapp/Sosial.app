@@ -64,6 +64,7 @@ import {
   type VoiceSources,
 } from './zapSkills';
 import { zapPreview } from './zapPreview';
+import { chatPostDays } from './zapChat';
 import { derive, readReview, reviewInput, type Review, type WeekStats } from './zapReport';
 
 export interface ZapWorkerSettings {
@@ -180,7 +181,7 @@ async function claim(target: TargetContext): Promise<{ id: string } | null> {
   return rows?.[0] ?? null;
 }
 
-async function startRun(workspaceId: string, trigger: 'comment' | 'dm' | 'daily' | 'weekly'): Promise<string | null> {
+async function startRun(workspaceId: string, trigger: 'comment' | 'dm' | 'daily' | 'weekly' | 'chat'): Promise<string | null> {
   try {
     const rows = await rest<{ id: string }[]>('/rest/v1/zap_runs', {
       method: 'POST',
@@ -586,8 +587,15 @@ interface Material {
   recent: string[];
 }
 
-/** Draft one post for one empty day. Returns what happened, for the run. */
-async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, runId: string | null, spend: Spend): Promise<{ ok: boolean; stop: boolean; note: string }> {
+interface PostAsk {
+  /** What the owner asked for in the Zap chat (Phase 7). */
+  brief: string;
+  /** The chat message the drafts belong to (shown as its cards). */
+  chatMessageId: string;
+}
+
+/** Draft one post for one day (an empty one, or the one asked for in chat). Returns what happened, for the run. */
+async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, runId: string | null, spend: Spend, ask?: PostAsk): Promise<{ ok: boolean; stop: boolean; note: string }> {
   const ws = zs.workspace_id;
   const guard = readGuardrails(zs.guardrails);
   // Fresh each time, so the second draft of a run knows about the first.
@@ -600,7 +608,7 @@ async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, ru
 
   const facts = await pageFacts(ws);
   const about = zs.role && typeof zs.role === 'object' ? String((zs.role as Record<string, unknown>).about ?? '').trim() : '';
-  if (!facts && !m.notes.length && !about) return { ok: false, stop: true, note: 'nothing to write about yet (no content bank notes, link page or business details)' };
+  if (!facts && !m.notes.length && !about && !ask) return { ok: false, stop: true, note: 'nothing to write about yet (no content bank notes, link page or business details)' };
 
   const slot = bestSlot(day, cal.timezone, cal.best_hours, ws);
   let action: { id: string } | undefined;
@@ -608,7 +616,11 @@ async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, ru
     const rows = await rest<{ id: string }[]>('/rest/v1/zap_actions', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([{ workspace_id: ws, run_id: runId, skill: 'posting', kind: 'post', status: 'thinking', plan_day: day, payload: {} }]),
+      // A post asked for in chat takes no calendar day: it may share one.
+      body: JSON.stringify([{
+        workspace_id: ws, run_id: runId, skill: 'posting', kind: 'post', status: 'thinking',
+        plan_day: ask ? null : day, payload: ask ? { chat_message_id: ask.chatMessageId, brief: ask.brief } : {},
+      }]),
     });
     action = rows?.[0];
   } catch (e: any) {
@@ -650,6 +662,7 @@ async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, ru
       recent: m.recent.slice(0, 30),
       voice,
       performance,
+      ...(ask ? { brief: ask.brief } : {}),
     }, AI_CALL_MS);
     if (res?.ok) {
       const cost = estimateCost(Number(res.prompt_chars) || 0, JSON.stringify(res.post ?? {}).length, res.byo === true);
@@ -680,6 +693,7 @@ async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, ru
             dropped: p.dropped,
             mode: autopilot ? 'auto' : 'approve',
             model: res.model ?? null,
+            ...(ask ? { chat_message_id: ask.chatMessageId, brief: ask.brief } : {}),
           },
         });
         if (autopilot) {
@@ -816,6 +830,45 @@ export async function handleZapDaily(job: Job): Promise<void> {
     warn(`zap_daily ${workspaceId}: report ${said(e)}`);
   }
   // Drafts that wait for a person: one nudge (no-op when nothing waits).
+  await nudge(workspaceId);
+}
+
+/* ---------------------------------------------------------------- chat --- */
+
+/** Posts asked for in the Zap chat (p306): drafted like the daily ones, one a day from the start day. */
+export async function handleZapChatPost(job: Job): Promise<void> {
+  const p = job.payload ?? {};
+  const workspaceId = String(p.workspace_id ?? '');
+  const messageId = String(p.message_id ?? '');
+  const brief = String(p.brief ?? '').slice(0, 600);
+  const count = Math.min(3, Math.max(1, Math.round(Number(p.count) || 1)));
+  if (!workspaceId || !messageId || !brief) throw new Error(`job ${job.id}: zap_chat_post needs workspace_id, message_id and brief`);
+  const zs = await zapSettingsFor(workspaceId);
+  if (!zs) {
+    await rest('/rest/v1/zap_actions', {
+      method: 'POST',
+      body: JSON.stringify([{ workspace_id: workspaceId, skill: 'posting', kind: 'post', status: 'skipped',
+        reason: 'Zap is off or paused, so it did not draft these.', payload: { chat_message_id: messageId, brief } }]),
+    }).catch(() => undefined);
+    return;
+  }
+  const runId = await startRun(workspaceId, 'chat');
+  const spend: Spend = { steps: 0, tokensIn: 0, tokensOut: 0, costMicros: 0 };
+  const notes: string[] = [];
+  try {
+    const cal = await callRpc<Calendar>('zap_calendar', { p_workspace_id: workspaceId });
+    const days = chatPostDays(typeof p.start === 'string' ? p.start : null, cal.timezone, count);
+    for (const day of days) {
+      const r = await proposePost(zs, day, cal, runId, spend, { brief, chatMessageId: messageId });
+      notes.push(r.note);
+      if (r.stop) break;
+    }
+    await finishRun(runId, { status: 'done', summary: { posting: notes }, steps: spend.steps, tokens_in: spend.tokensIn, tokens_out: spend.tokensOut, cost_micros: spend.costMicros });
+    info(`zap_chat_post ${workspaceId}: ${notes.join(' | ')}`);
+  } catch (e: any) {
+    await finishRun(runId, { status: 'failed', error: String(e?.message ?? e).slice(0, 300), summary: { posting: notes }, cost_micros: spend.costMicros });
+    warn(`zap_chat_post ${workspaceId}: ${String(e?.message ?? e).slice(0, 160)}`);
+  }
   await nudge(workspaceId);
 }
 

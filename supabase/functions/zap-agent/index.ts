@@ -9,6 +9,7 @@
 //   post          one calendar day → { post }
 //   rule          a request in plain words → { result: { rules, question } }
 //   review        last week's numbers → { review } (weekly report, Phase 5)
+//   chat          the Zap chat: history, account, tool results → { reply: { say, tools } } (Phase 7)
 //   intent        one comment or DM → { intent } (the preview for accounts without Zap, Phase 6)
 //   → 200 { ok: true, ..., model, byo, prompt_chars } or { ok: false, error, status }
 //
@@ -25,7 +26,7 @@ import { loadBankForPrompt } from "../_shared/contentBank.ts";
 import { noDash, noDashDeep } from "../_shared/noDash.ts";
 import { cleanCard } from "../_shared/styleCard.ts";
 import {
-  clip, conversationPrompt, describe, fenced, intentPrompt, postPrompt, type PostNetwork, readVoice, reviewPrompt, rulePrompt,
+  chatPrompt, clip, conversationPrompt, describe, fenced, intentPrompt, postPrompt, type PostNetwork, readVoice, reviewPrompt, rulePrompt,
   type ThreadLine, voicePrompt,
 } from "./prompts.ts";
 
@@ -75,7 +76,7 @@ serve(async (req: Request): Promise<Response> => {
     return json({ ok: false, error: "Body must be JSON.", status: 400 }, 400);
   }
   const task = body["task"];
-  if (task !== "conversation" && task !== "voice" && task !== "post" && task !== "rule" && task !== "review" && task !== "intent") {
+  if (task !== "conversation" && task !== "voice" && task !== "post" && task !== "rule" && task !== "review" && task !== "intent" && task !== "chat") {
     return json({ ok: false, error: "Unknown task.", status: 400 }, 400);
   }
   const workspaceId = clip(body["workspace_id"], 64);
@@ -163,9 +164,22 @@ serve(async (req: Request): Promise<Response> => {
           more: texts((body["performance"] as Body | undefined)?.["more"], 3, 140),
           less: texts((body["performance"] as Body | undefined)?.["less"], 3, 140),
         },
+        brief: clip(body["brief"], 600) || undefined,
       });
       const raw = await ask(target, prompt, { json: true, temperature: 0.8, maxTokens: 2500, timeoutMs: 42_000 });
       return done(prompt, { post: noDashDeep(JSON.parse(raw)) });
+    }
+
+    if (task === "chat") {
+      const history = list(body["history"], 40).map((t: any) => ({
+        role: t?.role === "user" ? "user" as const : "zap" as const,
+        text: clip(t?.text, 2000),
+      })).filter((t) => t.text);
+      if (!history.length) return json({ ok: false, error: "history is required.", status: 400 }, 400);
+      const results = list(body["results"], 6).map((r: any) => ({ name: clip(r?.name, 40), result: clip(r?.result, 6000) }));
+      const prompt = chatPrompt({ context: clip(body["context"], 6000), history, results, today: clip(body["today"], 80) || new Date().toUTCString() });
+      const raw = await ask(target, prompt, { json: true, temperature: 0.4, maxTokens: 1200, timeoutMs: 45_000 });
+      return done(prompt, { reply: noDashDeep(JSON.parse(raw)) });
     }
 
     if (task === "intent") {

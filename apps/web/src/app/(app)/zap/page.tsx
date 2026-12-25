@@ -11,6 +11,13 @@ import { setupFromRow } from '@/lib/zap/settings';
 import { ZAP_REPORT_COLUMNS, type ZapReportRow } from '@/lib/zap/report';
 import type { AutoReplyChannel } from '@/lib/autoReply';
 
+/** First word of the name the user signed up or signed in with, if any. */
+function firstNameOf(user: { user_metadata?: Record<string, unknown> | null }): string | undefined {
+  const m = user.user_metadata ?? {};
+  const raw = [m.full_name, m.name, m.first_name].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+  return raw?.trim().split(/\s+/)[0] || undefined;
+}
+
 export const metadata = { title: 'Zap' };
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +25,7 @@ export const dynamic = 'force-dynamic';
  *  set in zap_config (p304): the beta list or everyone, and which plans. */
 export default async function ZapRoute({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const sp = await searchParams;
-  const initialTab = sp.tab === 'report' || sp.tab === 'setup' || sp.tab === 'activity' ? sp.tab : undefined;
+  const initialTab = sp.tab === 'report' || sp.tab === 'setup' || sp.tab === 'activity' || sp.tab === 'chat' || sp.tab === 'flows' ? sp.tab : undefined;
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
   const sb = await createClient();
@@ -69,6 +76,8 @@ export default async function ZapRoute({ searchParams }: { searchParams: Promise
       initialActions={[...((waiting.data ?? []) as unknown as ZapActionRow[]), ...((recent.data ?? []) as unknown as ZapActionRow[])]}
       reports={(reports.data ?? []) as unknown as ZapReportRow[]}
       initialTab={initialTab}
+      workspaceId={ws}
+      firstName={firstNameOf(ctx.user)}
     />
   );
 }

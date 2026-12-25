@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ChevronDown } from 'lucide-react';
 import ZapRuleTry from '@/components/ZapRuleTry';
 import ZapReport from '@/components/zap/ZapReport';
+import ZapChat from '@/components/zap/ZapChat';
+import ZapCanvas from '@/components/zap/ZapCanvas';
 import type { ZapReportRow } from '@/lib/zap/report';
 import { channelLabel, providerCanReply, type AutoReplyChannel } from '@/lib/autoReply';
 import { actionText, buttonsFor, sortFeed, statusLine, type ZapActionRow } from '@/lib/zap/feed';
@@ -34,6 +37,8 @@ const INTENT_LABELS: Record<string, string> = {
 };
 
 type Channel = AutoReplyChannel & { status: string };
+type Tab = 'chat' | 'activity' | 'flows' | 'report' | 'setup';
+const TAB_LABEL: Record<Tab, string> = { chat: 'Ask Zap', activity: 'Activity', flows: 'Flows', report: 'Report', setup: 'Setup' };
 
 async function post<T>(url: string, body: unknown, method = 'POST'): Promise<T> {
   const r = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -53,6 +58,8 @@ export default function ZapPage({
   initialActions,
   reports,
   initialTab,
+  workspaceId,
+  firstName,
 }: {
   canManage: boolean;
   initialSetup: ZapSetup;
@@ -61,9 +68,16 @@ export default function ZapPage({
   status: ZapStatus | null;
   initialActions: ZapActionRow[];
   reports: ZapReportRow[];
-  initialTab?: 'activity' | 'report' | 'setup';
+  initialTab?: Tab;
+  workspaceId: string;
+  /** for the greeting */
+  firstName?: string;
 }) {
-  const [tab, setTab] = useState<'activity' | 'report' | 'setup'>(initialTab ?? (initialSetup.enabled ? 'activity' : 'setup'));
+  // The chat is the front door (Phase 7); only owners and admins can talk to Zap.
+  const tabs: Tab[] = canManage ? ['chat', 'activity', 'flows', 'report', 'setup'] : ['activity', 'report', 'setup'];
+  const [tab, setTab] = useState<Tab>(
+    initialTab && tabs.includes(initialTab) ? initialTab : !initialSetup.enabled ? 'setup' : canManage ? 'chat' : 'activity',
+  );
   const [actions, setActions] = useState(initialActions);
   const [paused, setPaused] = useState(initialPaused);
   const [enabled, setEnabled] = useState(initialSetup.enabled);
@@ -158,9 +172,91 @@ export default function ZapPage({
 
   const bulk = waiting.filter((a) => a.kind === 'reply' || a.kind === 'dm' || a.kind === 'post').length;
   const state = !enabled ? 'Off' : paused ? 'Paused' : 'On';
+  const mode = initialSetup.autonomy.conversations['*'] ?? 'approve';
+
+  // The chat is just a greeting and a prompt box; everything else hides behind
+  // one small menu under it.
+  if (tab === 'chat') {
+    const others = tabs.filter((t) => t !== 'chat');
+    return (
+      <main className="mx-auto max-w-7xl py-4">
+        {note ? (
+          <p role="status" className={`fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-2xl px-4 py-3 text-sm font-semibold shadow-lg ${note.ok ? 'bg-[#E3F4EA] text-[#1F6B43]' : 'bg-[#FBE9E7] text-[#9F2F2D]'}`}>
+            {note.text}
+          </p>
+        ) : null}
+        <ZapChat
+          name={firstName}
+          onActionsChanged={() => void refresh()}
+          footer={
+            <>
+              <details className="relative">
+                <summary className="flex cursor-pointer list-none items-center gap-1 font-semibold text-soft hover:text-ink">
+                  Zap <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </summary>
+                <div className="absolute left-0 z-20 mt-1 w-44 rounded-2xl border border-line bg-card p-1 shadow-lg">
+                  {others.map((t) => (
+                    <button key={t} type="button" onClick={() => setTab(t)} className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-paper">
+                      {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t]}
+                    </button>
+                  ))}
+                </div>
+              </details>
+              <span className="ml-auto" />
+              {waiting.length ? (
+                <button type="button" onClick={() => setTab('activity')} className="font-semibold text-soft hover:text-ink">
+                  {waiting.length} waiting
+                </button>
+              ) : null}
+              {enabled ? (
+                <button type="button" onClick={() => setTab('setup')} title="What Zap may do alone" className="font-semibold text-soft hover:text-ink">
+                  {paused ? 'Paused' : mode === 'auto' ? 'Autopilot' : 'Asks first'}
+                </button>
+              ) : (
+                <button type="button" onClick={() => setTab('setup')} className="font-semibold text-soft hover:text-ink">
+                  Off · Set up
+                </button>
+              )}
+            </>
+          }
+          renderAction={(a, after) => {
+            const live = actions.find((x) => x.id === a.id) ?? a;
+            return (
+              <ActionCard
+                a={live}
+                channel={live.channel_id ? byId.get(live.channel_id) : undefined}
+                canManage={canManage}
+                now={now}
+                onDecide={async (id, what, extra) => {
+                  await decide(id, what, extra);
+                  await after();
+                }}
+              />
+            );
+          }}
+          canvas={(focus, close) => (
+            <div className="space-y-2">
+              <div className="flex items-center">
+                <h2 className="text-lg font-extrabold">Flows</h2>
+                <button type="button" className="btn btn-ghost btn-sm ml-auto" onClick={close}>Close</button>
+              </div>
+              <ZapCanvas
+                workspaceId={workspaceId}
+                actions={actions}
+                zapLevel={initialSetup.autonomy.conversations['*'] ?? 'approve'}
+                canManage={canManage}
+                focus={focus}
+                onDecide={(id, what) => decide(id, what)}
+              />
+            </div>
+          )}
+        />
+      </main>
+    );
+  }
 
   return (
-    <main className="mx-auto max-w-4xl py-6">
+    <main className={`mx-auto py-6 ${tab === 'flows' ? 'max-w-7xl' : 'max-w-4xl'}`}>
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="font-display text-3xl font-extrabold tracking-tight">Zap</h1>
         <span
@@ -183,7 +279,7 @@ export default function ZapPage({
       {status ? <Usage status={status} /> : null}
 
       <nav className="mt-5 flex gap-2" aria-label="Zap sections">
-        {(['activity', 'report', 'setup'] as const).map((t) => (
+        {tabs.map((t) => (
           <button
             key={t}
             type="button"
@@ -191,7 +287,7 @@ export default function ZapPage({
             className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-ink text-paper' : 'bg-paper text-soft hover:text-ink'}`}
             aria-pressed={tab === t}
           >
-            {t === 'activity' ? `Activity${waiting.length ? ` (${waiting.length})` : ''}` : t === 'report' ? 'Report' : 'Setup'}
+            {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t]}
           </button>
         ))}
       </nav>
@@ -202,7 +298,17 @@ export default function ZapPage({
         </p>
       ) : null}
 
-      {tab === 'activity' ? (
+      {tab === 'flows' ? (
+        <section className="mt-5">
+          <ZapCanvas
+            workspaceId={workspaceId}
+            actions={actions}
+            zapLevel={initialSetup.autonomy.conversations['*'] ?? 'approve'}
+            canManage={canManage}
+            onDecide={(id, what) => decide(id, what)}
+          />
+        </section>
+      ) : tab === 'activity' ? (
         <section className="mt-5 space-y-6">
           {!enabled ? (
             <div className="rounded-3xl border border-line bg-card p-5 text-sm">
