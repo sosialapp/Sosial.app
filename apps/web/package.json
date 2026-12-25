@@ -56,7 +56,7 @@
     "react-dom": "^19.1.0",
     "recharts": "^3.10.1",
     "sharp": "^0.35.6",
-    "stripe": "^22.6.2",
+    "stripe": "^23.4.0",
     "tailwind-merge": "^3.7.0",
     "temporal-polyfill": "^0.3.0",
     "toqr": "0.1.1",
