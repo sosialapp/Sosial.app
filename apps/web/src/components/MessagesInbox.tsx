@@ -11,17 +11,27 @@
  * a preview, the open chat on the right (day separators, grouped bubbles,
  * composer pinned to the bottom). Below lg the chat replaces the list.
  *
+ * Every person has a customer card (p337): stage, follow up, assignee and
+ * notes. It is the third column at xl+ and opens from the person's name
+ * below that. The filters above the list are answered by the database.
+ * Ultimate only: without it inbox_team is empty and none of this shows.
+ *
  * Not-DM channels (Threads, YouTube, LinkedIn, TikTok, Pinterest) get an
  * honest platform-honesty note instead of an empty mystery.
  */
 
 import { X_INBOX } from '@/lib/xInbox';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Link2, LoaderCircle, Lock, Mail, Send } from '@/components/icons';
+import { ArrowLeft, Check, CalendarClock, ChevronDown, Link2, LoaderCircle, Lock, Mail, Send, X } from '@/components/icons';
 import SafeImg from '@/components/SafeImg';
 import {
   ChannelStrip, Face, Highlight, InboxShell, PaneEmpty, Segmented, clock, dayLabel, composerText, errorBox, grow, isWide, paneFoot, paneHead, useSeen, when,
 } from '@/components/community/parts';
+import CustomerCard from '@/components/community/CustomerCard';
+import {
+  CARD_COLUMNS, STAGES, cardKey, followUpText, replyWindowNote, stageLabel,
+  type CustomerCardRow, type InboxTeammate, type InboxView, type Stage,
+} from '@/lib/customerCards';
 import { aroundMatch } from '@/lib/communitySearch';
 import { createClient } from '@/lib/supabase/client';
 import { edgeErrorMessage } from '@/lib/functions';
@@ -41,7 +51,13 @@ interface ConversationRow {
   participant_avatar: string | null;
   last_message_at: string | null;
   unread_count: number | null;
+  customer_key: string;
+  last_in_at: string | null;
+  waiting_since: string | null;
 }
+
+const CONV_COLUMNS =
+  'id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count,customer_key,last_in_at,waiting_since';
 
 interface MessageRow {
   id: string;
@@ -61,15 +77,45 @@ interface Preview {
   attachments: boolean;
 }
 
+/** A small menu that looks like the other pills. */
+function PillSelect<T extends string>({
+  label, value, options, onChange, active = false,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  active?: boolean;
+}) {
+  return (
+    <span className="relative shrink-0">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className={`appearance-none rounded-full border bg-card py-1 pr-6 pl-2.5 text-[11px] font-bold outline-none transition hover:border-ink focus-visible:ring-2 focus-visible:ring-accent/40 ${active ? 'border-ink text-ink' : 'border-line text-soft'}`}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+      <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3 w-3 -translate-y-1/2 text-faint" aria-hidden="true" />
+    </span>
+  );
+}
+
 export default function MessagesInbox({
   workspaceId,
   channels,
+  limited = false,
   paid,
   reloadKey = 0,
   query = '',
 }: {
   workspaceId: string;
   channels: ConnectedChannel[];
+  /** This teammate has only some of the team's channels. */
+  limited?: boolean;
   paid: boolean;
   reloadKey?: number;
   /** Search words (lib/communitySearch searchTerm); empty = every conversation. */
@@ -79,6 +125,29 @@ export default function MessagesInbox({
   const [previews, setPreviews] = useState<Record<string, Preview>>({});
   const [chan, setChan] = useState<string>('all');
   const [order, setOrder] = useState<'new' | 'old'>('new');
+  const [view, setView] = useState<InboxView>('all');
+  const [stage, setStage] = useState<Stage | ''>('');
+  const [counts, setCounts] = useState<{ waiting: number; follow_up: number }>({ waiting: 0, follow_up: 0 });
+  /** Customer cards of the chats on screen, by cardKey. No entry = nothing saved yet (New). */
+  const [cards, setCards] = useState<Record<string, CustomerCardRow>>({});
+  /** Who can use which channel. Channels that are not in here have no card for the reader. */
+  const [team, setTeam] = useState<InboxTeammate[]>([]);
+  const crm = team.length > 0;
+  const filtered = crm && (view !== 'all' || stage !== '');
+  /** The card as a sheet, below xl. */
+  const [cardOpen, setCardOpen] = useState(false);
+  /** Only one copy of the card is on the page: column or sheet. */
+  const [wideCard, setWideCard] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const sync = () => {
+      setWideCard(mq.matches);
+      if (mq.matches) setCardOpen(false);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   const [open, setOpen] = useState<ConversationRow | null>(null);
   const [msgs, setMsgs] = useState<MessageRow[] | null>(null);
   const [draft, setDraft] = useState('');
@@ -104,8 +173,10 @@ export default function MessagesInbox({
   const term = found?.term ?? '';
   const visibleConvs = useMemo(() => {
     const list = (found ? found.convs : convs ?? []).filter((c) => chan === 'all' || c.channel_id === chan);
-    return order === 'new' ? list : [...list].reverse();
-  }, [convs, found, chan, order]);
+    // Waiting and Follow up come in their own order: most urgent first.
+    const ranked = crm && !found && (view === 'waiting' || view === 'follow_up');
+    return order === 'new' || ranked ? list : [...list].reverse();
+  }, [convs, found, chan, order, view, crm]);
   // Channels whose provider refused DM reads (paid tier / scope). The worker
   // backs off, so say it here instead of showing a permanently empty inbox.
   // p249: a step the user has to take on the platform (inboxSetup, written
@@ -131,19 +202,52 @@ export default function MessagesInbox({
     return lines.length ? lines.join('\n') : null;
   }, [dmChannels]);
 
+  const loadCounts = useCallback(async () => {
+    if (!crm) return;
+    const { data } = await createClient().rpc('inbox_counts', { p_workspace: workspaceId });
+    const j = (data ?? {}) as { waiting?: number; follow_up?: number };
+    setCounts({ waiting: Number(j.waiting ?? 0), follow_up: Number(j.follow_up ?? 0) });
+  }, [workspaceId, crm]);
+
+  const loadCards = useCallback(async (rows: ConversationRow[]) => {
+    const keys = [...new Set(rows.map((r) => r.customer_key))];
+    if (!crm || !keys.length) return;
+    const { data } = await createClient()
+      .from('customer_cards')
+      .select(CARD_COLUMNS)
+      .eq('workspace_id', workspaceId)
+      .in('customer_key', keys);
+    if (!data) return;
+    const got = Object.fromEntries((data as CustomerCardRow[]).map((c) => [cardKey(c), c]));
+    setCards((prev) => ({ ...prev, ...got }));
+  }, [workspaceId, crm]);
+
+  const convSeq = useRef(0);
   const loadConvs = useCallback(async () => {
+    const seq = ++convSeq.current;
     setErr(null);
     const sb = createClient();
-    const { data, error } = await sb
-      .from('conversations')
-      .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
-      .eq('workspace_id', workspaceId)
-      .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
-      .order('last_message_at', { ascending: false, nullsFirst: false })
-      .limit(100);
-    const rows = (data ?? []) as ConversationRow[];
+    void loadCounts();
+    const { data, error } = filtered
+      ? await sb
+          .rpc('inbox_conversations', { p_workspace: workspaceId, p_view: view, p_stage: stage || null, p_channel: null })
+          .select(CONV_COLUMNS)
+          .neq('platform', X_INBOX ? '' : 'x')
+      : await sb
+          .from('conversations')
+          .select(CONV_COLUMNS)
+          .eq('workspace_id', workspaceId)
+          .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
+          .order('last_message_at', { ascending: false, nullsFirst: false })
+          .limit(100);
+    // A slower answer for the filter before this one.
+    if (seq !== convSeq.current) return;
+    const rows = (data ?? []) as unknown as ConversationRow[];
     setConvs(rows);
+    // The open chat's own details move too (waiting, last message).
+    setOpen((o) => (o ? rows.find((r) => r.id === o.id) ?? o : o));
     if (error) setErr(error.message);
+    void loadCards(rows);
     if (!rows.length) return;
     // One read for every preview: newest first, first hit per conversation wins.
     const { data: last } = await sb
@@ -161,7 +265,22 @@ export default function MessagesInbox({
         attachments: (m.attachments ?? []).length > 0,
       };
     }
-    setPreviews(next);
+    setPreviews((prev) => ({ ...prev, ...next }));
+  }, [workspaceId, view, stage, filtered, loadCounts, loadCards]);
+
+  /** For loops that outlive a filter change (the poll after sending). */
+  const latestLoad = useRef(loadConvs);
+  latestLoad.current = loadConvs;
+
+  const pickView = (v: InboxView) => {
+    if (v === view) return;
+    setConvs(null);
+    setView(v);
+  };
+
+  const loadTeam = useCallback(async () => {
+    const { data } = await createClient().rpc('inbox_team', { p_workspace: workspaceId });
+    setTeam((data ?? []) as InboxTeammate[]);
   }, [workspaceId]);
 
   /** Keep a line we just sent on screen until the worker's stored copy of it
@@ -199,6 +318,10 @@ export default function MessagesInbox({
     void loadConvs();
   }, [paid, dmChannels.length, loadConvs, reloadKey]);
 
+  useEffect(() => {
+    if (paid && dmChannels.length > 0) void loadTeam();
+  }, [paid, dmChannels.length, loadTeam]);
+
   const searchSeq = useRef(0);
   const runSearch = useCallback(async () => {
     const seq = ++searchSeq.current;
@@ -228,7 +351,7 @@ export default function MessagesInbox({
     const or = `participant_name.ilike.*${query}*` + (ids.length ? `,id.in.(${ids.join(',')})` : '');
     const { data: rows, error: cErr } = await sb
       .from('conversations')
-      .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
+      .select(CONV_COLUMNS)
       .eq('workspace_id', workspaceId)
       .neq('platform', X_INBOX ? '' : 'x')
       .or(or)
@@ -239,8 +362,10 @@ export default function MessagesInbox({
       setErr(cErr.message);
       return;
     }
-    setFound({ term: query, convs: (rows ?? []) as ConversationRow[], lines: byConv });
-  }, [query, paid, dmChannels.length, workspaceId]);
+    const hits = (rows ?? []) as ConversationRow[];
+    setFound({ term: query, convs: hits, lines: byConv });
+    void loadCards(hits);
+  }, [query, paid, dmChannels.length, workspaceId, loadCards]);
 
   useEffect(() => {
     void runSearch();
@@ -271,9 +396,21 @@ export default function MessagesInbox({
     },
   });
 
+  // A colleague changed a card: the marks, the counts and the open card follow.
+  usePostgresChanges({
+    table: 'customer_cards',
+    filter: `workspace_id=eq.${workspaceId}`,
+    enabled: paid && crm,
+    onChange: () => {
+      void loadConvs();
+      if (query) void runSearch();
+    },
+  });
+
   const openConv = useCallback(
     async (c: ConversationRow) => {
       setOpen(c);
+      setCardOpen(false);
       markSeen(c.id, c.last_message_at ?? undefined);
       setMsgs(null);
       setErr(null);
@@ -360,7 +497,7 @@ export default function MessagesInbox({
       for (let i = 0; i < 5; i++) {
         await new Promise((r) => setTimeout(r, 3000));
         await loadThread(open.id);
-        await loadConvs();
+        await latestLoad.current();
       }
     } catch (e) {
       setMsgs((m) => (m ?? []).filter((x) => x.id !== optimistic.id));
@@ -370,6 +507,26 @@ export default function MessagesInbox({
       setBusy(false);
     }
   };
+
+  /** "Thanks!" needs no answer: off the waiting list until they write again. */
+  const noReplyNeeded = async (c: ConversationRow) => {
+    setErr(null);
+    const { error } = await createClient().rpc('mark_no_reply_needed', { p_conversation: c.id });
+    if (error) {
+      setErr(error.message);
+      return;
+    }
+    setOpen((o) => (o?.id === c.id ? { ...o, waiting_since: null } : o));
+    void loadConvs();
+  };
+
+  const cardSaved = (c: CustomerCardRow) => {
+    setCards((prev) => ({ ...prev, [cardKey(c)]: c }));
+    void loadConvs();
+  };
+
+  const nameOf = (channelId: string, userId: string) => team.find((p) => p.channel_id === channelId && p.user_id === userId);
+  const hasTeam = new Set(team.map((p) => p.user_id)).size > 1;
 
   const gate = (icon: ReactNode, title: string, body: string, href: string, cta: string) => (
     <div className="flex min-h-[420px] flex-col rounded-[var(--radius-card)] border border-line bg-card">
@@ -397,6 +554,16 @@ export default function MessagesInbox({
     );
   }
 
+  if (dmChannels.length === 0 && limited) {
+    return (
+      <div className="flex min-h-[420px] flex-col rounded-[var(--radius-card)] border border-line bg-card">
+        <PaneEmpty icon={<Lock className="h-5 w-5" />} title="No chats for you here">
+          None of the channels you have in this team can receive messages. Ask an owner or admin to give you more in Team.
+        </PaneEmpty>
+      </div>
+    );
+  }
+
   if (dmChannels.length === 0) {
     const anyChannels = channels.length > 0;
     return gate(
@@ -416,29 +583,57 @@ export default function MessagesInbox({
     <>
       <div className="space-y-2.5 border-b border-line px-4 pt-3.5 pb-3">
         <ChannelStrip channels={dmChannels} value={chan} onChange={setChan} />
+        {found || !crm ? null : (
+          <Segmented
+            label="Filter conversations"
+            value={view}
+            onChange={pickView}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'waiting', label: counts.waiting ? `Waiting ${counts.waiting}` : 'Waiting' },
+              { value: 'follow_up', label: counts.follow_up ? `Follow up ${counts.follow_up}` : 'Follow up' },
+              ...(hasTeam ? [{ value: 'mine' as const, label: 'Mine' }] : []),
+            ]}
+          />
+        )}
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-faint">
-            {convs ? `${visibleConvs.length} conversation${visibleConvs.length === 1 ? '' : 's'}${found ? ' found' : ''}` : 'Inbox'}
-          </p>
+          {found || !crm ? (
+            <p className="text-[11px] font-bold uppercase tracking-wide text-faint">
+              {convs || found ? `${visibleConvs.length} conversation${visibleConvs.length === 1 ? '' : 's'}${found ? ' found' : ''}` : 'Inbox'}
+            </p>
+          ) : (
+            <PillSelect
+              label="Stage"
+              value={stage}
+              onChange={(v) => {
+                setConvs(null);
+                setStage(v);
+              }}
+              options={[{ value: '' as Stage | '', label: 'Any stage' }, ...STAGES]}
+              active={stage !== ''}
+            />
+          )}
           {paid ? (
             <button
               type="button"
               onClick={() => setComposeNew(true)}
-              className="ml-auto inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-soft transition hover:border-ink hover:text-ink"
+              className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-soft transition hover:border-ink hover:text-ink"
             >
               <Send className="h-3 w-3" aria-hidden="true" />
               New message
             </button>
           ) : null}
-          <Segmented
-            label="Sort conversations"
-            value={order}
-            onChange={setOrder}
-            options={[
-              { value: 'new', label: 'Newest' },
-              { value: 'old', label: 'Oldest' },
-            ]}
-          />
+          {found || !crm || view === 'all' || view === 'mine' ? (
+            <PillSelect
+              label="Sort conversations"
+              value={order}
+              onChange={setOrder}
+              options={[
+                { value: 'new', label: 'Newest' },
+                { value: 'old', label: 'Oldest' },
+              ]}
+            />
+          ) : null}
         </div>
         {blockedNote ? (
           <p className="whitespace-pre-line rounded-xl bg-surface px-3 py-2 text-[11px] leading-relaxed text-muted">{blockedNote}</p>
@@ -451,6 +646,19 @@ export default function MessagesInbox({
       ) : visibleConvs.length === 0 && found ? (
         <PaneEmpty icon={<Mail className="h-5 w-5" />} title={`No messages match "${found.term}"`}>
           {chan !== 'all' ? 'Try every channel, or other words.' : 'Search looks in message text and names. Try other words.'}
+        </PaneEmpty>
+      ) : visibleConvs.length === 0 && filtered ? (
+        <PaneEmpty
+          icon={<Check className="h-5 w-5" />}
+          title={stage ? 'No chats match' : view === 'waiting' ? 'Nobody is waiting' : view === 'follow_up' ? 'No follow-ups' : 'No chats assigned to you'}
+        >
+          {stage
+            ? 'Try another stage or filter.'
+            : view === 'waiting'
+              ? 'People who wrote in the last 7 days and have no answer yet show up here.'
+              : view === 'follow_up'
+                ? 'Set a follow-up time on a customer card and the chat shows up here.'
+                : 'Chats a teammate gives you show up here.'}
         </PaneEmpty>
       ) : visibleConvs.length === 0 ? (
         <PaneEmpty
@@ -472,6 +680,11 @@ export default function MessagesInbox({
                 : 0
               : Math.max(0, Number(c.unread_count ?? 0));
             const on = open?.id === c.id;
+            const card = cards[cardKey(c)];
+            const closing = crm ? replyWindowNote(c) : null;
+            const due = !!card?.follow_up_at && new Date(card.follow_up_at).getTime() <= Date.now();
+            const holder = card?.assigned_to ? nameOf(c.channel_id, card.assigned_to) : undefined;
+            const marks = (card && card.stage !== 'new') || card?.follow_up_at || holder || closing;
             // Searching: the line that matched, else the newest one.
             const p = found?.lines[c.id] ?? previews[c.id];
             const line = p
@@ -508,6 +721,19 @@ export default function MessagesInbox({
                         </span>
                       ) : null}
                     </span>
+                    {marks ? (
+                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold text-soft">
+                        {card && card.stage !== 'new' ? <span className="rounded-full border border-line bg-card px-2 leading-[18px]">{stageLabel(card.stage)}</span> : null}
+                        {card?.follow_up_at ? (
+                          <span className={`inline-flex items-center gap-1 ${due ? 'text-[#9F2F2D] dark:text-[#f2a8a8]' : ''}`}>
+                            <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                            {followUpText(card.follow_up_at)}
+                          </span>
+                        ) : null}
+                        {closing ? <span className={closing.over ? 'text-faint' : 'text-[#9F2F2D] dark:text-[#f2a8a8]'}>{closing.text}</span> : null}
+                        {holder ? <span className="max-w-28 truncate font-normal text-muted">{holder.is_me ? 'You' : holder.name}</span> : null}
+                      </span>
+                    ) : null}
                   </span>
                 </button>
               </li>
@@ -517,6 +743,16 @@ export default function MessagesInbox({
       )}
     </>
   );
+
+  /* ---------------------------- customer card ---------------------------- */
+
+  const openTeam = open ? team.filter((p) => p.channel_id === open.channel_id) : [];
+  // Someone without this channel gets no card at all; the database refuses it too.
+  const canCard = openTeam.some((p) => p.is_me);
+  const openCard = open ? cards[cardKey(open)] ?? null : null;
+  const cardPane = open && canCard ? (
+    <CustomerCard key={`${open.channel_id}:${open.customer_key}`} conversation={open} card={openCard} team={openTeam} onSaved={cardSaved} />
+  ) : null;
 
   /* ------------------------------ chat pane ------------------------------ */
 
@@ -551,6 +787,28 @@ export default function MessagesInbox({
               {providerMeta(open.platform).label} · {sendAs}
             </p>
           </div>
+          {open.waiting_since && canCard ? (
+            <button
+              type="button"
+              onClick={() => void noReplyNeeded(open)}
+              title="Take this chat off Waiting until they write again"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line px-2.5 text-[11px] font-bold text-soft transition hover:border-ink hover:text-ink"
+            >
+              <Check className="h-3 w-3" aria-hidden="true" />
+              No reply needed
+            </button>
+          ) : null}
+          {canCard ? (
+            <button
+              type="button"
+              onClick={() => setCardOpen((v) => !v)}
+              aria-expanded={cardOpen}
+              aria-label="Customer card"
+              className="h-8 max-w-28 shrink-0 truncate rounded-full border border-line px-2.5 text-[11px] font-bold text-soft transition hover:border-ink hover:text-ink xl:hidden"
+            >
+              {stageLabel(openCard?.stage ?? 'new')}
+            </button>
+          ) : null}
         </header>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper px-2.5 py-3 sm:px-5 sm:py-4">
           {msgs === null ? (
@@ -666,7 +924,30 @@ export default function MessagesInbox({
   return (
     <div className="space-y-3">
       {err && !open ? <p className={errorBox}>{err}</p> : null}
-      <InboxShell list={list} detail={chat} detailOpen={!!open} />
+      <InboxShell
+        list={list}
+        detail={
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {chat}
+            {cardOpen && cardPane ? (
+              <div className="absolute inset-0 z-10 flex flex-col justify-end xl:hidden">
+                <button type="button" aria-label="Close customer card" onClick={() => setCardOpen(false)} className="min-h-14 flex-1 bg-black/30" />
+                <div role="dialog" aria-label="Customer card" className="flex max-h-[85%] min-h-0 flex-col rounded-t-2xl border-t border-line bg-card pb-[env(safe-area-inset-bottom)]">
+                  <div className="flex items-center gap-2 border-b border-line-soft py-2 pr-2 pl-4">
+                    <p className="min-w-0 flex-1 truncate text-sm font-bold">{open?.participant_name || 'Unknown'}</p>
+                    <button type="button" onClick={() => setCardOpen(false)} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full text-soft transition hover:bg-surface">
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {cardPane}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        }
+        detailOpen={!!open}
+        aside={wideCard ? cardPane : undefined}
+      />
       {composeNew ? (
         <NewMessageDialog
           channels={channels}
@@ -677,7 +958,7 @@ export default function MessagesInbox({
             if (!conversationId) return;
             const { data } = await createClient()
               .from('conversations')
-              .select('id,channel_id,platform,participant_name,participant_avatar,last_message_at,unread_count')
+              .select(CONV_COLUMNS)
               .eq('id', conversationId)
               .maybeSingle();
             // openConv also loads the thread; setOpen alone left a spinner.

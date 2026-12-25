@@ -262,14 +262,17 @@ export function InboxShell({
   list,
   detail,
   detailOpen,
+  aside,
 }: {
   list: ReactNode;
   detail: ReactNode;
   detailOpen: boolean;
+  /** Third column at xl+ (the customer card). Below xl the caller shows it another way. */
+  aside?: ReactNode;
 }) {
   const phone = usePhonePane(detailOpen);
   return (
-    <div className="grid h-[calc(100dvh-13.5rem)] min-h-[420px] overflow-hidden rounded-[var(--radius-card)] border border-line bg-card lg:h-[calc(100dvh-12.5rem)] lg:min-h-[460px] lg:grid-cols-[minmax(320px,400px)_1fr]">
+    <div className={`grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-13.5rem)] min-h-[420px] overflow-hidden rounded-[var(--radius-card)] border border-line bg-card lg:h-[calc(100dvh-12.5rem)] lg:min-h-[460px] lg:grid-cols-[minmax(320px,400px)_1fr] ${aside ? 'xl:grid-cols-[320px_minmax(0,1fr)_280px]' : ''}`}>
       <section
         aria-label="List"
         className={`min-h-0 flex-col border-line lg:flex lg:border-r ${detailOpen ? 'hidden' : 'flex'}`}
@@ -287,6 +290,11 @@ export function InboxShell({
       >
         {detail}
       </section>
+      {aside ? (
+        <section aria-label="Customer" className="hidden min-h-0 min-w-0 flex-col border-l border-line xl:flex">
+          {aside}
+        </section>
+      ) : null}
     </div>
   );
 }
