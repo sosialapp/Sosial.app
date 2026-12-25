@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
+import { channelLimit } from '@/lib/chatAccess';
 import { listChannelPosts } from '@/lib/inboxApi';
 import { apiResponse, isUuid, needScope } from '../shared-inbox';
 import { meterPaygCall } from '@/lib/apiPaygMeter';
@@ -32,6 +33,6 @@ export async function GET(req: Request) {
     .maybeSingle();
   const charge = (ch as { provider?: string } | null)?.provider === 'x' ? 'x_read' : 'read';
   return meterPaygCall(req, ctx, charge, async () =>
-    apiResponse(await listChannelPosts(admin, ctx.workspaceId, channel, Number.isFinite(lim) ? lim : 50)),
+    apiResponse(await listChannelPosts(admin, ctx.workspaceId, channel, Number.isFinite(lim) ? lim : 50, await channelLimit(admin, ctx.workspaceId, ctx.createdBy))),
   );
 }

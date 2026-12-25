@@ -34,7 +34,7 @@ describe('checkMessageReply', () => {
       conversations: conv('instagram'),
       messages: { sent_at: hoursAgo(2) },
       connected_channels: { id: 'ch1', status: 'connected' },
-    }), 'w', 'c1');
+    }), 'w', 'c1', null);
     expect(r.ok).toBe(true);
   });
 
@@ -44,7 +44,7 @@ describe('checkMessageReply', () => {
       conversations: conv('facebook'),
       messages: { sent_at: hoursAgo(30) },
       connected_channels: { id: 'ch1', status: 'connected' },
-    }), 'w', 'c1');
+    }), 'w', 'c1', null);
     expect(r).toMatchObject({ ok: false, code: 'validation_failed' });
     expect(!r.ok && r.message).toMatch(/24 hours/);
   });
@@ -54,7 +54,7 @@ describe('checkMessageReply', () => {
     const r = await checkMessageReply(fakeAdmin({
       conversations: conv('bluesky'),
       connected_channels: { id: 'ch1', status: 'connected' },
-    }), 'w', 'c1');
+    }), 'w', 'c1', null);
     expect(r.ok).toBe(true);
   });
 
@@ -63,9 +63,9 @@ describe('checkMessageReply', () => {
     const off = await checkMessageReply(fakeAdmin({
       conversations: conv('mastodon'),
       connected_channels: { id: 'ch1', status: 'expired' },
-    }), 'w', 'c1');
+    }), 'w', 'c1', null);
     expect(off).toMatchObject({ ok: false, code: 'channel_not_connected' });
-    const none = await checkMessageReply(fakeAdmin({}), 'w', 'c1');
+    const none = await checkMessageReply(fakeAdmin({}), 'w', 'c1', null);
     expect(none).toMatchObject({ ok: false, code: 'not_found' });
   });
 
@@ -75,13 +75,13 @@ describe('checkMessageReply', () => {
       conversations: conv('bluesky'),
       connected_channels: { id: 'ch1', status: 'connected' },
       plan: 'free',
-    }), 'w', 'c1');
+    }), 'w', 'c1', null);
     expect(r).toMatchObject({ ok: false, code: 'forbidden' });
   });
 
   it('refuses a network with no DM API', async () => {
     const { checkMessageReply } = await import('./inboxApi');
-    const r = await checkMessageReply(fakeAdmin({ conversations: conv('youtube') }), 'w', 'c1');
+    const r = await checkMessageReply(fakeAdmin({ conversations: conv('youtube') }), 'w', 'c1', null);
     expect(r).toMatchObject({ ok: false, code: 'validation_failed' });
   });
 });
@@ -141,5 +141,37 @@ describe('channel post delete', () => {
     const again = await queueChannelPostDelete(fakeAdmin({}, calls), post('bluesky', hoursAgo(1)));
     expect(again).toMatchObject({ ok: true, data: { queued: false, already_deleted: true } });
     expect(calls.inserts).toHaveLength(1);
+  });
+});
+
+describe('a teammate with only some channels (p339)', () => {
+  const base = { conversations: conv('bluesky'), connected_channels: { id: 'ch1', provider: 'bluesky', status: 'connected' }, comments: { id: 'm1', channel_id: 'ch1', platform: 'bluesky', body: 'hi' }, direct_message_requests: { id: 'r1', channel_id: 'ch1' } };
+
+  it('can use the chats of their channel', async () => {
+    const api = await import('./inboxApi');
+    expect((await api.listMessages(fakeAdmin(base), 'w', 'c1', 30, ['ch1'])).ok).toBe(true);
+    expect((await api.checkMessageReply(fakeAdmin(base), 'w', 'c1', ['ch1'])).ok).toBe(true);
+    expect((await api.findComment(fakeAdmin(base), 'w', 'm1', ['ch1'])).ok).toBe(true);
+    expect((await api.findDmChannel(fakeAdmin(base), 'w', 'ch1', ['ch1'])).ok).toBe(true);
+    expect((await api.getDmRequest(fakeAdmin(base), 'w', 'r1', ['ch1'])).ok).toBe(true);
+  });
+
+  it.each([[['other']], [[]]])('cannot read, answer or start chats elsewhere: %j', async (only) => {
+    const api = await import('./inboxApi');
+    expect(await api.listMessages(fakeAdmin(base), 'w', 'c1', 30, only)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await api.checkMessageReply(fakeAdmin(base), 'w', 'c1', only)).toMatchObject({ ok: false, code: 'not_found' });
+    expect(await api.findComment(fakeAdmin(base), 'w', 'm1', only)).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(await api.findDmChannel(fakeAdmin(base), 'w', 'ch1', only)).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(await api.getDmRequest(fakeAdmin(base), 'w', 'r1', only)).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('shows nothing when the check itself fails, and has no limit when the database says so', async () => {
+    const { channelLimit, channelAllowed } = await import('./chatAccess');
+    const db = (r: unknown) => ({ rpc: async () => r }) as never;
+    expect(await channelLimit(db({ data: null, error: { message: 'down' } }), 'w', 'u')).toEqual([]);
+    expect(await channelLimit(db({ data: null, error: null }), 'w', 'u')).toBeNull();
+    expect(await channelLimit(db({ data: ['ch1'], error: null }), 'w', 'u')).toEqual(['ch1']);
+    expect(channelAllowed([], 'ch1')).toBe(false);
+    expect(channelAllowed(null, 'ch1')).toBe(true);
   });
 });

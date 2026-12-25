@@ -28,7 +28,6 @@ const CORS: Record<string, string> = {
 const PIN_SANDBOX = /^(1|true|yes|on)$/i.test((Deno.env.get("PIN_SANDBOX") ?? "").trim());
 const PIN_API = PIN_SANDBOX ? "https://api-sandbox.pinterest.com/v5" : "https://api.pinterest.com/v5";
 const PIN_TOKEN_ENDPOINT = "https://api.pinterest.com/v5/oauth/token";
-const PIN_SCOPES = "boards:read,pins:read,pins:write,user_accounts:read";
 
 function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
@@ -190,7 +189,7 @@ async function handle(req: Request): Promise<Response> {
       body: new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: rt,
-        scope: PIN_SCOPES,
+        // No scope: the renewed login keeps exactly what the person approved.
       }).toString(),
     });
     const j: any = await r.json().catch(() => ({}));

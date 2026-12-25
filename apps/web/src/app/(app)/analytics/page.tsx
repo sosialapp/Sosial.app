@@ -1,7 +1,8 @@
 import { X_INBOX } from '@/lib/xInbox';
 import { redirect } from 'next/navigation';
 import AnalyticsDashboard from '@/components/analytics/AnalyticsDashboard';
-import { fetchChannels, fetchPostsLite } from '@/lib/posts';
+import { getFreePlan } from '@/lib/billing/freePlan';
+import { fetchAnalyticsScope } from '@/lib/posts';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Analytics' };
@@ -27,9 +28,8 @@ export default async function AnalyticsPage() {
   // export on demand, not shipped with every page view. Own replies never
   // count, so they stay in the database.
   const commentFloor = new Date(Date.now() - 365 * 86400000).toISOString();
-  const [posts, channels, postStats, channelStats, followerHistory, comments, nativePosts] = await Promise.all([
-    fetchPostsLite(sb, ctx.workspace.id),
-    fetchChannels(sb, ctx.workspace.id),
+  const [{ posts, channels }, postStats, channelStats, followerHistory, comments, nativePosts, freePlan] = await Promise.all([
+    fetchAnalyticsScope(sb, ctx.workspace.id, ctx.workspace.role),
     // saves/clicks arrive with p119; until that migration runs the wider
     // select fails, so fall back to the original columns instead of zeros.
     sb
@@ -76,6 +76,7 @@ export default async function AnalyticsPage() {
       .order('posted_at', { ascending: false })
       .limit(3000)
       .then((r) => (r.error ? [] : (r.data ?? []))),
+    getFreePlan(ctx.workspace.id),
   ]);
   return (
     <AnalyticsDashboard
@@ -87,6 +88,7 @@ export default async function AnalyticsPage() {
       followerHistory={followerHistory as never}
       commentRows={comments as never}
       nativePosts={nativePosts as never}
+      locked={freePlan.active}
     />
   );
 }

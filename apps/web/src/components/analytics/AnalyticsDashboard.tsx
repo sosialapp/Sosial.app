@@ -19,6 +19,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { useLocale, useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import { ChartModeToggle, ChartMulti, ChartTrend, HBarList, type ChartMode, type ChartSeries, type HBarRow } from '@/components/ui/chart';
+import { PaidAnalytics, PaidToolNote } from '@/components/FreePlanLimits';
 import AnalyticsSync from '@/components/analytics/AnalyticsSync';
 import ChannelBreakdownDialog from '@/components/analytics/ChannelBreakdownDialog';
 import CommentReportCard, { type CommentReportRow } from '@/components/analytics/CommentReportCard';
@@ -45,6 +46,9 @@ import PostPreviewDialog, { type PreviewPostData } from '@/components/PostPrevie
 import PostingInsights from '@/components/PostingInsights';
 import { providerMeta } from '@/lib/providers';
 import { requiresTitle } from '@/lib/compat';
+import { isTikTokProvider } from '@/lib/ttChoice';
+import { ShopSalesCard } from '@/components/TikTokShopSales';
+import { ShopVideosCard } from '@/components/TikTokShopSeller';
 import type { ConnectedChannel, MediaAssetRow, PostStatus, PostWithTargets, ProviderKey } from '@/lib/types';
 
 export interface StatSnapshotRow {
@@ -168,7 +172,10 @@ export default function AnalyticsDashboard({
   commentRows,
   nativePosts = [],
   workspaceId,
+  locked = false,
 }: {
+  /** Free plan (p324): the last 7 days in total; the rest is blurred behind an offer. */
+  locked?: boolean;
   workspaceId: string;
   posts: PostWithTargets[];
   channels: ConnectedChannel[];
@@ -181,7 +188,7 @@ export default function AnalyticsDashboard({
   const t = useMessages();
   const locale = useLocale();
   const now = Date.now();
-  const [preset, setPreset] = useState<RangePreset>('last30');
+  const [preset, setPreset] = useState<RangePreset>(locked ? 'last7' : 'last30');
   const [custom, setCustom] = useState<DateRange | undefined>();
   const [calOpen, setCalOpen] = useState(false);
   const [chanSel, setChanSel] = useState<string[]>([]);
@@ -338,6 +345,9 @@ export default function AnalyticsDashboard({
   );
   const chanOk = (channelId: string): boolean =>
     chanSel.length === 0 ? connectedIds.has(channelId) : chanSel.includes(channelId);
+  /** TikTok Shop numbers show only while nothing but TikTok accounts is picked. */
+  const pickedChannels = connectedChannels.filter((c) => chanSel.includes(c.id));
+  const shopChannels = pickedChannels.every((c) => isTikTokProvider(c.provider)) ? pickedChannels : [];
   // Comment report: same range as the cards above, own replies excluded so
   // the rate reflects incoming comments only. With no channel picked we keep
   // history from disconnected accounts too; comments are a record, not a
@@ -804,6 +814,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           workspaceId={workspaceId}
           lastFetchedAt={channelStats.reduce<string | null>((m, r) => (r.fetched_at && (!m || r.fetched_at > m) ? r.fetched_at : m), null)}
         />
+        {locked ? null : (
         <Popover open={exportOpen} onOpenChange={setExportOpen}>
           <PopoverTrigger asChild>
             <button
@@ -847,11 +858,14 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
             </div>
           </PopoverContent>
         </Popover>
+        )}
         </div>
       </div>
 
       {/* Controls: range switch, then the channel filter as one swipeable row. */}
       <div className="mt-4 flex flex-col gap-2.5 lg:flex-row lg:items-center" data-tour="analytics-range">
+        {/* Free plan: the last 7 days only (p324). */}
+        {locked ? <PaidToolNote text="flRange" className="shrink-0" /> : (
         <Popover open={calOpen} onOpenChange={setCalOpen}>
           <PopoverAnchor asChild>
             <div className="max-w-full shrink-0">
@@ -905,6 +919,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
             </div>
           </PopoverContent>
         </Popover>
+        )}
         <span className="hidden h-6 w-px bg-line lg:block" aria-hidden="true" />
         <div className="no-scrollbar -mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1" role="group" aria-label={t('anFilterChan')}>
           <button
@@ -1040,7 +1055,23 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
         </div>
       </Card>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <ShopSalesCard
+        channels={shopChannels}
+        posts={posts}
+        from={range.from}
+        to={range.to}
+        rangeLabel={range.label}
+      />
+      <ShopVideosCard
+        workspaceId={workspaceId}
+        channels={shopChannels}
+        from={range.from}
+        to={range.to}
+        rangeLabel={range.label}
+      />
+
+      <PaidAnalytics locked={locked}>
+      <div className={`${locked ? '' : 'mt-4 '}grid grid-cols-1 gap-4 lg:grid-cols-3`}>
         {/* Top posts: ranked rows with each post's numbers, not a wide table. */}
         <Card className="lg:col-span-2">
           <CardHeader>
@@ -1154,7 +1185,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
                     onClick={() => setBreakdownOpen(true)}
                     className="mt-3 w-full rounded-full bg-surface px-3 py-2 text-xs font-bold text-ink transition hover:bg-line-soft"
                   >
-                    See all {breakdown.length} channels
+                    {fill(t('anSeeAllN'), { n: breakdown.length })}
                   </button>
                 ) : null}
               </>
@@ -1162,6 +1193,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           </CardContent>
         </Card>
       </div>
+      </PaidAnalytics>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Pipeline as one stacked bar with a legend: where everything stands. */}
@@ -1223,7 +1255,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           <div className="flex items-center justify-between">
             <CardTitle>{t('anRecent')}</CardTitle>
             <Link href="/queue" className="text-xs font-medium text-muted hover:text-ink">
-              Queue →
+              {t('tabQueue')} →
             </Link>
           </div>
         </CardHeader>
@@ -1401,6 +1433,9 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
 
       <p className="mt-4 mb-2 px-1 text-xs leading-relaxed text-faint">{t('anStatsNote')}</p>
 
+      {/* Comment report and best times: paid (the same offer is already shown above). */}
+      {locked ? null : (
+      <>
       <div data-tour="analytics-comments">
         <CommentReportCard
           rows={reportRows}
@@ -1423,13 +1458,15 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           avatar: channelAvatar(c.metadata),
         }))}
       />
+      </>
+      )}
 
       <PostPreviewDialog post={preview} onClose={() => setPreview(null)} />
       <ChannelBreakdownDialog
         open={breakdownOpen}
         onClose={() => setBreakdownOpen(false)}
         rows={breakdownRows}
-        subtitle={`Interactions, audience and engagement per channel · ${range.label.toLowerCase()}`}
+        subtitle={`${t('anChanDesc')} · ${range.label.toLowerCase()}`}
       />
     </div>
   );

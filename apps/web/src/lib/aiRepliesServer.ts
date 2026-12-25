@@ -1,5 +1,6 @@
 import 'server-only';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelLimit } from '@/lib/chatAccess';
 import { AI_DRAFT_COLUMNS, draftIsOpen, type AiReplyDraft } from '@/lib/aiReplies';
 
 const OPEN = ['pending', 'needs_human', 'failed'] as const;
@@ -7,22 +8,22 @@ const OPEN = ['pending', 'needs_human', 'failed'] as const;
 /**
  * Drafts for the copilot panel: open ones first, then the latest sent. Open
  * drafts whose comment or DM was already answered elsewhere are dismissed
- * on the way, so nobody is asked to answer twice.
+ * on the way, so nobody is asked to answer twice. Only drafts on channels
+ * this person has in Team (p339).
  */
-export async function listDrafts(workspaceId: string): Promise<AiReplyDraft[]> {
+export async function listDrafts(workspaceId: string, userId: string): Promise<AiReplyDraft[]> {
   const admin = supabaseAdmin();
+  const limit = await channelLimit(admin, workspaceId, userId);
+  const scoped = () => {
+    const q = admin.from('ai_reply_drafts').select(AI_DRAFT_COLUMNS).eq('workspace_id', workspaceId);
+    return limit ? q.in('channel_id', limit) : q;
+  };
   const [openRes, sentRes] = await Promise.all([
-    admin
-      .from('ai_reply_drafts')
-      .select(AI_DRAFT_COLUMNS)
-      .eq('workspace_id', workspaceId)
+    scoped()
       .in('status', [...OPEN, 'sending', 'generating'])
       .order('created_at', { ascending: false })
       .limit(100),
-    admin
-      .from('ai_reply_drafts')
-      .select(AI_DRAFT_COLUMNS)
-      .eq('workspace_id', workspaceId)
+    scoped()
       .eq('status', 'sent')
       .order('sent_at', { ascending: false })
       .limit(15),

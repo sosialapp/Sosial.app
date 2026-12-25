@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelLimit } from '@/lib/chatAccess';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { checkMessageReply, listMessages, queueMessageReply } from '@/lib/inboxApi';
 import { apiResponse, isUuid, needScope } from '../../../shared-inbox';
@@ -23,9 +24,10 @@ export async function GET(req: Request, { params }: Ctx) {
   const { id } = await params;
   if (!isUuid(id)) return notFound();
   const lim = Number.parseInt(new URL(req.url).searchParams.get('limit') ?? '30', 10);
-  return meterPaygCall(req, ctx, 'read', async () =>
-    apiResponse(await listMessages(supabaseAdmin(), ctx.workspaceId, id, Number.isFinite(lim) ? lim : 30)),
-  );
+  return meterPaygCall(req, ctx, 'read', async () => {
+    const admin = supabaseAdmin();
+    return apiResponse(await listMessages(admin, ctx.workspaceId, id, Number.isFinite(lim) ? lim : 30, await channelLimit(admin, ctx.workspaceId, ctx.createdBy)));
+  });
 }
 
 /**
@@ -56,7 +58,7 @@ export async function POST(req: Request, { params }: Ctx) {
   }
   return meterPaygCall(req, ctx, 'dm_send', async () => {
     const admin = supabaseAdmin();
-    const target = await checkMessageReply(admin, ctx.workspaceId, id);
+    const target = await checkMessageReply(admin, ctx.workspaceId, id, await channelLimit(admin, ctx.workspaceId, ctx.createdBy));
     if (!target.ok) return apiResponse(target);
     return apiResponse(await queueMessageReply(admin, target.data, text, ctx.billingMode === 'payg'), 202);
   });

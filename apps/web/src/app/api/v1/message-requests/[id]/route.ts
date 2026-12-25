@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelLimit } from '@/lib/chatAccess';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { getDmRequest } from '@/lib/inboxApi';
 import { apiResponse, isUuid, needScope } from '../../shared-inbox';
@@ -17,7 +18,8 @@ export async function GET(req: Request, { params }: Ctx) {
   if (denied) return denied;
   const { id } = await params;
   if (!isUuid(id)) return Response.json({ error: 'Not found.', code: 'not_found' }, { status: 404 });
-  return meterPaygCall(req, ctx, 'read', async () =>
-    apiResponse(await getDmRequest(supabaseAdmin(), ctx.workspaceId, id)),
-  );
+  return meterPaygCall(req, ctx, 'read', async () => {
+    const admin = supabaseAdmin();
+    return apiResponse(await getDmRequest(admin, ctx.workspaceId, id, await channelLimit(admin, ctx.workspaceId, ctx.createdBy)));
+  });
 }

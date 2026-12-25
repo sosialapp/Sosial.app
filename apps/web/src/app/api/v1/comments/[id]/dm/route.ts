@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelLimit } from '@/lib/chatAccess';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { findComment, queuePrivateReply } from '@/lib/inboxApi';
 import { apiResponse, isUuid, needScope } from '../../../shared-inbox';
@@ -36,7 +37,7 @@ export async function POST(req: Request, { params }: Ctx) {
   }
   return meterPaygCall(req, ctx, 'dm_send', async () => {
     const admin = supabaseAdmin();
-    const cm = await findComment(admin, ctx.workspaceId, id);
+    const cm = await findComment(admin, ctx.workspaceId, id, await channelLimit(admin, ctx.workspaceId, ctx.createdBy));
     if (!cm.ok) return apiResponse(cm);
     return apiResponse(await queuePrivateReply(admin, cm.data, text, ctx.billingMode === 'payg'), 202);
   });

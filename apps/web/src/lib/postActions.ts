@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { assertTikTokTargetsReady, deletePost, friendlyLimit, reschedulePost } from '@/lib/posts';
+import { assertTikTokTargetsReady, deletePost, friendlyLimit, openApproval, reschedulePost } from '@/lib/posts';
+import { needsApproval } from '@/lib/postApproval';
 
 /**
  * Post lifecycle actions shared by the REST API (/api/v1/posts/:id) and the
@@ -8,7 +9,7 @@ import { assertTikTokTargetsReady, deletePost, friendlyLimit, reschedulePost } f
  * reported as not found, never touched.
  */
 
-export type ActionCode = 'not_found' | 'validation_failed' | 'scheduled_in_past';
+export type ActionCode = 'forbidden' | 'not_found' | 'validation_failed' | 'scheduled_in_past';
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; code: ActionCode; message: string };
 
 const okR = <T>(data: T): ActionResult<T> => ({ ok: true, data });
@@ -60,18 +61,48 @@ export async function getPostDetail(admin: SupabaseClient, workspaceId: string, 
 
 export interface ScheduledInfo {
   post_id: string;
-  status: 'scheduled';
+  /** waiting_for_approval: a teammate's post, it goes out once an owner or admin approves it (p343). */
+  status: 'scheduled' | 'waiting_for_approval';
   scheduled_at: string;
   resolved_time: { utc: string; local: string; timezone: string };
 }
 
-/** Put a draft (or an already queued post) on the schedule at `iso`. */
+const roleCheckFailed = () => failR('validation_failed', 'Could not check your team role. Try again.');
+
+/** Send a post to Approvals: nothing goes out until an owner or admin approves it. */
+async function holdForApproval(
+  admin: SupabaseClient,
+  workspaceId: string,
+  postId: string,
+  userId: string,
+): Promise<string | null> {
+  const { error } = await admin.from('posts').update({ status: 'approval' }).eq('id', postId).eq('workspace_id', workspaceId);
+  if (error) return friendlyLimit(error.message);
+  const { error: tErr } = await admin
+    .from('post_targets')
+    .update({ status: 'needs_approval' })
+    .eq('post_id', postId)
+    .in('status', ['pending', 'queued']);
+  if (tErr) return friendlyLimit(tErr.message);
+  try {
+    await openApproval(admin, postId, workspaceId, userId);
+  } catch (e) {
+    return friendlyLimit(e instanceof Error ? e.message : 'Could not request approval.');
+  }
+  return null;
+}
+
+/**
+ * Put a draft (or an already queued post) on the schedule at `iso`. userId is
+ * who asks: a teammate's draft goes to Approvals instead (p343).
+ */
 export async function schedulePostAction(
   admin: SupabaseClient,
   workspaceId: string,
   postId: string,
   iso: string,
   timezone?: string,
+  userId?: string | null,
 ): Promise<ActionResult<ScheduledInfo>> {
   const post = await loadPost(admin, workspaceId, postId);
   if (!post) return failR('not_found', 'Post not found in this workspace.');
@@ -83,6 +114,14 @@ export async function schedulePostAction(
   if (new Date(when.utc).getTime() < Date.now() + LEAD_MS) {
     return failR('scheduled_in_past', 'scheduled_at must be at least 5 minutes in the future.');
   }
+  let hold = false;
+  if (post.status === 'draft') {
+    try {
+      hold = await needsApproval(admin, workspaceId, userId);
+    } catch {
+      return roleCheckFailed();
+    }
+  }
   try {
     // A draft only enters the scheduler once its TikTok audience is set.
     if (post.status === 'draft') await assertTikTokTargetsReady(admin, postId);
@@ -90,18 +129,29 @@ export async function schedulePostAction(
   } catch (e) {
     return failR('validation_failed', friendlyLimit(e instanceof Error ? e.message : 'Could not schedule.'));
   }
-  // Drafts enter the scheduler the same way the app does it.
-  if (post.status === 'draft') {
+  if (hold) {
+    const failed = await holdForApproval(admin, workspaceId, postId, String(userId));
+    if (failed) {
+      await admin.from('posts').update({ status: 'draft', scheduled_at: post.scheduled_at }).eq('id', postId);
+      return failR('validation_failed', failed);
+    }
+  } else if (post.status === 'draft') {
+    // Drafts enter the scheduler the same way the app does it.
     await admin.from('posts').update({ status: 'queued' }).eq('id', postId);
-    await admin
+    const { error } = await admin
       .from('post_targets')
       .update({ status: 'queued', scheduled_at: when.utc })
       .eq('post_id', postId)
       .in('status', ['pending']);
+    if (error) {
+      // Over the plan's limit: keep it a draft instead of an empty "scheduled" post.
+      await admin.from('posts').update({ status: 'draft', scheduled_at: post.scheduled_at }).eq('id', postId);
+      return failR('validation_failed', friendlyLimit(error.message));
+    }
   }
   return okR({
     post_id: postId,
-    status: 'scheduled',
+    status: hold ? 'waiting_for_approval' : 'scheduled',
     scheduled_at: when.utc,
     resolved_time: { utc: when.utc, local: when.local, timezone: when.zone },
   });
@@ -137,14 +187,16 @@ export interface UpdateInput {
 /**
  * Edit text and/or time. Moving the time of a draft schedules it (same as
  * schedulePostAction); posts that are sent or mid-flight can't be edited,
- * since the change would never reach the networks.
+ * since the change would never reach the networks. When a teammate (userId)
+ * changes the text of an approved post, it goes back to Approvals (p343).
  */
 export async function updatePostAction(
   admin: SupabaseClient,
   workspaceId: string,
   postId: string,
   input: UpdateInput,
-): Promise<ActionResult<{ post_id: string; updated: true; scheduled?: ScheduledInfo }>> {
+  userId?: string | null,
+): Promise<ActionResult<{ post_id: string; updated: true; scheduled?: ScheduledInfo; status?: 'waiting_for_approval' }>> {
   const post = await loadPost(admin, workspaceId, postId);
   if (!post) return failR('not_found', 'Post not found in this workspace.');
   if (SENT_STATUSES.has(post.status)) {
@@ -170,18 +222,38 @@ export async function updatePostAction(
   const patch: Record<string, unknown> = {};
   if (input.content !== undefined) patch.body = input.content;
   if (input.title !== undefined) patch.title = input.title;
+  let hold = false;
+  if (post.status !== 'draft' && Object.keys(patch).length > 0) {
+    try {
+      hold = await needsApproval(admin, workspaceId, userId);
+    } catch {
+      return roleCheckFailed();
+    }
+  }
+
+  let scheduled: ScheduledInfo | undefined;
+  if (hold && post.status === 'queued') {
+    // New time first (it needs a queued post), then off the schedule, and only
+    // then the new text, so unapproved text is never on a post that can go out.
+    if (input.scheduled_at !== undefined) {
+      const r = await schedulePostAction(admin, workspaceId, postId, input.scheduled_at, input.timezone, userId);
+      if (!r.ok) return r;
+      scheduled = { ...r.data, status: 'waiting_for_approval' };
+    }
+    const failed = await holdForApproval(admin, workspaceId, postId, String(userId));
+    if (failed) return failR('validation_failed', failed);
+  }
   if (Object.keys(patch).length > 0) {
     const { error } = await admin.from('posts').update(patch).eq('id', postId).eq('workspace_id', workspaceId);
     if (error) return failR('validation_failed', friendlyLimit(error.message));
   }
 
-  let scheduled: ScheduledInfo | undefined;
-  if (input.scheduled_at !== undefined) {
-    const r = await schedulePostAction(admin, workspaceId, postId, input.scheduled_at, input.timezone);
+  if (input.scheduled_at !== undefined && !scheduled) {
+    const r = await schedulePostAction(admin, workspaceId, postId, input.scheduled_at, input.timezone, userId);
     if (!r.ok) return r;
     scheduled = r.data;
   }
-  return okR({ post_id: postId, updated: true, ...(scheduled ? { scheduled } : {}) });
+  return okR({ post_id: postId, updated: true, ...(scheduled ? { scheduled } : {}), ...(hold && post.status === 'queued' ? { status: 'waiting_for_approval' as const } : {}) });
 }
 
 /** Delete a post and its per-channel targets from Sosial. */

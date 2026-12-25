@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelLimit } from '@/lib/chatAccess';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { findDmChannel, listConversations, queueStartConversation } from '@/lib/inboxApi';
 import { apiResponse, isUuid, needScope } from '../shared-inbox';
@@ -23,14 +24,16 @@ export async function GET(req: Request) {
   if (channel && !isUuid(channel)) return Response.json({ error: 'channel_id must be a channel id.', code: 'validation_failed' }, { status: 422 });
   const off = Number.parseInt(u.searchParams.get('cursor') ?? '0', 10);
   const lim = Number.parseInt(u.searchParams.get('limit') ?? '20', 10);
-  return meterPaygCall(req, ctx, 'read', async () =>
-    apiResponse(await listConversations(supabaseAdmin(), ctx.workspaceId, {
+  return meterPaygCall(req, ctx, 'read', async () => {
+    const admin = supabaseAdmin();
+    return apiResponse(await listConversations(admin, ctx.workspaceId, {
+      channels: await channelLimit(admin, ctx.workspaceId, ctx.createdBy),
       channelId: channel ?? undefined,
       unreadOnly: u.searchParams.get('unread_only') === 'true',
       limit: Number.isFinite(lim) ? lim : 20,
       offset: Number.isFinite(off) ? off : 0,
-    })),
-  );
+    }));
+  });
 }
 
 /**
@@ -65,7 +68,7 @@ export async function POST(req: Request) {
   }
   return meterPaygCall(req, ctx, 'dm_start', async () => {
     const admin = supabaseAdmin();
-    const ch = await findDmChannel(admin, ctx.workspaceId, channel);
+    const ch = await findDmChannel(admin, ctx.workspaceId, channel, await channelLimit(admin, ctx.workspaceId, ctx.createdBy));
     if (!ch.ok) return apiResponse(ch);
     return apiResponse(await queueStartConversation(admin, ch.data, recipient, text, ctx.billingMode === 'payg'), 202);
   });

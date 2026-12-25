@@ -116,9 +116,9 @@ serve(async (req: Request): Promise<Response> => {
     return bad("This TikTok account is not in the cloud.", 404, { not_in_cloud: true });
   }
 
-  // Any active member may use this TikTok channel: they can already queue
-  // posts for it, and a member who never connected the account has no local
-  // token to fall back on. The token only posts as this account.
+  // Owners and admins only. The token posts to TikTok straight from the phone,
+  // which would skip the approval a teammate's post needs (p343). Their posts
+  // go out from the server, and the audience menu comes from tiktok-creator-info.
   const { data: mem } = await admin
     .from("workspace_members")
     .select("role")
@@ -129,6 +129,11 @@ serve(async (req: Request): Promise<Response> => {
   if (!mem) {
     return bad("You are not a member of this workspace.", 403);
   }
+  if ((mem as { role?: string }).role === "member") {
+    return bad("Your posts need approval first. Pick a time and save, and the post goes to an owner or admin of your team.", 403);
+  }
+  const { data: mayUse } = await admin.rpc("member_can_use_channel", { p_user: user.id, p_channel: row.id });
+  if (mayUse !== true) return bad("You do not have access to this channel. Ask an owner or admin of your team.", 403);
 
   const readSecret = async (id: string | null | undefined): Promise<string> => {
     if (!id) return "";

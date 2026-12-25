@@ -37,7 +37,7 @@ function okj(payload: Record<string, unknown>): Response {
 }
 
 const DM_PROVIDERS = new Set(["facebook", "instagram", "mastodon"]);
-const GRAPH = "https://graph.facebook.com/v23.0";
+const GRAPH = "https://graph.facebook.com/v27.0";
 
 interface Conv {
   provider: string;
@@ -308,7 +308,11 @@ serve(async (req: Request): Promise<Response> => {
   if (chanId) chq = chq.eq("id", chanId);
   const { data: chans, error: chErr } = await chq.limit(50);
   if (chErr) return fail("Could not load channels.");
-  const rows = (chans ?? []) as Array<Record<string, any>>;
+  // Only the channels this person has in Team (p339); null means no limit.
+  const { data: limitTo, error: limErr } = await admin.rpc("member_channel_limit", { p_user: user.id, p_workspace: workspace_id });
+  if (limErr) return fail("Could not check your channels.");
+  const rows = ((chans ?? []) as Array<Record<string, any>>)
+    .filter((c) => !Array.isArray(limitTo) || limitTo.includes(String(c.id)));
 
   // Vault tokens in one round trip per channel.
   const ctxs: ChannelCtx[] = [];

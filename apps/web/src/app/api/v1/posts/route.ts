@@ -1,3 +1,5 @@
+import { needsApproval } from '@/lib/postApproval';
+import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
@@ -156,9 +158,15 @@ export async function POST(req: Request) {
   if (rawUrls.length + rawTempIds.length > MAX_MEDIA_FILES) return bad('At most 5 media files per post.');
 
   const admin = supabaseAdmin();
-  const live = await fetchLiveChannels(admin, ctx.workspaceId);
+  const limit = await channelLimit(admin, ctx.workspaceId, ctx.createdBy);
+  const connected = await fetchLiveChannels(admin, ctx.workspaceId);
+  // Only on the channels the key's maker has in Team (p342).
+  const live = connected.filter((c) => channelAllowed(limit, c.id));
   const chosen = live.filter((c) => providers.includes(c.provider));
   const missing = providers.filter((p) => !chosen.some((c) => c.provider === p));
+  if (missing.some((p) => connected.some((c) => c.provider === p))) {
+    return Response.json({ error: NO_CHANNEL_ACCESS, code: 'forbidden' }, { status: 403 });
+  }
   if (missing.length) {
     return bad(
       `No connected channel for: ${missing.join(', ')}. Connect it in Sosial first.`,
@@ -177,6 +185,14 @@ export async function POST(req: Request) {
       .eq('client_id', clientId)
       .maybeSingle();
     if (existing) return Response.json({ ...(existing as object), deduped: true });
+  }
+
+  // A teammate's key posts like the teammate: it waits for approval (p343).
+  let byTeammate: boolean;
+  try {
+    byTeammate = await needsApproval(admin, ctx.workspaceId, ctx.createdBy);
+  } catch (e) {
+    return Response.json({ error: e instanceof Error ? e.message : 'Try again.' }, { status: 503 });
   }
 
   const author = ctx.createdBy ?? (await workspaceOwner(admin, ctx.workspaceId));
@@ -248,6 +264,7 @@ export async function POST(req: Request) {
       const byId = new Map(rows.map((r) => [r.id, r]));
       for (let i = 0; i < tempIds.length; i += 1) {
         const row = byId.get(tempIds[i])!;
+        if (row.kind === 'document') throw new Error(`temp_media_ids[${i}]: documents are not supported here.`);
         const kind: 'image' | 'video' = row.kind === 'video' ? 'video' : 'image';
         const bytes = Number(row.byte_size ?? 0);
         const cap = kind === 'video' ? maxVideo : PAYG_IMAGE_MAX_BYTES;
@@ -307,7 +324,7 @@ export async function POST(req: Request) {
   const effectiveMode =
     ctx.postingMode === 'draft' || mode === 'draft'
       ? 'draft'
-      : ctx.postingMode === 'approve'
+      : ctx.postingMode === 'approve' || byTeammate
         ? 'approve'
         : mode;
   const charge = pricePostCreation({
@@ -326,7 +343,7 @@ export async function POST(req: Request) {
         userId: author,
         // p257: Approve first = the Approvals queue (like a member's post);
         // Drafts only = always a draft.
-        role: ctx.postingMode === 'approve' ? 'member' : 'owner',
+        role: ctx.postingMode === 'approve' || byTeammate ? 'member' : 'owner',
         title,
         body: text,
         mode: ctx.postingMode === 'draft' ? 'draft' : mode,

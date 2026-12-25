@@ -1,3 +1,4 @@
+import { postLocked } from '@/lib/postAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { deletePostAction, getPostDetail, updatePostAction, type UpdateInput } from '@/lib/postActions';
@@ -67,7 +68,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     }
   }
   return meterPaygCall(req, ctx, 'profile_write', async () =>
-    actionResponse(await updatePostAction(supabaseAdmin(), ctx.workspaceId, id, input)),
+    actionResponse((await postLocked(supabaseAdmin(), ctx.workspaceId, ctx.createdBy, id)) ?? (await updatePostAction(supabaseAdmin(), ctx.workspaceId, id, input, ctx.createdBy))),
   );
 }
 
@@ -103,6 +104,6 @@ export async function DELETE(req: Request, { params }: Ctx) {
         );
       }
     }
-    return actionResponse(await deletePostAction(admin, ctx.workspaceId, id));
+    return actionResponse((await postLocked(admin, ctx.workspaceId, ctx.createdBy, id)) ?? (await deletePostAction(admin, ctx.workspaceId, id)));
   });
 }

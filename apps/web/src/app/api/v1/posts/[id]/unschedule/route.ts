@@ -1,3 +1,4 @@
+import { postLocked } from '@/lib/postAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { unschedulePostAction } from '@/lib/postActions';
@@ -18,6 +19,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!isPostId(id)) return notFound();
   return meterPaygCall(req, ctx, 'profile_write', async () =>
-    actionResponse(await unschedulePostAction(supabaseAdmin(), ctx.workspaceId, id)),
+    actionResponse((await postLocked(supabaseAdmin(), ctx.workspaceId, ctx.createdBy, id)) ?? (await unschedulePostAction(supabaseAdmin(), ctx.workspaceId, id))),
   );
 }

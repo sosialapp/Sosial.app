@@ -88,6 +88,10 @@ serve(async (req: Request): Promise<Response> => {
     .limit(1);
   if (!mem || mem.length === 0) return bad("Not a member of this workspace.", 403);
 
+  // Only on the channels this person has in Team (p339).
+  const { data: mayUse } = await admin.rpc("member_can_use_channel", { p_user: user.id, p_channel: (conv as any).channel_id });
+  if (mayUse !== true) return fail("You do not have access to this channel. Ask an owner or admin of your team.");
+
   // Paid-only feature, resolved by the canonical DB function.
   const { data: planRow } = await admin.rpc("workspace_plan", { p_workspace_id: workspace_id });
   const plan = typeof planRow === "string" && planRow ? planRow : "free";

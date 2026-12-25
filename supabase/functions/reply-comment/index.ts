@@ -85,6 +85,10 @@ serve(async (req: Request): Promise<Response> => {
     .maybeSingle();
   if (mErr || !mem) return bad("You are not a member of that comment's workspace.", 403);
 
+  // Only on the channels this person has in Team (p341).
+  const { data: mayUse } = await admin.rpc("member_can_use_channel", { p_user: ud.user.id, p_channel: (cm as any).channel_id });
+  if (mayUse !== true) return bad("You do not have access to this channel. Ask an owner or admin of your team.", 403);
+
   // Provider gate comes from the comment's own channel (authoritative).
   const { data: ch } = await admin
     .from("connected_channels")

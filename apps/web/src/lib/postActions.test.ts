@@ -6,10 +6,18 @@ vi.mock('@/lib/posts', () => ({
   reschedulePost: vi.fn(async () => {}),
   deletePost: vi.fn(async () => {}),
   friendlyLimit: (m: string) => m,
+  openApproval: vi.fn(async () => {}),
+}));
+const team = vi.hoisted(() => ({ member: false, fail: false }));
+vi.mock('@/lib/postApproval', () => ({
+  needsApproval: async (_a: unknown, _w: string, u?: string | null) => {
+    if (team.fail) throw new Error('down');
+    return !!u && team.member;
+  },
 }));
 
 import { deletePostAction, schedulePostAction, unschedulePostAction, updatePostAction } from './postActions';
-import { deletePost, reschedulePost } from '@/lib/posts';
+import { deletePost, openApproval, reschedulePost } from '@/lib/posts';
 
 /** Minimal query-builder fake: one post row (or none), records updates. */
 function fakeAdmin(post: { id: string; status: string; scheduled_at: string | null; timezone: string | null } | null) {
@@ -77,5 +85,47 @@ describe('postActions', () => {
     expect(deletePost).not.toHaveBeenCalled();
     expect(await deletePostAction(fakeAdmin({ ...draft, status: 'queued' }).admin, 'w1', 'p1')).toMatchObject({ ok: true });
     expect(deletePost).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** p343: a teammate's key or AI tool cannot skip approval. */
+describe('approval', () => {
+  const as = (member: boolean, fail = false) => { team.member = member; team.fail = fail; vi.mocked(openApproval).mockClear(); };
+
+  it('sends a teammate\'s draft to Approvals instead of the queue', async () => {
+    as(true);
+    const { admin, updates } = fakeAdmin(draft);
+    const r = await schedulePostAction(admin, 'w1', 'p1', future(), undefined, 'u1');
+    expect(r).toMatchObject({ ok: true, data: { status: 'waiting_for_approval' } });
+    expect(updates.map((u) => u.patch.status)).toEqual(['approval', 'needs_approval']);
+    expect(openApproval).toHaveBeenCalledTimes(1);
+  });
+  it('queues for owners, admins and keys with no known maker', async () => {
+    for (const [member, user] of [[false, 'u1'], [true, null]] as const) {
+      as(member);
+      const { admin, updates } = fakeAdmin(draft);
+      expect(await schedulePostAction(admin, 'w1', 'p1', future(), undefined, user)).toMatchObject({ data: { status: 'scheduled' } });
+      expect(updates.map((u) => u.patch.status)).toEqual(['queued', 'queued']);
+    }
+  });
+  it('takes an approved post off the schedule before a teammate\'s new text is saved', async () => {
+    as(true);
+    const { admin, updates } = fakeAdmin({ ...draft, status: 'queued' });
+    const r = await updatePostAction(admin, 'w1', 'p1', { content: 'new', scheduled_at: future() }, 'u1');
+    expect(r).toMatchObject({ ok: true, data: { status: 'waiting_for_approval', scheduled: { status: 'waiting_for_approval' } } });
+    expect(updates.map((u) => u.patch.status ?? u.patch.body)).toEqual(['approval', 'needs_approval', 'new']);
+  });
+  it('lets a teammate move the time of an approved post', async () => {
+    as(true);
+    const { admin, updates } = fakeAdmin({ ...draft, status: 'queued' });
+    expect(await updatePostAction(admin, 'w1', 'p1', { scheduled_at: future() }, 'u1')).toMatchObject({ ok: true, data: { scheduled: { status: 'scheduled' } } });
+    expect(updates).toHaveLength(0);
+  });
+  it('changes nothing when the role cannot be checked', async () => {
+    as(true, true);
+    const { admin, updates } = fakeAdmin(draft);
+    expect(await schedulePostAction(admin, 'w1', 'p1', future(), undefined, 'u1')).toMatchObject({ ok: false });
+    expect(updates).toHaveLength(0);
+    as(false);
   });
 });

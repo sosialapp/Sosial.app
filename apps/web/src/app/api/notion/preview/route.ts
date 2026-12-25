@@ -1,3 +1,4 @@
+import { channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { getWorkspaceContext } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { getConnection, readToken, queryDatabaseRows, mapRowToDraft, getPageBodyText, type NotionMapping } from '@/lib/notion';
@@ -34,7 +35,9 @@ export async function POST(req: Request) {
         .select('id, provider, display_name, handle')
         .eq('workspace_id', ctx.workspace.id)
         .eq('status', 'connected');
-      return (data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[];
+      // Only the channels this person has in Team (p342).
+      const limit = await channelLimit(admin, ctx.workspace.id, ctx.user.id);
+      return ((data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[]).filter((c) => channelAllowed(limit, c.id));
     })();
 
     const out = [];

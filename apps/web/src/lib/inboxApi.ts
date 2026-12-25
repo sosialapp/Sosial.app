@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { X_INBOX } from '@/lib/xInbox';
+import { NO_CHANNEL_ACCESS, channelAllowed, type ChannelLimit } from '@/lib/chatAccess';
 
 /**
  * DMs and latest posts for API keys and MCP (p248), one implementation for
@@ -8,6 +9,8 @@ import { X_INBOX } from '@/lib/xInbox';
  * list_conversations, list_messages, reply_to_message, list_channel_posts and
  * delete_channel_post. Callers pass the service-role client and a workspace
  * they already authorised; every query here is scoped to that workspace.
+ * `channels` is the caller's channel limit (p339, lib/chatAccess): chats on
+ * other channels are treated as not there.
  */
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: ApiErrorCode; message: string };
@@ -31,7 +34,7 @@ export const DM_WINDOW_HOURS: Record<string, number> = { facebook: 24, instagram
 /** Networks with no delete for apps (mirror of worker remoteDelete.ts). */
 export const NO_REMOTE_DELETE: Record<string, string> = {
   tiktok: 'TikTok does not let apps delete videos. Delete it in the TikTok app.',
-  tiktok_business: 'TikTok Business does not let apps delete videos. Delete it in the TikTok app.',
+  tiktok_business: 'TikTok does not let apps delete videos. Delete it in the TikTok app.',
 };
 /** Instagram accounts connected with an Instagram login (worker sets
  *  metadata.deleteInApp; mirror of remoteDelete.ts IG_DELETE_IN_APP). */
@@ -65,7 +68,7 @@ export interface ConversationRow {
 export async function listConversations(
   admin: SupabaseClient,
   workspaceId: string,
-  opts: { channelId?: string; unreadOnly?: boolean; limit?: number; offset?: number; allowX?: boolean },
+  opts: { channelId?: string; unreadOnly?: boolean; limit?: number; offset?: number; allowX?: boolean; channels: ChannelLimit },
 ): Promise<ApiResult<{ conversations: ConversationRow[]; next_cursor: string | null }>> {
   const limit = Math.min(50, Math.max(1, opts.limit ?? 20));
   const off = Math.max(0, opts.offset ?? 0);
@@ -76,6 +79,7 @@ export async function listConversations(
     .neq('platform', X_INBOX || opts.allowX ? '' : 'x')
     .order('last_message_at', { ascending: false })
     .range(off, off + limit - 1);
+  if (opts.channels) q = q.in('channel_id', opts.channels);
   if (opts.channelId) q = q.eq('channel_id', opts.channelId);
   if (opts.unreadOnly) q = q.gt('unread_count', 0);
   const { data, error } = await q;
@@ -106,7 +110,8 @@ export async function listMessages(
   admin: SupabaseClient,
   workspaceId: string,
   conversationId: string,
-  limit = 30,
+  limit: number,
+  channels: ChannelLimit,
 ): Promise<ApiResult<{ conversation: Record<string, unknown>; messages: Record<string, unknown>[] }>> {
   const { data: conv } = await admin
     .from('conversations')
@@ -114,7 +119,7 @@ export async function listMessages(
     .eq('id', conversationId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-  if (!conv) return err('not_found', 'Conversation not found in this workspace.');
+  if (!conv || !channelAllowed(channels, (conv as { channel_id: string }).channel_id)) return err('not_found', 'Conversation not found in this workspace.');
   const { data, error } = await admin
     .from('messages')
     .select('id, direction, body, attachments, sent_at, status')
@@ -145,6 +150,7 @@ export async function checkMessageReply(
   admin: SupabaseClient,
   workspaceId: string,
   conversationId: string,
+  channels: ChannelLimit,
   allowX = false,
 ): Promise<ApiResult<ReplyTarget>> {
   const { data: c } = await admin
@@ -154,7 +160,7 @@ export async function checkMessageReply(
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   const conv = c as ReplyTarget | null;
-  if (!conv) return err('not_found', 'Conversation not found in this workspace.');
+  if (!conv || !channelAllowed(channels, conv.channel_id)) return err('not_found', 'Conversation not found in this workspace.');
   if (!DM_PROVIDERS.has(conv.platform) && !(allowX && conv.platform === 'x')) {
     return err('validation_failed', 'Sosial cannot send DMs on this channel.');
   }
@@ -221,7 +227,9 @@ export async function listChannelPosts(
   admin: SupabaseClient,
   workspaceId: string,
   channelId: string,
-  limit = 50,
+  limit: number,
+  /** The channels this person may see (p345), null for all. */
+  only: ChannelLimit,
   opts: { force?: boolean } = {},
 ): Promise<ApiResult<{ channel_id: string; provider: string; can_delete: boolean; delete_note: string | null; synced_at: string | null; read_error: string | null; refreshing: boolean; posts: Record<string, unknown>[] }>> {
   const { data: ch } = await admin
@@ -231,6 +239,7 @@ export async function listChannelPosts(
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!ch) return err('not_found', 'Channel not found in this workspace.');
+  if (!channelAllowed(only, channelId)) return err('forbidden', NO_CHANNEL_ACCESS);
   const [posts, sync] = await Promise.all([
     admin
       .from('channel_posts')
@@ -339,15 +348,16 @@ export interface CommentTarget {
   body: string;
 }
 
-/** The comment, scoped to the workspace (the RPC re-checks everything else). */
-export async function findComment(admin: SupabaseClient, workspaceId: string, commentId: string): Promise<ApiResult<CommentTarget>> {
+/** The comment to answer or DM, scoped to the workspace (the RPC re-checks everything else). */
+export async function findComment(admin: SupabaseClient, workspaceId: string, commentId: string, channels: ChannelLimit): Promise<ApiResult<CommentTarget>> {
   const { data } = await admin
     .from('comments')
-    .select('id, platform, author_name, body')
+    .select('id, channel_id, platform, author_name, body')
     .eq('id', commentId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!data) return err('not_found', 'Comment not found in this workspace.');
+  if (!channelAllowed(channels, (data as { channel_id: string }).channel_id)) return err('forbidden', NO_CHANNEL_ACCESS);
   return { ok: true, data: data as CommentTarget };
 }
 
@@ -367,6 +377,7 @@ export async function findDmChannel(
   admin: SupabaseClient,
   workspaceId: string,
   channelId: string,
+  channels: ChannelLimit,
 ): Promise<ApiResult<{ id: string; provider: string }>> {
   const { data } = await admin
     .from('connected_channels')
@@ -375,6 +386,7 @@ export async function findDmChannel(
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!data) return err('not_found', 'Channel not found in this workspace.');
+  if (!channelAllowed(channels, channelId)) return err('forbidden', NO_CHANNEL_ACCESS);
   return { ok: true, data: data as { id: string; provider: string } };
 }
 
@@ -401,6 +413,7 @@ export async function getDmRequest(
   admin: SupabaseClient,
   workspaceId: string,
   requestId: string,
+  channels: ChannelLimit,
 ): Promise<ApiResult<Record<string, unknown>>> {
   const { data } = await admin
     .from('direct_message_requests')
@@ -408,6 +421,6 @@ export async function getDmRequest(
     .eq('id', requestId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-  if (!data) return err('not_found', 'Message request not found in this workspace.');
+  if (!data || !channelAllowed(channels, (data as { channel_id: string }).channel_id)) return err('not_found', 'Message request not found in this workspace.');
   return { ok: true, data: data as Record<string, unknown> };
 }

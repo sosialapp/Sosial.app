@@ -13,6 +13,9 @@
 //                    comment_disabled, duet_disabled, stitch_disabled,
 //                    max_video_post_duration_sec, can_post, error? }] }
 // 401 unauthenticated → 403 not a member → 404 no TikTok channel
+//
+// TikTok Business channels (provider tiktok_business, personal accounts too)
+// read the same menu from the Business API's /business/video/settings/.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -25,6 +28,7 @@ const CORS: Record<string, string> = {
 
 const TT_API = "https://open.tiktokapis.com";
 const TT_TOKEN_ENDPOINT = "https://open.tiktokapis.com/v2/oauth/token/";
+const TT_BUSINESS_API = "https://business-api.tiktok.com/open_api/v1.3";
 
 function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status, headers: CORS });
@@ -32,6 +36,7 @@ function bad(msg: string, status = 400): Response {
 
 interface ChRow {
   id: string;
+  provider: string;
   external_id: string;
   workspace_id: string;
   metadata: Record<string, unknown> | null;
@@ -111,9 +116,9 @@ serve(async (req: Request): Promise<Response> => {
 
   let q = admin
     .from("connected_channels")
-    .select("id, external_id, workspace_id, metadata, oauth_app_id")
+    .select("id, provider, external_id, workspace_id, metadata, oauth_app_id")
     .eq("workspace_id", workspace_id)
-    .eq("provider", "tiktok");
+    .in("provider", ["tiktok", "tiktok_business"]);
   if (wanted.length) q = q.in("id", wanted);
   const { data: rows, error: chErr } = await q;
   if (chErr) return bad("Could not read the channels.", 500);
@@ -237,6 +242,35 @@ serve(async (req: Request): Promise<Response> => {
     };
   };
 
+  /**
+   * Business API post settings. The worker keeps Business tokens fresh
+   * (refresh_token jobs), so an expired token is reported, not rotated here.
+   */
+  const businessQuery = async (row: ChRow, token: string): Promise<CreatorInfo | null> => {
+    const md = (row.metadata ?? {}) as Record<string, unknown>;
+    const businessId = String(md.businessId ?? row.external_id ?? "");
+    if (!businessId) return null;
+    const u = new URL(`${TT_BUSINESS_API}/business/video/settings/`);
+    u.searchParams.set("business_id", businessId);
+    const r = await fetch(u, { headers: { "Access-Token": token } });
+    const j: any = await r.json().catch(() => ({}));
+    if (Number(j?.code) !== 0 || !j?.data) return null;
+    const d = j.data;
+    return {
+      channel_id: row.id,
+      nickname: String(md.displayName ?? md.username ?? ""),
+      avatar_url: String(md.avatar ?? ""),
+      privacy_level_options: Array.isArray(d.privacy_level_options)
+        ? (d.privacy_level_options as unknown[]).map(String)
+        : [],
+      comment_disabled: d.comment_disabled === true,
+      duet_disabled: d.duet_disabled === true,
+      stitch_disabled: d.stitch_disabled === true,
+      max_video_post_duration_sec: Number(d.max_video_post_duration_sec ?? 0) || 0,
+      can_post: true,
+    };
+  };
+
   const out: CreatorInfo[] = [];
   for (const row of channels) {
     const blank: CreatorInfo = {
@@ -268,6 +302,23 @@ serve(async (req: Request): Promise<Response> => {
       out.push({ ...blank, error: "TikTok is not fully connected, reconnect it." });
       continue;
     }
+    if (row.provider === "tiktok_business") {
+      const binfo = await businessQuery(row, access);
+      if (!binfo) {
+        out.push({ ...blank, error: "TikTok did not return the post settings, try again in a minute or reconnect TikTok." });
+        continue;
+      }
+      const bmd = (row.metadata ?? {}) as Record<string, unknown>;
+      if (binfo.privacy_level_options.length) {
+        await admin
+          .from("connected_channels")
+          .update({ metadata: { ...bmd, ttPrivacyOptions: binfo.privacy_level_options } as never })
+          .eq("id", row.id);
+      }
+      out.push(binfo);
+      continue;
+    }
+
     const expired = tk.expires_at ? new Date(tk.expires_at).getTime() <= Date.now() + 60_000 : false;
     if (expired) {
       access = await refresh(

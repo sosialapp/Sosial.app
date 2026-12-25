@@ -1,16 +1,18 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { PROVIDER_META, isPublishableProvider } from '@/lib/providers';
+import { channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { fetchLiveChannels } from '@/lib/posts';
+import { canPostPhotos } from '@/lib/ttPhotoLogin';
 import { meterPaygCall } from '@/lib/apiPaygMeter';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * The workspace's connected channels. Includes inbox-only channels such as
- * TikTok Business with can_post=false so API clients can use them for
- * comments, DMs, latest posts and analytics; POST /api/v1/posts still only
- * accepts publishable channels. One row per account.
+ * The workspace's connected channels. Includes inbox-only channels with
+ * can_post=false so API clients can use them for comments, DMs, latest posts
+ * and analytics; POST /api/v1/posts still only accepts publishable channels.
+ * TikTok (tiktok_business) rows add photos_ready. One row per account.
  */
 export async function GET(req: Request) {
   const ctx = await verifyApiKey(req);
@@ -19,6 +21,7 @@ export async function GET(req: Request) {
   return meterPaygCall(req, ctx, 'read', async () => {
     try {
       const admin = supabaseAdmin();
+      const limit = await channelLimit(admin, ctx.workspaceId, ctx.createdBy);
       const live = await fetchLiveChannels(admin, ctx.workspaceId);
       const profileId = new URL(req.url).searchParams.get('profile_id');
       const ids = live.map((c) => c.id);
@@ -44,8 +47,12 @@ export async function GET(req: Request) {
             name: c.display_name,
             handle: c.handle,
             profile_id: profileMap.get(c.id) ?? null,
-            can_post: canPost,
+            // Also false for a channel the key's maker does not have in Team (p342).
+            can_post: canPost && channelAllowed(limit, c.id),
             inbox_only: !canPost,
+            // TikTok photo posts need the account's second (regular) TikTok
+            // approval; videos post without it.
+            ...(c.provider === 'tiktok_business' ? { photos_ready: canPostPhotos(c, live) } : {}),
           };
         }),
       });

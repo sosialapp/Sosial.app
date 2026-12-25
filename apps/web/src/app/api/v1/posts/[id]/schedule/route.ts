@@ -1,3 +1,4 @@
+import { postLocked } from '@/lib/postAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { schedulePostAction } from '@/lib/postActions';
@@ -26,6 +27,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (tz && typeof tz === 'object') return badRequest(tz.error);
 
   return meterPaygCall(req, ctx, 'profile_write', async () =>
-    actionResponse(await schedulePostAction(supabaseAdmin(), ctx.workspaceId, id, scheduledAt, tz)),
+    actionResponse((await postLocked(supabaseAdmin(), ctx.workspaceId, ctx.createdBy, id)) ?? (await schedulePostAction(supabaseAdmin(), ctx.workspaceId, id, scheduledAt, tz, ctx.createdBy))),
   );
 }

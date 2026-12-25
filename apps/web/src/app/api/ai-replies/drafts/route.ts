@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { requireAutomationMember } from '@/lib/automations';
 import { replyLimit } from '@/lib/autoReply';
 import { AI_DRAFT_COLUMNS, draftIsOpen, type AiReplyDraft } from '@/lib/aiReplies';
@@ -19,13 +20,13 @@ const MAX_TEXT = 2000;
  *
  * POST { id, action: "send" | "dismiss", text? } sends a draft (optionally
  * edited) through the same reply_comment / send_message jobs the inbox uses,
- * or dismisses it. Any workspace member can do this, like replying in the
- * inbox; the settings themselves are owners and admins only.
+ * or dismisses it. Any workspace member can do this on the channels they have
+ * in Team, like replying in the inbox; the settings themselves are owners and admins only.
  */
 export async function GET() {
   const caller = await requireAutomationMember();
   if ('error' in caller) return caller.error;
-  return Response.json({ drafts: await listDrafts(caller.ctx.workspace.id) });
+  return Response.json({ drafts: await listDrafts(caller.ctx.workspace.id, caller.ctx.user.id) });
 }
 
 export async function POST(req: Request) {
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
     .eq('workspace_id', ctx.workspace.id)
     .maybeSingle();
   const draft = row as unknown as AiReplyDraft | null;
-  if (!draft) return Response.json({ error: 'Draft not found. Refresh the list.' }, { status: 404 });
+  if (!draft || !channelAllowed(await channelLimit(admin, ctx.workspace.id, ctx.user.id), draft.channel_id)) return Response.json({ error: 'Draft not found. Refresh the list.' }, { status: 404 });
   if (!draftIsOpen(draft.status)) {
     return Response.json({ error: `This draft is already ${draft.status.replace('_', ' ')}.` }, { status: 409 });
   }
