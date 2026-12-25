@@ -1,6 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { presign } from '@/lib/r2Sign';
-import { s3Target } from '@/lib/s3Env';
+import { presignedPostMediaGet } from '@/lib/directUpload';
 import { verifyPull } from '@/lib/mediaPull';
 
 export const runtime = 'nodejs';
@@ -8,23 +7,7 @@ export const dynamic = 'force-dynamic';
 
 type Params = Promise<{ token: string; name: string }>;
 
-/** Presigned GET on the S3-compatible media store, or null without one. */
-function presignedPostMediaGet(storagePath: string, expires: number): string | null {
-  const t = s3Target();
-  if (!t) return null;
-  return presign({
-    method: 'GET',
-    protocol: t.protocol,
-    host: t.host,
-    path: `${t.basePath}/${t.bucket}/post-media/${storagePath}`.replace(/\/{2,}/g, '/'),
-    accessKeyId: t.accessKeyId,
-    secretAccessKey: t.secretAccessKey,
-    region: t.region,
-    expires,
-  });
-}
-
-/** Media store first, then Supabase Storage. */
+/** Media store first, then legacy Supabase Storage. */
 async function fetchObject(path: string, method: 'GET' | 'HEAD', range: string | null): Promise<Response | null> {
   const headers: Record<string, string> = range ? { Range: range } : {};
   const store = presignedPostMediaGet(path, 600);

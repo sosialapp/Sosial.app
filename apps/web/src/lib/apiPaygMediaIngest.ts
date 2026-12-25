@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { presign } from '@/lib/r2Sign';
 import { parseListParts, s3Target, type S3Target } from '@/lib/s3Env';
+import { publicHostProblem } from '@/lib/publicHost';
 import {
+  PAYG_DOCUMENT_MAX_BYTES,
   PAYG_IMAGE_MAX_BYTES,
   PAYG_VIDEO_MAX_BYTES,
   formatPaygBytes,
 } from './apiPaygMediaLimits';
 
-const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[?::1\]?|172\.(1[6-9]|2\d|3[01])\.)/i;
 const SINGLE_PUT_MAX = 100 * 1024 * 1024;
 const PART_SIZE = 16 * 1024 * 1024;
 /** Whole-request download budget, kept well below the 100 s proxy timeout. */
@@ -23,7 +24,26 @@ function isAbortError(e: unknown): boolean {
   );
 }
 
-function safeName(name: string): string {
+/** Documents are stored without their type, so a browser can never open one
+ *  as a page on the storage domain. The real type is kept on the row. */
+export const DOCUMENT_STORED_MIME = 'application/octet-stream';
+
+const DOCUMENT_EXT: Record<string, string> = {
+  'application/pdf': 'pdf', 'application/zip': 'zip', 'text/csv': 'csv', 'text/plain': 'txt', 'audio/mpeg': 'mp3',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+};
+
+/** People see this name in Telegram: what the server calls it, else the URL's. */
+export function documentFilename(disposition: string | null, pathname: string, mime: string): string {
+  const named = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(disposition ?? '')?.[1]?.trim();
+  const name = safeName(named || pathname || 'document');
+  const ext = DOCUMENT_EXT[mime];
+  return /\.[a-z0-9]{1,8}$/i.test(name) || !ext ? name : `${name}.${ext}`;
+}
+
+export function safeName(name: string): string {
   const raw = (name.split('/').pop() ?? '').split('?')[0] || 'media';
   let base = raw;
   try {
@@ -35,9 +55,12 @@ function safeName(name: string): string {
   return (cleaned || 'media').slice(0, 120);
 }
 
-function urlProblem(u: URL): string | null {
+/** Checked on every redirect hop, with a DNS lookup (lib/publicHost). */
+async function urlProblem(u: URL): Promise<string | null> {
   if (u.protocol !== 'https:') return 'Media URL is not https.';
-  if (PRIVATE_HOST.test(u.hostname)) return 'Media URL points at a private address.';
+  if (u.username || u.password) return 'Media URL must not carry credentials.';
+  const bad = await publicHostProblem(u.hostname);
+  if (bad) return `Media URL ${bad}.`;
   return null;
 }
 
@@ -73,7 +96,7 @@ async function fetchRemote(url: string, signal: AbortSignal): Promise<{ ok: true
     return { ok: false, error: 'Media URL is not valid.' };
   }
   for (let hop = 0; hop < 5; hop += 1) {
-    const bad = urlProblem(current);
+    const bad = await urlProblem(current);
     if (bad) return { ok: false, error: bad };
     let res: Response;
     try {
@@ -128,10 +151,10 @@ async function listUploadParts(target: S3Target, storagePath: string, uploadId: 
   return out;
 }
 
-export interface IngestedMedia {
+export interface IngestedMedia<K = 'image' | 'video'> {
   ok: true;
   mediaId: string;
-  kind: 'image' | 'video';
+  kind: K;
   mime: string;
   byteSize: number;
 }
@@ -141,24 +164,31 @@ export interface IngestError {
   error: string;
 }
 
+export interface IngestOptions {
+  url: string;
+  workspaceId: string;
+  userId: string;
+  maxVideoBytes?: number;
+  maxImageBytes?: number;
+  expectedType?: 'image' | 'video' | 'gif';
+  timeoutMs?: number;
+  label: string;
+}
+
 /**
  * Download a public media URL and stream it into the private post-media store
  * via S3 multipart, then create the media_assets row. Memory stays bounded to
- * one part, so videos up to 5 GB do not load into the Node heap.
+ * one part, so videos up to 10 GB do not load into the Node heap.
  */
+export async function ingestRemoteMedia(admin: SupabaseClient, opts: IngestOptions): Promise<IngestedMedia | IngestError>;
 export async function ingestRemoteMedia(
   admin: SupabaseClient,
-  opts: {
-    url: string;
-    workspaceId: string;
-    userId: string;
-    maxVideoBytes?: number;
-    maxImageBytes?: number;
-    expectedType?: 'image' | 'video' | 'gif';
-    timeoutMs?: number;
-    label: string;
-  },
-): Promise<IngestedMedia | IngestError> {
+  opts: Omit<IngestOptions, 'expectedType'> & { expectedType: 'document' },
+): Promise<IngestedMedia<'document'> | IngestError>;
+export async function ingestRemoteMedia(
+  admin: SupabaseClient,
+  opts: Omit<IngestOptions, 'expectedType'> & { expectedType?: 'image' | 'video' | 'gif' | 'document' },
+): Promise<IngestedMedia<'image' | 'video' | 'document'> | IngestError> {
   const target = s3Target(process.env);
   if (!target) return { ok: false, error: 'Media storage is not configured.' };
   const budget = opts.timeoutMs === undefined
@@ -173,11 +203,17 @@ export async function ingestRemoteMedia(
   const { res, finalUrl } = got;
 
   const mime = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  if (!/^(image|video)\//.test(mime)) {
+  const document = opts.expectedType === 'document';
+  if (document && mime === 'text/html' && !/\.html?$/i.test(finalUrl.pathname)) {
+    await res.body?.cancel().catch(() => {});
+    return { ok: false, error: 'the URL returned a web page, not a file.' };
+  }
+  if (!document && !/^(image|video)\//.test(mime)) {
     await res.body?.cancel().catch(() => {});
     return { ok: false, error: `Unsupported media type (${mime || 'unknown'}).` };
   }
-  const kind: 'image' | 'video' = mime.startsWith('video/') ? 'video' : 'image';
+  const kind: 'image' | 'video' | 'document' = document ? 'document' : mime.startsWith('video/') ? 'video' : 'image';
+  const storedMime = document ? DOCUMENT_STORED_MIME : mime;
   if (opts.expectedType === 'video' && kind !== 'video') {
     await res.body?.cancel().catch(() => {});
     return { ok: false, error: `type is video, but the URL returned ${mime}.` };
@@ -188,11 +224,12 @@ export async function ingestRemoteMedia(
   }
   if (!res.body) return { ok: false, error: 'Media download returned no data.' };
 
-  const uploadCap = kind === 'video' ? PAYG_VIDEO_MAX_BYTES : PAYG_IMAGE_MAX_BYTES;
-  const targetCap = kind === 'video'
+  const uploadCap = kind === 'document' ? PAYG_DOCUMENT_MAX_BYTES : kind === 'video' ? PAYG_VIDEO_MAX_BYTES : PAYG_IMAGE_MAX_BYTES;
+  const targetCap = kind === 'document' ? PAYG_DOCUMENT_MAX_BYTES : kind === 'video'
     ? Math.min(opts.maxVideoBytes ?? PAYG_VIDEO_MAX_BYTES, PAYG_VIDEO_MAX_BYTES)
     : Math.min(opts.maxImageBytes ?? PAYG_IMAGE_MAX_BYTES, PAYG_IMAGE_MAX_BYTES);
   const fileCap = Math.min(uploadCap, targetCap);
+  const full = 'Not enough storage left on this plan.';
   let remaining: number | null = null;
   try {
     const [usedRes, limitRes] = await Promise.all([
@@ -220,13 +257,15 @@ export async function ingestRemoteMedia(
   }
   if (declared !== null && remaining !== null && declared > remaining) {
     await res.body.cancel().catch(() => {});
-    return { ok: false, error: 'Not enough storage left on this plan.' };
+    return { ok: false, error: full };
   }
 
   const mediaId = randomUUID();
   const env = (process.env.MEDIA_ENV || 'prod').replace(/[^\w-]/g, '') || 'prod';
   const fallbackExt = kind === 'video' ? 'mp4' : (mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg');
-  const filename = safeName(finalUrl.pathname) || `${kind}.${fallbackExt}`;
+  const filename = document
+    ? documentFilename(res.headers.get('content-disposition'), finalUrl.pathname, mime)
+    : safeName(finalUrl.pathname) || `${kind}.${fallbackExt}`;
   const storagePath = `${env}/${opts.workspaceId}/${mediaId}/${filename}`;
   const abortMultipart = async (uploadId: string) => {
     await fetch(sign(target, 'DELETE', storagePath, { uploadId }, 300), { method: 'DELETE' }).catch(() => null);
@@ -241,7 +280,7 @@ export async function ingestRemoteMedia(
       const put = await fetch(putUrl, {
         method: 'PUT',
         headers: {
-          'Content-Type': mime,
+          'Content-Type': storedMime,
           'Content-Length': String(declared),
         },
         body: res.body as unknown as BodyInit,
@@ -254,7 +293,7 @@ export async function ingestRemoteMedia(
     } else {
       const create = await fetch(sign(target, 'POST', storagePath, { uploads: '' }, 3600), {
         method: 'POST',
-        headers: { 'Content-Type': mime },
+        headers: { 'Content-Type': storedMime },
         signal,
       });
       const xml = await create.text().catch(() => '');
@@ -299,7 +338,7 @@ export async function ingestRemoteMedia(
             await reader.cancel().catch(() => {});
             throw new Error(
               remaining !== null && fileCap > remaining
-                ? 'Not enough storage left on this plan.'
+                ? full
                 : `Media file is larger than ${formatPaygBytes(fileCap)}.`,
             );
           }
@@ -358,7 +397,7 @@ export async function ingestRemoteMedia(
     storage_path: storagePath,
     storage_backend: 'r2',
     kind,
-    mime_type: mime,
+    mime_type: mime || storedMime,
     byte_size: totalBytes,
     original_filename: filename.slice(0, 255),
     status: 'ready',
@@ -367,18 +406,18 @@ export async function ingestRemoteMedia(
     await fetch(sign(target, 'DELETE', storagePath, {}, 300), { method: 'DELETE' }).catch(() => null);
     return { ok: false, error: `Could not create the media record: ${insErr.message}` };
   }
-  return { ok: true, mediaId, kind, mime, byteSize: totalBytes };
+  return { ok: true, mediaId, kind, mime: mime || storedMime, byteSize: totalBytes };
 }
 
 /** Turn an uploaded temporary media object into a permanent media_assets row. */
-export async function materializeTempMedia(
+export async function materializeTempMedia<K extends 'image' | 'video' | 'document'>(
   admin: SupabaseClient,
   opts: {
     workspaceId: string;
     userId: string;
-    temp: { kind: 'image' | 'video'; mime_type: string; storage_path: string; byte_size: number };
+    temp: { kind: K; mime_type: string; storage_path: string; byte_size: number };
   },
-): Promise<IngestedMedia | IngestError> {
+): Promise<IngestedMedia<K> | IngestError> {
   const mediaId = randomUUID();
   const { error } = await admin.from('media_assets').insert({
     id: mediaId,

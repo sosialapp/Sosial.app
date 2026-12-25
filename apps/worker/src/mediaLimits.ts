@@ -9,7 +9,8 @@
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
-export const IMAGE_MAX_BYTES = 10 * MB;
+/** Upload ceiling for images; bigger-than-network images are shrunk at publish (fitImages). */
+export const IMAGE_MAX_BYTES = 5 * GB;
 /** Hard ceiling enforced at upload (edge init). */
 export const VIDEO_MAX_BYTES = 10 * GB;
 /**
@@ -28,6 +29,7 @@ export const VIDEO_PLATFORM_MAX_BYTES: Record<string, number> = {
   pinterest: 2 * GB,
   threads: 1 * GB,
   instagram: 300 * MB,
+  telegram: 50 * MB,
   x: 512 * MB,
 };
 export const YOUTUBE_MAX_BYTES = VIDEO_PLATFORM_MAX_BYTES.youtube;
@@ -54,6 +56,9 @@ export async function assertMediaAllowed<M extends { kind: string; byte_size: nu
   sizes: (m: M) => Promise<number | null>,
 ): Promise<void> {
   for (const m of media) {
+    if (m.kind === 'document' && provider !== 'telegram') {
+      throw new Error(`Documents can only be posted to Telegram, not ${provider}.`);
+    }
     const size = m.byte_size ?? (await sizes(m));
     if (m.kind === 'image' && size !== null && size > IMAGE_MAX_BYTES) {
       throw new Error(`Image is over the ${formatBytes(IMAGE_MAX_BYTES)} limit for ${provider}.`);

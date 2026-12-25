@@ -30,10 +30,10 @@ describe('assertMediaAllowed', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('rejects an image over 10 MB for any provider', async () => {
+  it('rejects an image over the 5 GB upload ceiling for any provider', async () => {
     await expect(
       assertMediaAllowed('bluesky', [{ kind: 'image', byte_size: IMAGE_MAX_BYTES + 1 }], noHead),
-    ).rejects.toThrow(/10 MB/);
+    ).rejects.toThrow(/5 GB/);
   });
 
   it('uses the Zernio-style per-platform video ceilings', async () => {
@@ -79,7 +79,7 @@ describe('assertMediaAllowed', () => {
     const head = async () => IMAGE_MAX_BYTES + 5;
     await expect(
       assertMediaAllowed('facebook', [{ kind: 'image', byte_size: null }], head),
-    ).rejects.toThrow(/10 MB/);
+    ).rejects.toThrow(/5 GB/);
   });
 
   it('skips the check when size is unknown everywhere', async () => {

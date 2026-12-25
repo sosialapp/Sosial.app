@@ -4,7 +4,7 @@
  * and private-bucket media downloads.
  */
 import { required, env } from './env';
-import { r2Configured, r2Key, r2Has, r2GetUrl, r2Remove, r2HeadSize, r2Stream, r2AbortMultipart, asWebStream } from './storage';
+import { r2Configured, r2Key, r2Has, r2GetUrl, r2Remove, r2HeadSize, r2Stream, r2AbortMultipart, asWebStream, r2PutObject } from './storage';
 
 function base(): string {
   return required('WORKER_SUPABASE_URL').replace(/\/+$/, '');
@@ -93,6 +93,21 @@ async function supabaseRemove(bucket: string, path: string): Promise<void> {
     },
   });
   if (!r.ok && r.status !== 400 && r.status !== 404) await fail(r, 'storage remove');
+}
+
+/** Store a small object (a converted image) in R2, or in Supabase Storage on
+ *  self-hosted setups without R2. */
+export async function storageUpload(bucket: string, path: string, body: Buffer, contentType: string): Promise<void> {
+  if (storageBackend() !== 'supabase' && r2Configured()) {
+    await r2PutObject(r2Key(bucket, path), body, contentType);
+    return;
+  }
+  const r = await fetch(`${base()}/storage/v1/object/${bucket}/${encodeURI(path)}`, {
+    method: 'POST',
+    headers: { apikey: key(), Authorization: `Bearer ${key()}`, 'Content-Type': contentType, 'x-upsert': 'true' },
+    body: new Uint8Array(body),
+  });
+  if (!r.ok) await fail(r, 'storage upload');
 }
 
 /**

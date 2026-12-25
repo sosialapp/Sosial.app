@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { publicHostProblem } from '@/lib/publicHost';
 
 /**
  * Guarded media fetch shared by content-source imports (Notion):
@@ -8,17 +9,32 @@ import { createHash } from 'node:crypto';
  */
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[?::1\]?|172\.(1[6-9]|2\d|3[01])\.)/i;
 
 export async function safeFetchFile(
   url: string,
   maxBytes: number = MAX_FILE_BYTES,
 ): Promise<{ bytes: Uint8Array; mime: string; name: string } | { error: string }> {
   try {
-    const u = new URL(url);
-    if (u.protocol !== 'https:') return { error: 'Media URL is not https.' };
-    if (PRIVATE_HOST.test(u.hostname)) return { error: 'Media URL points at a private address.' };
-    const res = await fetch(u, { signal: AbortSignal.timeout(30000), redirect: 'follow' });
+    // Follow redirects by hand so every hop gets the public-host check (lib/publicHost).
+    let u = new URL(url);
+    const signal = AbortSignal.timeout(30000);
+    let res: Response | null = null;
+    for (let hop = 0; hop < 5; hop += 1) {
+      if (u.protocol !== 'https:') return { error: 'Media URL is not https.' };
+      const bad = await publicHostProblem(u.hostname);
+      if (bad) return { error: `Media URL ${bad}.` };
+      const r = await fetch(u, { signal, redirect: 'manual' });
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location');
+        await r.body?.cancel().catch(() => {});
+        if (!loc) return { error: 'Media redirect had no location.' };
+        u = new URL(loc, u);
+        continue;
+      }
+      res = r;
+      break;
+    }
+    if (!res) return { error: 'Media URL redirected too many times.' };
     if (!res.ok) return { error: `Media download failed (HTTP ${res.status}).` };
     const mime = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!/^(image|video)\//.test(mime)) return { error: `Unsupported media type (${mime || 'unknown'}).` };

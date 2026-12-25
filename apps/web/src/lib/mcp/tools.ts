@@ -10,6 +10,7 @@ import {
   type ComposeArgs,
   type MediaInput,
 } from '@/lib/posts';
+import { canPostPhotos } from '@/lib/ttPhotoLogin';
 import { ingestRemoteMedia, REMOTE_INGEST_BUDGET_MS } from '@/lib/apiPaygMediaIngest';
 import { PAYG_VIDEO_MAX_BYTES, paygVideoCapBytes } from '@/lib/apiPaygMediaLimits';
 import type { PostWithTargets, ProviderKey } from '@/lib/types';
@@ -17,6 +18,7 @@ import { CAPABILITIES } from '@/lib/compat';
 import { isPublishableProvider, providerMeta } from '@/lib/providers';
 import { apiClientId, isValidIdempotencyKey } from '@/lib/apiKeys';
 import { mcpConfirmGuard } from './confirm';
+import { uploadMedia } from './uploadMedia';
 import { extraTools } from './moreTools';
 import type { PostingMode } from '@/lib/postingMode';
 import { mcpRate } from './ratelimit';
@@ -37,6 +39,8 @@ import {
   queueMessageReply,
   type ApiResult,
 } from '@/lib/inboxApi';
+import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit } from '@/lib/chatAccess';
+import { postLocked } from '@/lib/postAccess';
 import { addBankNote, BankError, exportBank, listBanksSummary, searchBank } from '@/lib/bankService';
 import { BANK_ITEM_LIMITS } from '@/lib/contentBank';
 import { getEntitlement } from '@/lib/billing/entitlement';
@@ -120,13 +124,22 @@ const CreatePostShape = z.object({
   content: z.string().min(1).max(40000).describe('Post body text (plain text).'),
   title: z.string().max(200).optional().describe('Optional internal title.'),
   media_ids: z.array(z.string().uuid()).max(10).optional().describe('Photos or videos from the media library (ids from get_media), in order.'),
-  media_urls: z.array(z.string().url()).max(5).optional().describe('Public https links to photos or videos to attach (images up to 10 MB; videos up to per-platform limits, max 5 GB), e.g. from the content bank.'),
+  media_urls: z.array(z.string().url()).max(5).optional().describe('Public https links to photos or videos to attach (images up to 5 GB, shrunk for each network when posting; videos up to per-platform limits, max 10 GB), e.g. from the content bank.'),
   channel_ids: z.array(z.string().uuid()).min(1).max(100).describe('Connected channel ids to target.'),
   scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
   publish_now: z.boolean().optional().describe('true posts right away (instead of a draft or scheduled_at). Follows the connection posting mode.'),
   timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
   confirm: z.string().optional().describe(CONFIRM_DESC),
+});
+
+const UploadMediaShape = z.object({
+  url: z.string().url().optional().describe('A public https link to an image or video to copy into the library.'),
+  filename: z.string().min(1).max(255).optional().describe('File name with extension, e.g. "poster.png". Needed with data_base64 or byte_size.'),
+  data_base64: z.string().max(11_200_000).optional().describe('The whole file, base64-encoded (up to 8 MB decoded). For small files only.'),
+  byte_size: z.number().int().positive().optional().describe('File size in bytes. With filename and no data_base64, returns an upload_url to PUT the file to.'),
+  mime_type: z.string().max(100).optional().describe('e.g. image/png. Default: from the file name.'),
+  media_id: z.string().uuid().optional().describe('Finish a direct upload: the media_id upload_media returned, after the file was PUT to upload_url.'),
 });
 
 const UpdatePostShape = z.object({
@@ -318,6 +331,10 @@ export function createMcpTools(opts: {
     if (postingMode === 'approve') {
       return { status: 'waiting_for_approval', note: 'In the Approvals queue in Sosial. It goes out at scheduled_at once the user approves it. Nothing more to do.' };
     }
+    // A teammate's own post, whatever the connection's mode (p343).
+    if (role === 'member') {
+      return { status: 'waiting_for_approval', note: 'In the Approvals queue in Sosial. It goes out once an owner or admin of the team approves it. Nothing more to do.' };
+    }
     return { status: 'scheduled' };
   };
 
@@ -389,6 +406,9 @@ export function createMcpTools(opts: {
       shape: CreatePostShape,
       summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list.',
       run: async (args: z.infer<typeof CreatePostShape>) => {
+        // Only on the channels this person has in Team (p342).
+        const limit = await channelLimit(admin, workspaceId, userId);
+        if (args.channel_ids.some((id) => !channelAllowed(limit, id))) return fail('forbidden', NO_CHANNEL_ACCESS);
         const g = await guardTyped('create_post', args, {
           write: true,
           // A draft touches nothing public; scheduling or publishing does.
@@ -509,7 +529,7 @@ export function createMcpTools(opts: {
           const postId = await createPost(admin, argsCompose);
           return ok({
             post_id: postId,
-            ...(args.publish_now && postingMode === 'auto'
+            ...(args.publish_now && postingMode === 'auto' && role !== 'member'
               ? { status: 'publishing', note: 'Going out now. Call get_post in a minute for each channel’s result and link.' }
               : postOutcome(args.publish_now ? new Date().toISOString() : scheduleIso)),
             scheduled_at: postingMode === 'draft' || args.publish_now ? null : scheduleIso,
@@ -530,6 +550,8 @@ export function createMcpTools(opts: {
       shape: UpdatePostShape,
       summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing.',
       run: async (args: z.infer<typeof UpdatePostShape>) => {
+        const locked = await postLocked(admin, workspaceId, userId, args.post_id);
+        if (locked) return fromAction(locked);
         const g = await guardTyped('update_post', args, {
           write: true,
           summary: async () => {
@@ -548,7 +570,7 @@ export function createMcpTools(opts: {
 
         return fromAction(await updatePostAction(admin, workspaceId, args.post_id, {
           content: args.content, title: args.title, scheduled_at: args.scheduled_at, timezone: args.timezone,
-        }));
+        }, userId));
       },
     },
 
@@ -558,6 +580,8 @@ export function createMcpTools(opts: {
       shape: ScheduleShape,
       summaryText: 'Schedule an existing draft for publishing at the given time. It will go out to its channels at that time.',
       run: async (args: z.infer<typeof ScheduleShape>) => {
+        const locked = await postLocked(admin, workspaceId, userId, args.post_id);
+        if (locked) return fromAction(locked);
         const g = await guardTyped('schedule_post', args, {
           write: true,
           summary: async () => {
@@ -570,7 +594,7 @@ export function createMcpTools(opts: {
         });
         if (g.blocked) return g.blocked;
 
-        return fromAction(await schedulePostAction(admin, workspaceId, args.post_id, args.scheduled_at, args.timezone));
+        return fromAction(await schedulePostAction(admin, workspaceId, args.post_id, args.scheduled_at, args.timezone, userId));
       },
     },
 
@@ -580,6 +604,8 @@ export function createMcpTools(opts: {
       shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
       summaryText: 'Return a scheduled post to draft status. It will stop being published.',
       run: async (args: { post_id: string; confirm?: string }) => {
+        const locked = await postLocked(admin, workspaceId, userId, args.post_id);
+        if (locked) return fromAction(locked);
         const g = await guardTyped('unschedule_post', args, {
           destructive: true,
           summary: async () => {
@@ -599,6 +625,8 @@ export function createMcpTools(opts: {
       shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
       summaryText: 'Delete a post in this workspace. This permanently removes the post and its per-channel targets.',
       run: async (args: { post_id: string; confirm?: string }) => {
+        const locked = await postLocked(admin, workspaceId, userId, args.post_id);
+        if (locked) return fromAction(locked);
         const g = await guardTyped('delete_post', args, {
           destructive: true,
           summary: async () => {
@@ -671,11 +699,12 @@ export function createMcpTools(opts: {
       destructive: false,
       shape: {},
       summaryText:
-        'List connected channels (id, platform, display name, handle, status, can_post). can_post is false only for inbox-only channels, which still serve comments, DMs, latest posts and analytics. Never tokens.',
+        'List connected channels (id, platform, display name, handle, status, can_post, photos_ready). can_post is false only for inbox-only channels, which still serve comments, DMs, latest posts and analytics. TikTok channels (tiktok_business is the one TikTok connection) carry photos_ready: false until the account approves the second TikTok login that photo posts need; videos post either way. Never tokens.',
       run: async () => {
         const g = await guardTyped('get_channels', {}, { summary: () => 'List channels' });
         if (g.blocked) return g.blocked;
         const channels = await fetchLiveChannels(admin, workspaceId);
+        const limit = await channelLimit(admin, workspaceId, userId);
         return ok({
           channels: channels.map((c) => {
             const canPost = isPublishableProvider(c.provider);
@@ -685,8 +714,9 @@ export function createMcpTools(opts: {
               display_name: c.display_name,
               handle: c.handle,
               status: c.status,
-              can_post: canPost,
+              can_post: canPost && channelAllowed(limit, c.id),
               inbox_only: !canPost,
+              ...(c.provider === 'tiktok_business' ? { photos_ready: canPostPhotos(c, channels) } : {}),
             };
           }),
         });
@@ -710,8 +740,9 @@ export function createMcpTools(opts: {
           provider: c.provider,
           status: c.status,
           usable: c.status === 'connected',
-          can_post: canPost,
+          can_post: canPost && channelAllowed(await channelLimit(admin, workspaceId, userId), c.id),
           inbox_only: !canPost,
+          ...(c.provider === 'tiktok_business' ? { photos_ready: canPostPhotos(c, channels) } : {}),
         });
       },
     },
@@ -742,6 +773,24 @@ export function createMcpTools(opts: {
       },
     },
 
+    upload_media: {
+      scope: 'posts:write' as const,
+      destructive: false,
+      shape: UploadMediaShape,
+      summaryText:
+        'Add a photo or video to the media library and get a media_id for create_post. Three ways: ' +
+        '(1) url: a public https link, copied in. ' +
+        '(2) filename + data_base64: a small file (up to 8 MB) sent inline. ' +
+        '(3) filename + byte_size: returns a one-hour upload_url; PUT the raw file to it (e.g. with curl), then call upload_media again with { media_id } to finish. ' +
+        'Use (3) for local files when you can run a shell; above about 5 GB it returns one link per part instead. Images up to 5 GB (shrunk for each network when posting), videos up to 10 GB. Nothing is posted.',
+      run: async (args: z.infer<typeof UploadMediaShape>) => {
+        const g = await guardTyped('upload_media', args, { write: true, summary: () => 'Upload media' });
+        if (g.blocked) return g.blocked;
+        const r = await uploadMedia(admin, { workspaceId, userId }, args);
+        return r.ok ? ok(r.data) : fail(r.code, r.message);
+      },
+    },
+
     list_comments: {
       scope: 'comments:read' as const,
       destructive: false,
@@ -758,6 +807,8 @@ export function createMcpTools(opts: {
           .neq('platform', X_INBOX ? '' : 'x') // X rows only with the X inbox switch on
           .order('created_at', { ascending: false })
           .limit(limit); // cursor page: range window; cursor adds an offset
+        const only = await channelLimit(admin, workspaceId, userId);
+        if (only) q = q.in('channel_id', only);
         if (args.channel_id) q = q.eq('channel_id', args.channel_id);
         if (args.status) q = q.eq('status', args.status);
         if (args.unanswered_only) q = q.eq('status', 'new').eq('is_own', false);
@@ -792,6 +843,8 @@ export function createMcpTools(opts: {
           .eq('kind', 'mention')
           .order('created_at', { ascending: false })
           .range(start, start + limit - 1);
+        const only = await channelLimit(admin, workspaceId, userId);
+        if (only) q = q.in('channel_id', only);
         if (args.channel_id) q = q.eq('channel_id', args.channel_id);
         if (args.unanswered_only) q = q.eq('status', 'new');
         const { data, error } = await q;
@@ -807,6 +860,9 @@ export function createMcpTools(opts: {
       shape: ReplyCommentShape,
       summaryText: 'Post a public reply to a comment, as the connected channel. This is externally visible.',
       run: async (args: z.infer<typeof ReplyCommentShape>) => {
+        // Before the confirmation, which quotes the comment.
+        const seen = await findComment(admin, workspaceId, args.comment_id, await channelLimit(admin, workspaceId, userId));
+        if (!seen.ok) return fromApi(seen);
         const g = await guardTyped('reply_to_comment', args, {
           destructive: true,
           write: true,
@@ -868,9 +924,11 @@ export function createMcpTools(opts: {
       destructive: false,
       shape: HideCommentShape,
       summaryText:
-        'Hide or unhide a public comment (from list_comments). Supported on Facebook, Instagram and TikTok Business. Reversible and never deletes the comment.',
+        'Hide or unhide a public comment (from list_comments). Supported on Facebook, Instagram and TikTok. Reversible and never deletes the comment.',
       run: async (args: z.infer<typeof HideCommentShape>) => {
         const hide = args.hide !== false;
+        const seen = await findComment(admin, workspaceId, args.comment_id, await channelLimit(admin, workspaceId, userId));
+        if (!seen.ok) return fromApi(seen);
         const g = await guardTyped('hide_comment', args, {
           write: true,
           summary: async () => {
@@ -908,7 +966,7 @@ export function createMcpTools(opts: {
         if (!channel) return fail('not_found', 'The channel that owns this comment is gone.');
         if (channel.status !== 'connected') return fail('channel_not_connected', 'That channel is disconnected. Reconnect it in Connect.');
         if (!HIDE_COMMENT_PROVIDERS.has(channel.provider)) {
-          return fail('validation_failed', 'Hiding comments is supported on Facebook, Instagram and TikTok Business only.');
+          return fail('validation_failed', 'Hiding comments is supported on Facebook, Instagram and TikTok only.');
         }
 
         const { error } = await admin.rpc('enqueue_moderate_comment', {
@@ -935,6 +993,7 @@ export function createMcpTools(opts: {
         if (g.blocked) return g.blocked;
         const off = args.cursor ? Number.parseInt(args.cursor, 10) : 0;
         return fromApi(await listConversations(admin, workspaceId, {
+          channels: await channelLimit(admin, workspaceId, userId),
           channelId: args.channel_id,
           unreadOnly: args.unread_only,
           limit: args.limit,
@@ -951,7 +1010,7 @@ export function createMcpTools(opts: {
       run: async (args: z.infer<typeof ListMessagesShape>) => {
         const g = await guardTyped('list_messages', args, { summary: () => 'Read a DM conversation' });
         if (g.blocked) return g.blocked;
-        return fromApi(await listMessages(admin, workspaceId, args.conversation_id, args.limit ?? 30));
+        return fromApi(await listMessages(admin, workspaceId, args.conversation_id, args.limit ?? 30, await channelLimit(admin, workspaceId, userId)));
       },
     },
 
@@ -961,7 +1020,7 @@ export function createMcpTools(opts: {
       shape: ReplyMessageShape,
       summaryText: 'Send a direct message in an existing conversation, as the connected channel. The person receives it.',
       run: async (args: z.infer<typeof ReplyMessageShape>) => {
-        const target = await checkMessageReply(admin, workspaceId, args.conversation_id);
+        const target = await checkMessageReply(admin, workspaceId, args.conversation_id, await channelLimit(admin, workspaceId, userId));
         if (!target.ok) return fromApi(target);
         const g = await guardTyped('reply_to_message', args, {
           destructive: true,
@@ -980,7 +1039,7 @@ export function createMcpTools(opts: {
       summaryText:
         'Send a private direct message to the person who wrote a comment (from list_comments). Facebook and Instagram allow one per comment, within 7 days; Telegram only if they started your bot; VK only if they allow community messages.',
       run: async (args: z.infer<typeof DmCommenterShape>) => {
-        const cm = await findComment(admin, workspaceId, args.comment_id);
+        const cm = await findComment(admin, workspaceId, args.comment_id, await channelLimit(admin, workspaceId, userId));
         if (!cm.ok) return fromApi(cm);
         const g = await guardTyped('dm_commenter', args, {
           destructive: true,
@@ -999,7 +1058,7 @@ export function createMcpTools(opts: {
       summaryText:
         'Start a new direct message to someone by handle, as one of the workspace\u2019s channels. Works on Bluesky, Mastodon, Telegram (people who started your bot, by numeric id) and VK; Facebook and Instagram never allow it. Returns a request_id for get_message_request.',
       run: async (args: z.infer<typeof StartConversationShape>) => {
-        const ch = await findDmChannel(admin, workspaceId, args.channel_id);
+        const ch = await findDmChannel(admin, workspaceId, args.channel_id, await channelLimit(admin, workspaceId, userId));
         if (!ch.ok) return fromApi(ch);
         const g = await guardTyped('start_conversation', args, {
           destructive: true,
@@ -1019,7 +1078,7 @@ export function createMcpTools(opts: {
       run: async (args: z.infer<typeof GetMessageRequestShape>) => {
         const g = await guardTyped('get_message_request', args, { summary: () => 'Check a started message' });
         if (g.blocked) return g.blocked;
-        return fromApi(await getDmRequest(admin, workspaceId, args.request_id));
+        return fromApi(await getDmRequest(admin, workspaceId, args.request_id, await channelLimit(admin, workspaceId, userId)));
       },
     },
 
@@ -1032,7 +1091,7 @@ export function createMcpTools(opts: {
       run: async (args: z.infer<typeof ListChannelPostsShape>) => {
         const g = await guardTyped('list_channel_posts', args, { summary: () => 'List latest channel posts' });
         if (g.blocked) return g.blocked;
-        return fromApi(await listChannelPosts(admin, workspaceId, args.channel_id, args.limit ?? 50));
+        return fromApi(await listChannelPosts(admin, workspaceId, args.channel_id, args.limit ?? 50, await channelLimit(admin, workspaceId, userId)));
       },
     },
 

@@ -13,11 +13,11 @@ const MB = 1024 * 1024;
 const GB = 1024 * MB;
 
 describe('PAYG media limits', () => {
-  it('matches Zernio upload and per-platform video ceilings', () => {
-    expect(PAYG_IMAGE_MAX_BYTES).toBe(10 * MB);
-    expect(PAYG_VIDEO_MAX_BYTES).toBe(5 * GB);
+  it('takes 50 MB images and 10 GB videos, with per-platform video ceilings', () => {
+    expect(PAYG_IMAGE_MAX_BYTES).toBe(50 * MB);
+    expect(PAYG_VIDEO_MAX_BYTES).toBe(10 * GB);
     expect(PAYG_VIDEO_PLATFORM_MAX_BYTES).toEqual({
-      youtube: 5 * GB,
+      youtube: 10 * GB,
       linkedin: 5 * GB,
       facebook: 4 * GB,
       tiktok: 4 * GB,
@@ -26,6 +26,8 @@ describe('PAYG media limits', () => {
       threads: 1 * GB,
       x: 512 * MB,
       instagram: 300 * MB,
+      telegram: 50 * MB,
+      discord: 20 * MB,
     });
   });
 
@@ -40,7 +42,9 @@ describe('PAYG media limits', () => {
     expect(paygMediaSizeError('x', 'video', 512 * MB + 1)).toMatch(/512 MB/);
     expect(paygMediaSizeError('instagram', 'video', 250 * MB, 'story')).toMatch(/stories allows up to 100 MB/);
     expect(paygMediaSizeError('instagram', 'video', 250 * MB, 'reel')).toBeNull();
-    expect(paygMediaSizeError('facebook', 'image', 11 * MB)).toMatch(/10 MB/);
+    // Big images are shrunk per network at publish, so only the 50 MB upload cap applies.
+    expect(paygMediaSizeError('facebook', 'image', 11 * MB)).toBeNull();
+    expect(paygMediaSizeError('facebook', 'image', 50 * MB + 1)).toMatch(/50 MB/);
   });
 
   it('formats sizes compactly', () => {

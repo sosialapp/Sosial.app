@@ -17,6 +17,8 @@ const MULTIPART_OVER = 100 * 1024 * 1024;
 const CONCURRENCY = 3;
 const MAX_ATTEMPTS = 3;
 const THUMB_MAX_EDGE = 640;
+/** Above this an image is uploaded without a browser-made thumbnail. */
+const THUMB_SOURCE_MAX = 80 * 1024 * 1024;
 
 export interface UploadResult {
   mediaId: string;
@@ -213,7 +215,7 @@ export async function uploadMedia(
   /** videoPoster: also store a still frame of a video as its thumbnail (link page backgrounds). */
   opts: { videoPoster?: boolean } = {},
 ): Promise<UploadResult> {
-  if (kind === 'image' && file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name} is over 10 MB.`);
+  if (kind === 'image' && file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name} is over 5 GB.`);
   if (kind === 'video' && file.size > VIDEO_MAX_BYTES) throw new Error(`${file.name} is over 10 GB.`);
 
   // A service_role caller has no JWT to identify it, so the edge requires
@@ -226,7 +228,9 @@ export async function uploadMedia(
   let height: number | null = null;
   let durationMs: number | null = null;
   if (kind === 'image') {
-    thumb = await makeThumb(file).catch(() => null);
+    // Very large images would exhaust the tab decoding a thumbnail; the
+    // library shows those without one.
+    thumb = file.size <= THUMB_SOURCE_MAX ? await makeThumb(file).catch(() => null) : null;
     if (thumb) {
       width = thumb.width;
       height = thumb.height;

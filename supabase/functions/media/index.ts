@@ -44,7 +44,7 @@ const GET_MAX = 7 * 24 * 3600; // Dev.to article images are fetched days later
 const PUT_MAX = 3600;
 
 // Product media rules (mirror apps/web/src/lib/mediaLimits.ts).
-const IMAGE_MAX = 10 * 1024 * 1024; // 10 MB
+const IMAGE_MAX = 5 * 1024 * 1024 * 1024; // 5 GB, shrunk per network at publish (worker fitImages)
 const VIDEO_MAX = 10 * 1024 * 1024 * 1024; // 10 GB (the YouTube ceiling)
 const MULTIPART_OVER = 100 * 1024 * 1024; // ≤100 MB → single PUT
 const MIN_PART = 8 * 1024 * 1024; // R2 minimum part is 5 MiB
@@ -221,7 +221,7 @@ serve(async (req: Request): Promise<Response> => {
       const cap = kindRaw === "image" ? IMAGE_MAX : VIDEO_MAX;
       if (size > cap) {
         return bad(
-          kindRaw === "image" ? "Images are limited to 10 MB." : "Videos are limited to 10 GB.",
+          kindRaw === "image" ? "Images are limited to 5 GB." : "Videos are limited to 10 GB.",
           413,
         );
       }

@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { X_INBOX } from '@/lib/xInbox';
+import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit } from '@/lib/chatAccess';
+import { getFreePlan } from '@/lib/billing/freePlan';
+import { FREE_ANALYTICS_DAYS } from '@/lib/freePlan';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { FREE_AUTO_REPLY, validateRuleInput, type RuleInput } from '@/lib/autoReply';
 import { addStats, emptyTotals, engagementRate, interactionsOf, DAY_MS } from '@/lib/analyticsMath';
@@ -152,7 +155,11 @@ export function extraTools(opts: {
       run: async (args: z.infer<typeof AnalyticsShape>) => {
         const g = await guard('get_analytics', args, { summary: () => 'Read analytics' });
         if (g.blocked) return g.blocked;
-        const days = args.days ?? 30;
+        const only = await channelLimit(admin, workspaceId, userId);
+        if (args.channel_id && !channelAllowed(only, args.channel_id)) return fail('forbidden', NO_CHANNEL_ACCESS);
+        // Free plan (p324): totals for the last 7 days, no top posts.
+        const basic = (await getFreePlan(workspaceId)).active;
+        const days = basic ? FREE_ANALYTICS_DAYS : (args.days ?? 30);
         const since = new Date(Date.now() - days * DAY_MS);
         const sinceIso = since.toISOString();
         const sinceDay = sinceIso.slice(0, 10);
@@ -163,9 +170,10 @@ export function extraTools(opts: {
           .eq('workspace_id', workspaceId)
           .neq('status', 'revoked');
         if (args.channel_id) chq = chq.eq('id', args.channel_id);
+        else if (only) chq = chq.in('id', only);
         const { data: chRows } = await chq;
         const channels = (chRows ?? []) as { id: string; provider: string; handle: string | null; display_name: string | null; status: string }[];
-        if (!channels.length) return fail('not_found', args.channel_id ? 'No such channel in this team. Call get_channels.' : 'No channels connected yet.');
+        if (!channels.length) return fail('not_found', args.channel_id ? 'No such channel in this team. Call get_channels.' : only ? NO_CHANNEL_ACCESS : 'No channels connected yet.');
         const ids = channels.map((c) => c.id);
 
         const [stats, history, targets, native, comments] = await Promise.all([
@@ -245,8 +253,16 @@ export function extraTools(opts: {
         top.sort((a, b) => b.interactions - a.interactions || (b.views ?? 0) - (a.views ?? 0));
         return ok({
           period: { days, since: sinceIso, until: new Date().toISOString() },
-          channels: report,
-          top_posts: top.slice(0, 10),
+          channels: basic ? report.map(({ channel_id, provider, name, status, followers, posts }) => ({ channel_id, provider, name, status, followers, posts })) : report,
+          ...(basic
+            ? {
+                totals: report.reduce(
+                  (a, r) => ({ posts: a.posts + r.posts, likes: a.likes + r.likes, comments: a.comments + r.comments, shares: a.shares + r.shares, interactions: a.interactions + r.interactions }),
+                  { posts: 0, likes: 0, comments: 0, shares: 0, interactions: 0 },
+                ),
+                plan_note: 'The Free plan covers the last 7 days in total. Results per channel, top posts and longer periods are on paid plans.',
+              }
+            : { top_posts: top.slice(0, 10) }),
           note: 'Stats are refreshed from each network a few times a day. Networks that share no numbers show 0.',
         });
       },

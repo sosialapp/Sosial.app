@@ -12,7 +12,7 @@ import { POSTING_MODE_INFO, type PostingMode } from '@/lib/postingMode';
  *
  * Scope model (least privilege, server-enforced):
  *   posts:read      get_post, get_scheduled_posts, resources
- *   posts:write     create_post (drafts), update_post
+ *   posts:write     create_post (drafts), update_post, upload_media (library)
  *   posts:schedule  schedule_post, unschedule_post
  *   posts:delete    delete_post (off by default on MCP keys; OAuth grants it, with confirmation)
  *   channels:read   get_channels, get_channel_status
@@ -74,6 +74,7 @@ export const TOOL_HINTS: Record<keyof McpTools | 'list_teams', Hints> = {
   get_channels: RO('List channels'),
   get_channel_status: RO('Check channel status'),
   get_media: RO('Browse media'),
+  upload_media: { title: 'Upload media', readOnly: false, destructive: false, idempotent: false, openWorld: false },
   list_comments: RO('List comments', true),
   reply_to_comment: { title: 'Reply to comment', readOnly: false, destructive: false, idempotent: false, openWorld: true },
   hide_comment: { title: 'Hide or unhide comment', readOnly: false, destructive: false, idempotent: true, openWorld: true },

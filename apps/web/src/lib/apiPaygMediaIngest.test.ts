@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+// No DNS in tests: the example hosts don't resolve, so keep only the
+// no-lookup part of the public-host check (IP literals, local names).
+vi.mock('@/lib/publicHost', async () => {
+  const real = await vi.importActual<typeof import('./publicHost')>('./publicHost');
+  return { ...real, publicHostProblem: async (h: string) => (real.isPrivateHostname(h) ? 'points at a private address' : null) };
+});
 
 import { ingestRemoteMedia } from './apiPaygMediaIngest';
 

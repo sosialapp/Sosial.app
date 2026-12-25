@@ -37,7 +37,7 @@ function emptyUnionPaths(node: unknown, path = '$'): string[] {
 describe('MCP server tool listing', () => {
   it('gives every tool a title and all three directory hints', async () => {
     const tools = await listTools(ALL);
-    expect(tools).toHaveLength(45);
+    expect(tools).toHaveLength(46);
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy();
       expect(typeof t.annotations?.readOnlyHint, t.name).toBe('boolean');
@@ -56,7 +56,7 @@ describe('MCP server tool listing', () => {
 
   it('gives an OAuth connection (Claude, ChatGPT) every tool', async () => {
     const { OAUTH_SCOPES } = await import('@/lib/mcpOauth');
-    expect(await listTools(OAUTH_SCOPES)).toHaveLength(46);
+    expect(await listTools(OAUTH_SCOPES)).toHaveLength(47);
   });
 
   it('lists only the tools a narrower key can call', async () => {
