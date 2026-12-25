@@ -10,6 +10,7 @@
 //             | facebook | instagram | threads
 //   grant:    authorization_code | refresh_token
 //             | long_lived (facebook / instagram / threads short → 60-day token)
+//             | granted_pages (facebook: which Pages the login shared, { page_ids, sees_pages })
 // → 200 with the provider's token JSON passed through verbatim (success OR
 //   provider refusal), so the app's existing parsers and error messages work
 //   unchanged. Server-side problems come back as 200 { config_error }.
@@ -25,6 +26,7 @@
 // THREADS_APP_ID, THREADS_APP_SECRET.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { fbGrants } from "../_shared/fbGrants.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -39,7 +41,7 @@ const configError = (msg: string): Response => reply({ config_error: msg });
 const env = (k: string): string => Deno.env.get(k) ?? "";
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-const FB_GRAPH = "https://graph.facebook.com/v21.0";
+const FB_GRAPH = "https://graph.facebook.com/v27.0";
 const IG_GRAPH = "https://graph.instagram.com";
 const THREADS_API = "https://graph.threads.net";
 
@@ -147,6 +149,9 @@ async function exchange(provider: string, b: Req): Promise<Response> {
         });
         return passthrough(await fetch(`${FB_GRAPH}/oauth/access_token?${q}`));
       }
+      if (b.grant === "granted_pages") {
+        return reply((await fbGrants(FB_GRAPH, id, secret, b.access_token)) ?? {});
+      }
       return configError("Unsupported grant for Facebook.");
     }
     case "instagram": {
@@ -218,7 +223,7 @@ serve(async (req: Request): Promise<Response> => {
     return configError("code and redirect_uri required.");
   }
   if (b.grant === "refresh_token" && !b.refresh_token) return configError("refresh_token required.");
-  if (b.grant === "long_lived" && !b.access_token) return configError("access_token required.");
+  if ((b.grant === "long_lived" || b.grant === "granted_pages") && !b.access_token) return configError("access_token required.");
 
   try {
     return await exchange(str(body.provider), b);

@@ -33,6 +33,17 @@ export function photoLoginFor(biz: ConnectedChannel, channels: ConnectedChannel[
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+/** Whether this TikTok (Business) channel can post photos now. */
+export const canPostPhotos = (c: ConnectedChannel, all: ConnectedChannel[]): boolean =>
+  c.provider !== 'tiktok_business' || hasOwnPhotoLogin(c) || !!photoLoginFor(c, all);
+
+/** Why a photo post can't go to these TikTok channels yet (null = it can). */
+export function photoLoginRefusal(missing: ConnectedChannel[]): string | null {
+  if (!missing.length) return null;
+  const who = missing.map((c) => '@' + String(c.handle || c.display_name || 'TikTok').replace(/^@+/, '')).join(', ');
+  return `TikTok photo posts for ${who} need one more TikTok approval (TikTok only takes photos through its regular login). Approve it under Channels in Sosial, or reconnect TikTok, then try again. Videos post without it.`;
+}
+
 /** TikTok Business accounts among the picks that can't post this photo post yet. */
 export function missingPhotoLogin(picked: ConnectedChannel[], all: ConnectedChannel[], isPhoto: boolean): ConnectedChannel[] {
   if (!isPhoto) return [];

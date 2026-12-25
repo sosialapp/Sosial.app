@@ -74,14 +74,43 @@
   var q = location.search || '';
   var h = location.hash || '';
   var mobile = !!(state && state.indexOf('://') >= 0);
-  var deep = mobile ? state + q + h : '/api/oauth/callback' + q + h;
+  // The app's address can carry a one-time nonce after a # (Facebook logins,
+  // src/utils/authHandoff.ts): not part of where the app is opened.
+  var cut = mobile ? state.indexOf('#n=') : -1;
+  var nonce = cut >= 0 ? state.slice(cut + 3) : '';
+  var home = cut >= 0 ? state.slice(0, cut) : state;
+  var deep = mobile ? home + q + h : '/api/oauth/callback' + q + h;
   if (mobile) {
     document.getElementById('title').textContent = 'Login complete';
     document.getElementById('sub').textContent = 'Returning to Sosial…';
   }
   document.getElementById('back').href = deep;
   // auto-redirect; the manual button is the fallback if the browser blocks it
-  setTimeout(function () { location.replace(deep); }, 600);
+  var gone = false;
+  function go() {
+    if (gone) return;
+    gone = true;
+    location.replace(deep);
+  }
+  var code = params ? params.get('code') : null;
+  var error = params ? params.get('error_description') || params.get('error') : null;
+  if (nonce && (code || error)) {
+    // Another app's browser (Facebook's) may refuse to open Sosial. Leave the
+    // answer on the server first, so the app finishes by itself either way.
+    fetch('/api/oauth/park', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce: nonce, code: code, error: error }),
+      keepalive: true
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.ok) {
+        document.getElementById('sub').textContent = 'If Sosial does not open by itself, go back to the Sosial app. It finishes connecting there.';
+      }
+    }).catch(function () {}).then(function () { setTimeout(go, 300); });
+    setTimeout(go, 2500);
+  } else {
+    setTimeout(go, 600);
+  }
 </script>
 </body>
 </html>

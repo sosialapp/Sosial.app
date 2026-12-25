@@ -70,7 +70,7 @@ export async function POST(req: Request) {
   if (!avatar) {
     try {
       const r = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(page.id)}/picture?redirect=false&type=normal&width=320` +
+        `https://graph.facebook.com/v27.0/${encodeURIComponent(page.id)}/picture?redirect=false&type=normal&width=320` +
           `&access_token=${encodeURIComponent(page.access_token)}`,
         { cache: 'no-store' },
       );

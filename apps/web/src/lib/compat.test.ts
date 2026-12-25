@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CAPABILITIES,
   checkCompatibility,
-  providerStatus,
-} from './compat';
+  providerStatus, VK_NO_MEDIA } from './compat';
+import { mediaBlock } from './posts';
 
 const ch = (provider: string, metadata?: Record<string, unknown>) => ({ provider, metadata });
 const part = (body: string, kinds: string[] = []) => ({ body, kinds });
@@ -123,5 +123,16 @@ describe('providerStatus', () => {
     expect(providerStatus('youtube', issues)).toBe('error');
     expect(providerStatus('x', issues)).toBe('ok');
     expect(providerStatus('threads', issues)).toBe('ok');
+  });
+});
+
+describe('VK', () => {
+  it('takes text and refuses photos and videos before posting', () => {
+    const check = (kinds: string[]) => checkCompatibility([{ provider: 'vk' }], { thread: false, parts: [{ body: 'Hi', kinds }] });
+    expect(check([])).toEqual([]);
+    expect(check(['image'])).toEqual([{ provider: 'vk', level: 'error', message: VK_NO_MEDIA }]);
+    expect(check(['video'])).toHaveLength(1);
+    expect(mediaBlock(['threads', 'vk'], [{ kind: 'image' }])?.message).toBe(VK_NO_MEDIA);
+    expect(mediaBlock(['threads', 'vk'], [])).toBeNull();
   });
 });

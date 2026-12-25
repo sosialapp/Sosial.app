@@ -151,7 +151,7 @@ const PATHS: Record<BrandProvider, string> = {
 export const BRAND_NAMES: Record<BrandProvider, string> = {
   instagram: 'Instagram',
   tiktok: 'TikTok',
-  tiktok_business: 'TikTok Business',
+  tiktok_business: 'TikTok',
   x: 'X',
   facebook: 'Facebook',
   threads: 'Threads',

@@ -24,6 +24,7 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { logConnect } from "../_shared/connectLog.ts";
+import { fbGrants } from "../_shared/fbGrants.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -154,7 +155,7 @@ async function tiktok(b: ExchangeBody): Promise<Response> {
 async function tiktokBusiness(b: ExchangeBody): Promise<Response> {
   const id = b.client_id || Deno.env.get("TT_BUSINESS_CLIENT_ID") || "";
   const secret = b.client_secret || Deno.env.get("TT_BUSINESS_CLIENT_SECRET") || "";
-  if (!id || !secret) return bad("TikTok Business is not configured yet.", 402);
+  if (!id || !secret) return bad("TikTok is not configured yet.", 402);
   const tr = await fetch("https://business-api.tiktok.com/open_api/v1.3/tt_user/oauth2/token/", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -171,7 +172,7 @@ async function tiktokBusiness(b: ExchangeBody): Promise<Response> {
   const access = str(td.access_token);
   if (Number(tj.code) !== 0 || !access) {
     return bad(
-      `TikTok Business refused the login (${str(tj.code) || tr.status}). ${str(tj.message).slice(0, 160)}`,
+      `TikTok refused the login (${str(tj.code) || tr.status}). ${str(tj.message).slice(0, 160)}`,
       502,
     );
   }
@@ -190,7 +191,7 @@ async function tiktokBusiness(b: ExchangeBody): Promise<Response> {
       if (str(info.scope)) scope = str(info.scope);
     }
   } catch { /* token response already carries open_id and scope */ }
-  if (!businessId) return bad("TikTok Business hid the account id, try again.", 502);
+  if (!businessId) return bad("TikTok hid the account id, try again.", 502);
 
   const scopes = scope.split(",").map((s) => s.trim()).filter(Boolean);
   const fields = ["display_name", "profile_image"];
@@ -352,7 +353,7 @@ async function facebook(b: ExchangeBody): Promise<Response> {
   const id = b.client_id || Deno.env.get("META_APP_ID") || "";
   const secret = b.client_secret || Deno.env.get("META_APP_SECRET") || "";
   if (!id || !secret) return bad("Facebook is not configured yet.", 402);
-  const G = "https://graph.facebook.com/v21.0";
+  const G = "https://graph.facebook.com/v27.0";
   const r1 = await fetch(
     `${G}/oauth/access_token?${form({ client_id: id, redirect_uri: b.redirect_uri, client_secret: secret, code: b.code })}`,
   );
@@ -418,6 +419,24 @@ async function facebook(b: ExchangeBody): Promise<Response> {
     }
   }
   for (const a of accounts) remember(a, false);
+
+  // Pages the person ticked that the list left out (a Business Portfolio's):
+  // the login names them, so read each one directly.
+  try {
+    const grants = await fbGrants(G, id, secret, userToken);
+    const left = (grants?.page_ids ?? []).filter((pid) => !pages.has(pid));
+    const found = await Promise.all(left.map(async (pid) => {
+      const one = await json(await fetch(`${G}/${pid}?${form({ fields: FB_FIELDS, access_token: userToken })}`));
+      if (one.error) console.error(`facebook granted page unreadable: ${JSON.stringify(one.error).slice(0, 200)}`);
+      return one;
+    }));
+    for (const p of found) if (!p.error) remember(p, false);
+    if (pages.size === 0) {
+      console.error(`facebook login without pages: ticked ${grants?.page_ids.length ?? "?"}, list allowed ${grants?.sees_pages ?? "?"}`);
+    }
+  } catch {
+    /* best-effort, the list above stands */
+  }
 
   // Pages held by a business portfolio (owned/client) never appear in
   // /me/accounts; that edge needs business_management. Probe the grant first

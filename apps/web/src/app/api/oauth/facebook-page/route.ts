@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { channelManageError } from '@/lib/channelAccess';
 import { PICK_COOKIE, b64d, type PickState } from '@/lib/oauthServer';
 
-const GRAPH = 'https://graph.facebook.com/v23.0';
+const GRAPH = 'https://graph.facebook.com/v27.0';
 
 /**
  * POST /api/oauth/facebook-page { page: "https://facebook.com/p/Name-123…" }

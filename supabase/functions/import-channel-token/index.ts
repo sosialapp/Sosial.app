@@ -202,10 +202,13 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     p_workspace_id: workspace_id,
   });
   const pool = (poolData ?? null) as { cap?: unknown; used?: unknown } | null;
+  // Said here and again after the save, where the database has the last word.
+  const planCap = typeof pool?.cap === "number" ? pool.cap : null;
+  const atCap = (whose: string) =>
+    `${whose} connects ${planCap === null ? "a limited number of" : `up to ${planCap}`} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`;
   if (pool && (typeof pool.cap === "number" || pool.cap === null)) {
-    const cap = typeof pool.cap === "number" ? pool.cap : null;
     const totalInPool = typeof pool.used === "number" ? pool.used : 0;
-    if (cap !== null) {
+    if (planCap !== null) {
       // Signing a connected or parked account in again never counts against
       // the cap. An expired, errored or disconnected one needs a free slot.
       const { data: same } = await admin
@@ -217,9 +220,9 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
         .in("status", ["connected", "inactive"])
         .limit(1);
       if (!same || same.length === 0) {
-        if (totalInPool >= cap) {
+        if (totalInPool >= planCap) {
           return bad(
-            `Your account connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+            atCap("Your account"),
             402,
           );
         }
@@ -265,12 +268,12 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   // or the prompt, and once a new sign-in has replaced it, it must not come back.
   const { data: prior } = await admin
     .from("connected_channels")
-    .select("id, status, metadata, channel_tokens(access_token_secret_id, refresh_fingerprint)")
+    .select("id, status, metadata, channel_tokens(access_token_secret_id, refresh_token_secret_id, refresh_fingerprint)")
     .eq("workspace_id", workspace_id)
     .eq("provider", provider)
     .eq("external_id", external_id)
     .maybeSingle();
-  type PriorTok = { access_token_secret_id: string | null; refresh_fingerprint: string | null };
+  type PriorTok = { access_token_secret_id: string | null; refresh_token_secret_id: string | null; refresh_fingerprint: string | null };
   const priorRow = prior as
     | {
       id: string;
@@ -361,14 +364,10 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   const merged = { ...keptMeta, ...metadata };
   const nextMetadata = nextRetired.length ? { ...merged, retiredTokenFingerprints: nextRetired } : merged;
 
-  // Re-import hygiene: clear canonical names FIRST (Vault enforces unique
-  // names). By-name (not by previous row) so orphan secrets from any failed
-  // removal can never collide. If creation fails after this, the channel is
-  // left secret-less and a retry heals it.
-  const tag = `ch/${workspace_id}/${provider}/${external_id}`;
-  for (const n of [`${tag}/access`, `${tag}/refresh`]) {
-    await admin.rpc("vault_delete_secret_by_name", { secret_name: n });
-  }
+  // Every import stores under its own names. With shared names, two imports of
+  // one account at the same moment collided ("secrets_name_idx") or deleted
+  // each other's new token. The replaced secrets go once the new ones are linked.
+  const tag = `ch/${workspace_id}/${provider}/${external_id}/${crypto.randomUUID()}`;
 
   // Secrets (ids only ever stored, ciphertext never leaves Vault).
   const { data: accessId, error: aErr } = await admin.rpc("vault_create_secret", {
@@ -432,7 +431,7 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     // instead of a bare 500 the phone and web can only show as "failed".
     if (cErr && /CHANNEL_LIMIT/.test(`${cErr.message ?? ""} ${cErr.details ?? ""}`)) {
       return bad(
-        `Your plan connects up to ${cap ?? 3} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+        atCap("Your plan"),
         402,
       );
     }
@@ -444,7 +443,7 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   const savedStatus = (ch as { status?: string }).status;
   if (savedStatus !== "connected" && savedStatus !== "inactive") {
     return bad(
-      `Your plan connects up to ${cap} channels across your teams, you're at the cap. Disconnect one or upgrade to add more.`,
+      atCap("Your plan"),
       402,
     );
   }
@@ -487,6 +486,9 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     await admin.rpc("vault_delete_secret", { secret_id: accessId });
     if (refreshId) await admin.rpc("vault_delete_secret", { secret_id: refreshId });
     return bad("Could not link the token.", 500);
+  }
+  for (const old of [priorTok?.access_token_secret_id, priorTok?.refresh_token_secret_id]) {
+    if (old) await admin.rpc("vault_delete_secret", { secret_id: old });
   }
 
   // Webhook subscription needs the matching Meta permission; the worker owns

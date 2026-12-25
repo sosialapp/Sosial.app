@@ -11,6 +11,15 @@ interface Page {
 }
 
 /**
+ * The person behind the login. With a Page picked, display_name is the Page's
+ * name and the person's own name is kept in metadata.liPersonName (p321).
+ */
+export function liPersonName(displayName: string | null | undefined, md: Record<string, unknown>): string {
+  if (typeof md.liPersonName === 'string' && md.liPersonName) return md.liPersonName;
+  return md.liOrgId && displayName === md.liOrgName ? '' : (displayName ?? '');
+}
+
+/**
  * Who a LinkedIn account posts as: the member, or a Company Page they admin.
  * The pick lives on the channel's metadata (liOrgId, read by the worker). The
  * browser can't read the Vault token, so listing/saving goes through the

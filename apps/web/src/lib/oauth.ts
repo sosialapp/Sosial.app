@@ -28,7 +28,7 @@ export type OAuthProvider =
 
 export const OAUTH_PROVIDERS: { id: OAuthProvider; label: string }[] = [
   { id: 'tiktok', label: 'TikTok' },
-  { id: 'tiktok_business', label: 'TikTok Business' },
+  { id: 'tiktok_business', label: 'TikTok' },
   { id: 'instagram', label: 'Instagram' },
   { id: 'facebook', label: 'Facebook' },
   { id: 'threads', label: 'Threads' },
@@ -136,7 +136,8 @@ const LI_SCOPES = [
   'rw_organization_admin',
 ];
 // No boards:write: Sosial only lists boards, it never creates or edits them.
-const PIN_SCOPES = ['boards:read', 'pins:read', 'pins:write', 'user_accounts:read'];
+/** Pinterest refuses to create a Pin without boards:write (401, code 3). */
+export const PIN_SCOPES = ['boards:read', 'boards:write', 'pins:read', 'pins:write', 'user_accounts:read'];
 // business.manage, same Google client as YouTube, so one consent can cover
 // both (YT_SCOPES + this when connecting GBP).
 const GMB_SCOPES = ['https://www.googleapis.com/auth/business.manage'];
@@ -228,13 +229,13 @@ export function authorizeUrl({ provider, config, redirectUri: redir, state, chal
         try {
           portal = new URL(businessAuthUrl);
         } catch {
-          throw new Error('TikTok Business authorization URL is invalid.');
+          throw new Error('TikTok authorization URL is invalid.');
         }
         if (portal.protocol !== 'https:' || !/(^|\.)tiktok\.com$/i.test(portal.hostname)) {
-          throw new Error('TikTok Business authorization URL must be on tiktok.com.');
+          throw new Error('TikTok authorization URL must be on tiktok.com.');
         }
         if (!portal.searchParams.get('client_key')) {
-          if (!id) throw new Error('TikTok Business authorization URL has no client_key.');
+          if (!id) throw new Error('TikTok authorization URL has no client_key.');
           portal.searchParams.set('client_key', id);
         }
         if (!portal.searchParams.get('scope')) {
@@ -261,7 +262,7 @@ export function authorizeUrl({ provider, config, redirectUri: redir, state, chal
       );
     case 'facebook':
       return (
-        'https://www.facebook.com/v21.0/dialog/oauth' +
+        'https://www.facebook.com/v27.0/dialog/oauth' +
         `?${q({ client_id: id, redirect_uri: redir, response_type: 'code', scope: FB_SCOPES.join(','), auth_type: 'rerequest', state })}`
       );
     case 'threads':

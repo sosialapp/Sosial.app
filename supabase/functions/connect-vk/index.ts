@@ -2,7 +2,7 @@
 //
 // VK user-OAuth flows were retired in 2024, so Sosial posts to owned
 // communities/pages only: the admin mints an unlimited community access key
-// (Community → Manage → Working with API → Access Tokens, wall + photos
+// (Community → Manage → Working with API → Access Tokens, wall
 // rights). This function resolves the community, validates the key with
 // groups.getById, then stores through the existing import path
 // (Vault + connected_channels).
@@ -126,7 +126,7 @@ serve(async (req: Request): Promise<Response> => {
   } catch (e) {
     return bad(
       `VK rejected those credentials: ${e instanceof Error ? e.message : "unknown error"}. ` +
-        "Check the community access key (Manage → Working with API → Access Tokens, wall + photos rights) and that the key belongs to this community.",
+        "Check the community access key (Manage → Working with API → Access Tokens, wall rights) and that the key belongs to this community.",
     );
   }
 

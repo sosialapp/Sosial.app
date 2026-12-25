@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { PICK_COOKIE, b64d, type PickState } from '@/lib/oauthServer';
 
-const GRAPH = 'https://graph.facebook.com/v21.0';
+const GRAPH = 'https://graph.facebook.com/v27.0';
 
 /**
  * GET /api/oauth/fb-page-avatar?page_id=…

@@ -194,14 +194,15 @@ export const CAPABILITIES: Record<string, CapabilityProfile> = {
   },
   vk: {
     label: 'VK',
-    // Community wall post as the community: message + up to 10 uploaded
-    // photos. Videos need the video.save dance + processing poll, v1 sends
-    // none. Personal-profile posting is VK-gated, so communities only.
-    supports: { text: true, image: true, video: false, carousel: false, document: false, poll: false, link: true },
+    // Community wall post as the community: text and links only. VK's photo
+    // upload for walls refuses community keys (error 27, user logins only),
+    // and a photo uploaded through community messages is accepted by wall.post
+    // but missing from the published post. Communities only.
+    supports: { text: true, image: false, video: false, carousel: false, document: false, poll: false, link: true },
     thread: false, replyChain: false, article: false,
     requiresMedia: false, requiresVideo: false,
     boardRequired: false, titleRequired: false,
-    limits: { text: 16384, media: 10 },
+    limits: { text: 16384, media: 0 },
   },
   gmb: {
     label: 'Google Business',
@@ -245,6 +246,10 @@ function boardOf(metadata?: Record<string, unknown> | null): string {
  * (both composers attach uploads to part 1). Unknown providers are skipped
  *, the engine never blocks what it cannot judge.
  */
+/** Shown wherever a post with a photo or video is aimed at VK. */
+export const VK_NO_MEDIA =
+  'VK does not let apps add photos or videos to community posts. Remove them, or leave VK out of this post.';
+
 export function checkCompatibility(
   channels: CompatChannel[],
   opts: { thread: boolean; parts: CompatPart[]; title?: string },
@@ -279,6 +284,10 @@ export function checkCompatibility(
         level: 'error',
         message: `${cap.label} needs a photo or video.`,
       });
+    }
+
+    if (ch.provider === 'vk' && parts.some((p) => p.kinds.length > 0)) {
+      issues.push({ provider: ch.provider, level: 'error', message: VK_NO_MEDIA });
     }
 
     if (cap.boardRequired && !boardOf(ch.metadata)) {

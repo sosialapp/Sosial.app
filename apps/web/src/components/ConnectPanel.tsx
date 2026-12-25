@@ -12,8 +12,10 @@ import { commentsBlocked } from '@/lib/channelReconnect';
 import DisconnectChannel from './DisconnectChannel';
 import ChannelSwitch from './ChannelSwitch';
 import PinBoardPicker from './PinBoardPicker';
-import LiPagePicker from './LiPagePicker';
+import LiPagePicker, { liPersonName } from './LiPagePicker';
 import TikTokDefaultsPanel from './TikTokDefaults';
+import { TikTokShopRow } from './TikTokShopPicker';
+import { ShopSellerRow } from './TikTokShopSeller';
 import { OAUTH_PROVIDERS, oauthLabel, type OAuthProvider } from '@/lib/oauth';
 import { photoLoginUrl } from '@/lib/ttPhotoLogin';
 import { canConnectProvider, type PlanKey } from '@/lib/billing/plans';
@@ -41,6 +43,7 @@ export interface GmbPickLocation {
 
 export type ProviderId = OAuthProvider | 'bluesky' | 'telegram' | 'discord' | 'wordpress' | 'devto' | 'hashnode' | 'ghost' | 'vk';
 
+// TikTok and TikTok Business are separate tiles here: an instance may have only one of the two apps set up.
 export const ORDER: ProviderId[] = [...OAUTH_PROVIDERS.map((p) => p.id), 'bluesky', 'telegram', 'discord', 'wordpress', 'devto', 'hashnode', 'ghost', 'vk'];
 
 export const MANUAL: Partial<Record<ProviderId, boolean>> = { bluesky: true, mastodon: true, telegram: true, discord: true, wordpress: true, devto: true, hashnode: true, ghost: true, vk: true };
@@ -91,7 +94,6 @@ function StatusMark({ status }: { status: string }) {
 export default function ConnectPanel({
   workspaceId,
   channels,
-  revoked = [],
   fbPick,
   fbOmitted = 0,
   gmbPick,
@@ -113,8 +115,8 @@ export default function ConnectPanel({
   } | null;
   workspaceId: string;
   channels: ConnectedChannel[];
-  /** Revoked rows: hidden as accounts, but they still raise a reconnect
-   *  warning on the provider tile so a dead login is never invisible. */
+  /** Revoked (disconnected) rows. Accepted for compatibility, never shown:
+   *  a disconnected account is not an expired login and gets no warning. */
   revoked?: ConnectedChannel[];
   /** Facebook Pages waiting for a pick (from ?connect=facebook). */
   fbPick: FbPickPage[] | null;
@@ -349,7 +351,8 @@ export default function ConnectPanel({
     if (gmbPick?.length) setOpen('gmb');
   }, [gmbPick]);
 
-  const byProvider = (p: string): ConnectedChannel[] => channels.filter((c) => c.provider === p);
+  const byProvider = (p: string): ConnectedChannel[] =>
+    channels.filter((c) => c.provider === p);
   const matchesQuery = (p: ProviderId): boolean => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
@@ -1067,13 +1070,8 @@ export default function ConnectPanel({
         {visible.map((p) => {
           const list = byProvider(p);
           const hasAny = list.length > 0;
-          const revokedList = revoked.filter((c) => c.provider === p);
-          // Only warn about revoked rows when the provider has no account left
-          // to use. Old revoked duplicates next to a healthy account are
-          // history, not a problem: FB/IG can post fine and still show a !.
-          const needsReconnect = revokedList.length > 0 && !hasAny;
           const hasProblem =
-            needsReconnect || list.some((c) => isDead(c) || commentsBlocked(c.metadata));
+            list.some((c) => isDead(c) || commentsBlocked(c.metadata));
           const expanded = open === p;
           const manual = MANUAL[p] === true;
           const soon = COMING_SOON.includes(p);
@@ -1152,12 +1150,12 @@ export default function ConnectPanel({
                     ) : null}
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-muted">
-                    {needsReconnect && !hasAny ? t('cnSessionExpired') : subtitle(p, list)}
+                    {subtitle(p, list)}
                   </span>
                 </span>
                 {hasAny || manual ? (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] font-bold text-muted">
-                    {hasAny ? t('cnManage') : needsReconnect ? t('cnReconnect') : t('cnConnect')}
+                    {hasAny ? t('cnManage') : t('cnConnect')}
                     <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
                   </span>
                 ) : soon ? (
@@ -1169,7 +1167,7 @@ export default function ConnectPanel({
                   </span>
                 ) : (
                   <span className="flex shrink-0 items-center gap-1 text-[12px] font-bold text-accent-ink" title={t('cnOpensNewTab')}>
-                    {needsReconnect ? t('cnReconnect') : t('cnConnect')}
+                    {t('cnConnect')}
                     <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
                   </span>
                 )}
@@ -1731,11 +1729,9 @@ export default function ConnectPanel({
                     </div>
                   ) : null}
 
-                  {p === 'tiktok' && hasAny
+                  {(p === 'tiktok' || p === 'tiktok_business') && hasAny
                     ? list.map((c) => (
                         <div key={c.id}>
-                          {/* TikTok's Business API refuses photo posts: they go
-                              out with the account's regular TikTok login. */}
                           {c.provider === 'tiktok_business' && c.metadata?.ttPhotoLogin !== true && canManage ? (
                             <p className="mb-1 rounded-xl bg-paper px-3 py-2 text-[11px] leading-relaxed text-muted">
                               {fill(t('cnTtPhotoStep'), { who: accountName(c) })}{' '}
@@ -1744,10 +1740,12 @@ export default function ConnectPanel({
                               </a>
                             </p>
                           ) : null}
+                          <TikTokShopRow channelId={c.id} />
                           <TikTokDefaultsPanel workspaceId={workspaceId} channel={c} canManage={canManage} />
                         </div>
                       ))
                     : null}
+                  {(p === 'tiktok' || p === 'tiktok_business') && hasAny ? <ShopSellerRow workspaceId={workspaceId} /> : null}
 
                   {p === 'linkedin' && hasAny
                     ? list.map((c) => {
@@ -1757,7 +1755,7 @@ export default function ConnectPanel({
                             key={c.id}
                             workspaceId={workspaceId}
                             channelId={c.id}
-                            personName={c.display_name ?? ''}
+                            personName={liPersonName(c.display_name, md)}
                             currentOrgId={typeof md.liOrgId === 'string' ? md.liOrgId : undefined}
                             currentOrgName={typeof md.liOrgName === 'string' ? md.liOrgName : undefined}
                             canManage={canManage}
