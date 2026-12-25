@@ -11,6 +11,7 @@ import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { Chip, MenuRow, Switch, useMenuDismiss } from '@/components/AiPromptBits';
+import { PaidToolNote, useFreePlan } from '@/components/FreePlanLimits';
 import AiUsageMeter, { notifyAiUsed } from '@/components/AiUsageMeter';
 import { addAiHistory, agoLabel, loadAiHistory, removeAiHistory, type AiHistoryEntry } from '@/lib/aiHistory';
 import { VOICE_MAX, VOICE_NAME_MAX, deleteVoice, readVoice, readVoices, saveVoice, syncVoices, writeVoice, type SavedVoice } from '@/lib/aiVoice';
@@ -102,6 +103,8 @@ export default function AiCard({
   const nextId = useRef(1);
 
   const [prompt, setPrompt] = useState('');
+  /** New Free accounts (p324): no AI threads, and one version for all channels. */
+  const free = useFreePlan().active;
   const [menu, setMenu] = useState<Menu | null>(null);
 
   /* ------------------------------ options ------------------------------ */
@@ -294,7 +297,7 @@ export default function AiCard({
       boxRef.current?.focus();
       return;
     }
-    if (anyBusy) return;
+    if (anyBusy || (free && thread)) return;
     if (drafts.some((d) => d.dirty) && !window.confirm(t('aiConfirmOver'))) return;
     const fresh: Draft[] = Array.from({ length: total }, (_, i) => ({
       id: nextId.current++,
@@ -632,7 +635,7 @@ export default function AiCard({
           <button
             type="button"
             onClick={run}
-            disabled={anyBusy}
+            disabled={anyBusy || (free && thread)}
             aria-label={t('aiGenerate')}
             title={`${t('aiEnterHint')} · ${fill(t('aiCreditsN'), { n: credits })}`}
             className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition ${
@@ -650,6 +653,7 @@ export default function AiCard({
         </p>
       ) : null}
       <AiUsageMeter cost={credits} />
+      {free && thread ? <PaidToolNote text="flThread" /> : free && destinations.length > 1 ? <PaidToolNote text="flOne" /> : null}
       {err ? <p className="text-sm font-semibold text-[#9F2F2D] dark:text-[#F2A8A8]">{err}</p> : null}
 
       {/* Empty state: a few prompts to tap. */}

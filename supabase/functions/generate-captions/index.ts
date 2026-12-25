@@ -195,7 +195,7 @@ serve(async (req: Request): Promise<Response> => {
     const plats = activePlatforms(body["platforms"] ?? body["providers"]);
     aiAction = plats.length > 1 ? "adapt" : "post";
   }
-  const ai = await startAiCall(ctx, aiAction, requestId, body["workspace_id"]);
+  const ai = await startAiCall(ctx, aiAction, requestId, body["workspace_id"], true);
   if (!ai.ok) return bad(ai.message, ai.status);
   const fail = async (msg: string): Promise<Response> => {
     await ai.refund();
@@ -277,6 +277,11 @@ serve(async (req: Request): Promise<Response> => {
     platforms = kept.length ? kept : ["x"];
   }
 
+  // Free plan (p324): one caption that fits every chosen channel, written to
+  // the shortest limit among them.
+  const wanted = platforms;
+  if (ai.oneVersion) platforms = ["any"];
+
   const chain = thread && parts > 1;
   const adapt = platforms.length > 1;
 
@@ -356,7 +361,7 @@ serve(async (req: Request): Promise<Response> => {
     }
 
     // Single destination, one variant.
-    const cap = capFor(platforms[0], thread);
+    const cap = ai.oneVersion ? Math.min(...wanted.map((p) => capFor(p, thread))) : capFor(platforms[0], thread);
     const system =
       "You are Sosial's social copywriter. Reply with JSON only, no markdown, " +
       'shape {"posts":["..."],"hashtags":["..."]}. ' +
@@ -378,7 +383,7 @@ serve(async (req: Request): Promise<Response> => {
       .slice(0, chain ? parts : 1);
     if (!posts.some((s) => s.trim())) return fail("AI returned an unusable reply, try again.");
     return Response.json(
-      { variants: [{ platform: platforms[0], posts, hashtags: normHashtags(parsed.hashtags) }], bank: bank.used },
+      { variants: [{ platform: platforms[0], posts, hashtags: normHashtags(parsed.hashtags) }], bank: bank.used, ...(ai.oneVersion ? { one_version: true } : {}) },
       { headers: CORS },
     );
   } catch (e) {

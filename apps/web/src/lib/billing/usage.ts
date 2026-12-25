@@ -43,7 +43,7 @@ export function usageMonth(d = new Date()): string {
 }
 
 /** Target states that still occupy a scheduled slot (sent/skipped are freed). */
-const OCCUPYING_TARGET_STATES = new Set(['pending', 'needs_approval', 'queued', 'publishing', 'failed']);
+const OCCUPYING_TARGET_STATES = new Set(['needs_approval', 'queued', 'publishing']);
 
 export async function getUsage(workspaceId: string, plan: PlanKey): Promise<UsageSnapshot> {
   const month = usageMonth();

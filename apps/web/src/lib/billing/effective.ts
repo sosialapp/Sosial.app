@@ -11,7 +11,7 @@ import { isPlanKey, PLANS, type PlanKey, type PlanLimits } from './plans';
  * (public.workspace_limits / public.owner_limits) is the source of truth; the
  * plan tables here are only the fallback if that RPC is unavailable.
  */
-export interface EffectiveLimits extends Omit<PlanLimits, 'apiKeys'> {
+export interface EffectiveLimits extends Omit<PlanLimits, 'apiKeys' | 'whatsappNumbers'> {
   apiKeys: number | null;
   zapPosts: number | null;
   zapReplies: number | null;

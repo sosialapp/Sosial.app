@@ -1,4 +1,7 @@
 import type { Locale } from './locales';
+import { pricing as id } from './more/id';
+import { pricing as th } from './more/th';
+import { pricing as vi } from './more/vi';
 
 /**
  * Pricing table and plan comparison strings (public /pricing page and the
@@ -73,7 +76,7 @@ const en: Record<string, string> = {
   prFaq5Q: 'What is the Sosial watermark?',
   prFaq5A: 'Free posts carry a small “made with Sosial” badge. On Solo, Team and Business you control it and can turn it off in the studio, it never applies to content you bring in yourself.',
   prFaq6Q: 'Do you charge for team seats on Team or Business?',
-  prFaq6A: 'No. Team and Business are flat prices for the whole workspace, up to 5 members and 3 workspaces on Team, unlimited members and 6 workspaces on Business.',
+  prFaq6A: 'No. Team and Business are flat prices for the whole workspace, up to 5 members and 3 workspaces on Team, unlimited members and 10 workspaces on Business.',
   prFaq7Q: 'How does annual billing work?',
   prFaq7A: 'You pay once a year at the lower annual rate: Solo $12/month, Team $32/month and Business $82/month, instead of $15, $39 and $99. AI credits still reset on the 1st of every month.',
   pcSeeFull: 'See full plan comparison',
@@ -91,6 +94,7 @@ const en: Record<string, string> = {
   pcCatAnalytics: 'Analytics',
   pcCatBrand: 'Brand & security',
   pcFChannels: 'Connected channels',
+  pcFMonthPosts: 'Published posts a month',
   pcFSchedPosts: 'Scheduled posts per channel',
   pcFCalendar: 'Calendar, queue & auto-publishing',
   pcFLibrary: 'Content library',
@@ -115,6 +119,7 @@ const en: Record<string, string> = {
 };
 
 const es: Record<string, string> = {
+  prAutomate: "Automatizar",
   prCompareTitle: '{n} canales, al mes',
   prCompareMonthly: 'facturación mensual',
   prCompareNote: 'El plan publicado más barato con esa cantidad de canales, un usuario. Revisado el {date}.',
@@ -179,7 +184,7 @@ const es: Record<string, string> = {
   prFaq5Q: '¿Qué es la marca de agua de Sosial?',
   prFaq5A: 'Las publicaciones de Free llevan un pequeño sello “hecho con Sosial”. En Solo, Team y Business lo controlas tú y puedes apagarlo en el estudio; nunca afecta al contenido que traigas tú.',
   prFaq6Q: '¿Cobran por puestos en Team o Business?',
-  prFaq6A: 'No. Team y Business son precios fijos para todo el espacio: hasta 5 miembros y 3 espacios en Team, miembros ilimitados y 6 espacios en Business.',
+  prFaq6A: 'No. Team y Business son precios fijos para todo el espacio: hasta 5 miembros y 3 espacios en Team, miembros ilimitados y 10 espacios en Business.',
   prFaq7Q: '¿Cómo funciona el pago anual?',
   prFaq7A: 'Pagas una vez al año con la tarifa anual más baja: Solo 12 $/mes, Team 32 $/mes y Business 82 $/mes, en vez de 15, 39 y 99 $. Los créditos de IA se reinician el día 1 de cada mes.',
   pcSeeFull: 'Ver la comparación completa de planes',
@@ -197,6 +202,7 @@ const es: Record<string, string> = {
   pcCatAnalytics: 'Analíticas',
   pcCatBrand: 'Marca y seguridad',
   pcFChannels: 'Canales conectados',
+  pcFMonthPosts: 'Publicaciones al mes',
   pcFSchedPosts: 'Publicaciones programadas por canal',
   pcFCalendar: 'Calendario, cola y autopublicación',
   pcFLibrary: 'Biblioteca de contenido',
@@ -285,7 +291,7 @@ const fr: Record<string, string> = {
   prFaq5Q: 'Qu’est-ce que le filigrane Sosial ?',
   prFaq5A: 'Les posts Free portent un petit badge « réalisé avec Sosial ». Sur Solo, Team et Business vous le contrôlez et pouvez le désactiver dans le studio ; il ne s’applique jamais à votre propre contenu.',
   prFaq6Q: 'Facturez-vous les sièges sur Team ou Business ?',
-  prFaq6A: 'Non. Team et Business sont des prix fixes pour tout l’espace : jusqu’à 5 membres et 3 espaces sur Team, membres illimités et 6 espaces sur Business.',
+  prFaq6A: 'Non. Team et Business sont des prix fixes pour tout l’espace : jusqu’à 5 membres et 3 espaces sur Team, membres illimités et 10 espaces sur Business.',
   prFaq7Q: 'Comment fonctionne la facturation annuelle ?',
   prFaq7A: 'Vous payez une fois par an au tarif annuel, plus bas : Solo 12 $/mois, Team 32 $/mois et Business 82 $/mois, au lieu de 15, 39 et 99 $. Les crédits IA se réinitialisent toujours le 1er de chaque mois.',
   pcSeeFull: 'Voir la comparaison complète',
@@ -303,6 +309,7 @@ const fr: Record<string, string> = {
   pcCatAnalytics: 'Statistiques',
   pcCatBrand: 'Marque et sécurité',
   pcFChannels: 'Canaux connectés',
+  pcFMonthPosts: 'Publications par mois',
   pcFSchedPosts: 'Publications planifiées par canal',
   pcFCalendar: 'Calendrier, file et autopublication',
   pcFLibrary: 'Bibliothèque de contenu',
@@ -391,7 +398,7 @@ const de: Record<string, string> = {
   prFaq5Q: 'Was ist das Sosial-Wasserzeichen?',
   prFaq5A: 'Free-Posts tragen ein kleines „made with Sosial“-Abzeichen. Bei Solo, Team und Business kontrollierst du es und kannst es im Studio ausschalten; eigene Medien sind nie betroffen.',
   prFaq6Q: 'Berechnet ihr Team-Sitze bei Team oder Business?',
-  prFaq6A: 'Nein. Team und Business sind Festpreise für den ganzen Workspace: bis zu 5 Mitglieder und 3 Workspaces bei Team, unbegrenzte Mitglieder und 6 Workspaces bei Business.',
+  prFaq6A: 'Nein. Team und Business sind Festpreise für den ganzen Workspace: bis zu 5 Mitglieder und 3 Workspaces bei Team, unbegrenzte Mitglieder und 10 Workspaces bei Business.',
   prFaq7Q: 'Wie funktioniert die Jahresabrechnung?',
   prFaq7A: 'Du zahlst einmal im Jahr zum günstigeren Jahrespreis: Solo 12 $/Monat, Team 32 $/Monat und Business 82 $/Monat statt 15, 39 und 99 $. KI-Credits laden weiterhin jeden Monat am 1. neu.',
   pcSeeFull: 'Vollständigen Planvergleich ansehen',
@@ -409,6 +416,7 @@ const de: Record<string, string> = {
   pcCatAnalytics: 'Analysen',
   pcCatBrand: 'Marke & Sicherheit',
   pcFChannels: 'Verbundene Kanäle',
+  pcFMonthPosts: 'Veröffentlichte Posts pro Monat',
   pcFSchedPosts: 'Geplante Posts pro Kanal',
   pcFCalendar: 'Kalender, Queue & Autoposting',
   pcFLibrary: 'Inhaltsbibliothek',
@@ -497,7 +505,7 @@ const ja: Record<string, string> = {
   prFaq5Q: 'Sosial のウォーターマークとは？',
   prFaq5A: 'Free の投稿には小さな「made with Sosial」バッジが付きます。Solo・Team・Business では自分で制御でき、スタジオでオフにできます。自分で取り込んだコンテンツには適用されません。',
   prFaq6Q: 'Team や Business でメンバー数の課金は？',
-  prFaq6A: 'ありません。Team と Business はワークスペース全体の定額制で、Team はメンバー 5 人・ワークスペース 3 つまで、Business はメンバー無制限・6 ワークスペースです。',
+  prFaq6A: 'ありません。Team と Business はワークスペース全体の定額制で、Team はメンバー 5 人・ワークスペース 3 つまで、Business はメンバー無制限・10 ワークスペースです。',
   prFaq7Q: '年払いの仕組みは？',
   pcSeeFull: 'プラン比較をすべて見る',
   pcCompare: 'プラン比較',
@@ -514,6 +522,7 @@ const ja: Record<string, string> = {
   pcCatAnalytics: 'アナリティクス',
   pcCatBrand: 'ブランドとセキュリティ',
   pcFChannels: '接続チャンネル',
+  pcFMonthPosts: '月の公開投稿数',
   pcFSchedPosts: 'チャンネルごとの予約投稿',
   pcFCalendar: 'カレンダー・キュー・自動投稿',
   pcFLibrary: 'コンテンツライブラリ',
@@ -603,7 +612,7 @@ const ko: Record<string, string> = {
   prFaq5Q: 'Sosial 워터마크란?',
   prFaq5A: 'Free 게시물에는 작은 “made with Sosial” 배지가 붙습니다. Solo, Team, Business에서는 직접 제어하고 스튜디오에서 끌 수 있으며, 직접 가져온 콘텐츠에는 적용되지 않습니다.',
   prFaq6Q: 'Team이나 Business에서 좌석 요금을 내나요?',
-  prFaq6A: '아니요. Team과 Business는 워크스페이스 전체 정액제입니다. Team은 최대 5명·3개 워크스페이스, Business는 무제한 인원·6개 워크스페이스입니다.',
+  prFaq6A: '아니요. Team과 Business는 워크스페이스 전체 정액제입니다. Team은 최대 5명·3개 워크스페이스, Business는 무제한 인원·10개 워크스페이스입니다.',
   prFaq7Q: '연간 결제는 어떻게 되나요?',
   pcSeeFull: '전체 플랜 비교 보기',
   pcCompare: '플랜 비교',
@@ -620,6 +629,7 @@ const ko: Record<string, string> = {
   pcCatAnalytics: '분석',
   pcCatBrand: '브랜드 & 보안',
   pcFChannels: '연결된 채널',
+  pcFMonthPosts: '월간 게시물 수',
   pcFSchedPosts: '채널별 예약 게시물',
   pcFCalendar: '캘린더, 대기열, 자동 게시',
   pcFLibrary: '콘텐츠 라이브러리',
@@ -709,7 +719,7 @@ const zh: Record<string, string> = {
   prFaq5Q: '什么是 Sosial 水印？',
   prFaq5A: 'Free 的帖子带一个小的“made with Sosial”徽标。Solo、Team 和 Business 由你控制，可在工作室里关闭；你自己带来的内容不受影响。',
   prFaq6Q: 'Team 或 Business 按席位收费吗？',
-  prFaq6A: '不。Team 和 Business 是整个工作区的固定价格：Team 最多 5 名成员和 3 个工作区，Business 成员不限、6 个工作区。',
+  prFaq6A: '不。Team 和 Business 是整个工作区的固定价格：Team 最多 5 名成员和 3 个工作区，Business 成员不限、10 个工作区。',
   prFaq7Q: '按年计费怎么运作？',
   pcSeeFull: '查看完整计划对比',
   pcCompare: '计划对比',
@@ -726,6 +736,7 @@ const zh: Record<string, string> = {
   pcCatAnalytics: '分析',
   pcCatBrand: '品牌与安全',
   pcFChannels: '已连接渠道',
+  pcFMonthPosts: '每月发布帖子数',
   pcFSchedPosts: '每渠道排期帖子数',
   pcFCalendar: '日历、队列与自动发布',
   pcFLibrary: '内容库',
@@ -817,7 +828,7 @@ const ms: Record<string, string> = {
   prFaq5Q: 'Apakah tera air Sosial?',
   prFaq5A: 'Siaran pelan Percuma membawa lencana kecil “dibuat dengan Sosial”. Pada Solo, Team dan Business anda yang mengawalnya dan boleh mematikannya dalam studio. Ia tidak pernah dikenakan pada kandungan yang anda bawa sendiri.',
   prFaq6Q: 'Adakah anda mengenakan caj bagi setiap ahli pada Team atau Business?',
-  prFaq6A: 'Tidak. Team dan Business ialah harga tetap untuk seluruh ruang kerja: sehingga 5 ahli dan 3 ruang kerja pada Team, ahli tanpa had dan 6 ruang kerja pada Business.',
+  prFaq6A: 'Tidak. Team dan Business ialah harga tetap untuk seluruh ruang kerja: sehingga 5 ahli dan 3 ruang kerja pada Team, ahli tanpa had dan 10 ruang kerja pada Business.',
   prFaq7Q: 'Bagaimana pengebilan tahunan berfungsi?',
   prFaq7A: 'Anda membayar sekali setahun pada kadar tahunan yang lebih rendah: Solo $12/bulan, Team $32/bulan dan Business $82/bulan, berbanding $15, $39 dan $99. Kredit AI tetap ditetapkan semula pada 1 haribulan setiap bulan.',
   pcSeeFull: 'Lihat perbandingan pelan penuh',
@@ -835,6 +846,7 @@ const ms: Record<string, string> = {
   pcCatAnalytics: 'Analitik',
   pcCatBrand: 'Jenama & keselamatan',
   pcFChannels: 'Saluran disambungkan',
+  pcFMonthPosts: 'Siaran diterbitkan sebulan',
   pcFSchedPosts: 'Siaran berjadual bagi setiap saluran',
   pcFCalendar: 'Kalendar, giliran & terbit automatik',
   pcFLibrary: 'Pustaka kandungan',
@@ -858,4 +870,4 @@ const ms: Record<string, string> = {
   pcFoot: 'Keempat-empat pelan termasuk kalendar, giliran dan terbit automatik. Naik taraf apabila anda perlukan lebih.',
 };
 
-export const pricingMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms };
+export const pricingMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };

@@ -1,3 +1,4 @@
+import { AUTO_REPLY_LIMITS } from '../autoReply';
 import { describe, expect, it } from 'vitest';
 import {
   PLANS, PLAN_ORDER, priceFor, monthlyEquivalent, annualSavingsPct,
@@ -54,7 +55,23 @@ describe('canonical pricing', () => {
     expect(PLANS.team.limits.users).toBe(5);
     expect(PLANS.team.limits.workspaces).toBe(3);
     expect(PLANS.business.limits.users).toBeNull();
-    expect(PLANS.business.limits.workspaces).toBe(6);
+    expect(PLANS.business.limits.workspaces).toBe(10);
+  });
+
+  it('gives each plan its WhatsApp numbers (p338)', () => {
+    expect(PLANS.free.limits.whatsappNumbers).toBe(0);
+    expect(PLANS.solo.limits.whatsappNumbers).toBe(1);
+    expect(PLANS.team.limits.whatsappNumbers).toBe(3);
+    expect(PLANS.business.limits.whatsappNumbers).toBe(10);
+  });
+
+  it('says the same auto-reply number on the pricing card as the limit', () => {
+    for (const key of ['solo', 'team', 'business'] as const) {
+      const limit = AUTO_REPLY_LIMITS[key];
+      expect(PLANS[key].automate[0]).toContain(`up to ${limit.dailyReplies.toLocaleString('en-US')} replies a day`);
+      // An hourly cap that can never add up to the daily one makes the daily one a lie.
+      expect(limit.hourlyReplies * 24).toBeGreaterThanOrEqual(limit.dailyReplies);
+    }
   });
 
   it('forces the watermark on free and leaves it user-controlled when paid', () => {
@@ -156,6 +173,7 @@ describe('canonical pricing', () => {
       watermarkRequired: false,
       // Active API keys keep a ceiling even here, so the generator can't be spammed.
       apiKeys: 25,
+      whatsappNumbers: null,
     });
     expect(nextPlan('ultimate')).toBeNull();
   });

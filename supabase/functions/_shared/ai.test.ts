@@ -3,7 +3,7 @@
 // The provider adapters with fetch stubbed: what each provider is sent, and
 // how its reply and its errors come back. No network, no keys.
 import assert from "node:assert/strict";
-import { aiComplete, AiError, type AiTarget, cleanBaseUrl, jsonText, loadWorkspaceAi } from "./ai.ts";
+import { aiComplete, AiError, type AiTarget, cleanBaseUrl, FREE_ADAPT_MESSAGE, FREE_THREAD_MESSAGE, jsonText, loadWorkspaceAi, startAiCall } from "./ai.ts";
 
 type Seen = { url: string; headers: Record<string, string>; body: any };
 
@@ -160,6 +160,56 @@ Deno.test("self-hosted (AI_BYO_ENABLED=1): the workspace key is used, custom URL
     assert.equal(await loadWorkspaceAi("https://db.example", "service", "ws-1"), null);
   } finally {
     Deno.env.delete("AI_BYO_ENABLED");
+    restore();
+  }
+});
+
+/** Supabase answered by path; every request path is recorded in order. */
+function stubGate(limited: boolean | "broken"): string[] {
+  const paths: string[] = [];
+  const json = (v: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(v), { status }));
+  globalThis.fetch = ((url: string) => {
+    const u = String(url);
+    paths.push(u.replace("https://db.test", "").split("?")[0]);
+    if (u.includes("/auth/v1/user")) return json({ id: "u1" });
+    if (u.includes("/rpc/free_rules_apply")) return limited === "broken" ? json({}, 500) : json(limited);
+    if (u.includes("/workspace_ai")) return json([]);
+    if (u.includes("/workspace")) return json([{ workspace_id: "w1", id: "w1", owner_id: "u1", status: "active", role: "owner" }]);
+    return json({ ok: false, reason: "stop here", message: "stop here" });
+  }) as typeof fetch;
+  return paths;
+}
+const gateCtx = { supaUrl: "https://db.test", anonKey: "a", serviceKey: "s", authHeader: "Bearer t", geminiKey: "g" } as unknown as Parameters<typeof startAiCall>[0];
+
+Deno.test("free plan: threads and adapting are refused before any charge", async () => {
+  try {
+    for (const action of ["thread", "adapt"] as const) {
+      const paths = stubGate(true);
+      const r = await startAiCall(gateCtx, action, "r1", "w1");
+      assert.equal(r.ok, false);
+      if (!r.ok) {
+        assert.equal(r.status, 402);
+        assert.equal(r.message, action === "thread" ? FREE_THREAD_MESSAGE : FREE_ADAPT_MESSAGE);
+      }
+      assert.equal(paths.at(-1), "/rest/v1/rpc/free_rules_apply");
+    }
+  } finally {
+    restore();
+  }
+});
+
+Deno.test("free plan: single posts, one-version callers, paid plans and a failed check go on", async () => {
+  Deno.env.set("OPENAI_API_KEY", "test");
+  try {
+    const cases = [["post", true, false], ["adapt", true, true], ["thread", false, false], ["thread", "broken", false]] as const;
+    for (const [action, limited, one] of cases) {
+      const paths = stubGate(limited);
+      const r = await startAiCall(gateCtx, action, "r1", "w1", one);
+      if (!r.ok) assert.ok(r.message !== FREE_THREAD_MESSAGE && r.message !== FREE_ADAPT_MESSAGE);
+      assert.equal(paths.includes("/rest/v1/rpc/free_rules_apply"), action !== "post");
+      assert.equal(paths.at(-1), "/rest/v1/rpc/ai_consume_credits");
+    }
+  } finally {
     restore();
   }
 });

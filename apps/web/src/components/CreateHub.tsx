@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from '@/components/icons';
 import AiCard from '@/components/AiCard';
+import { FreePostsMeter } from '@/components/FreePlanLimits';
 import SafeImg from '@/components/SafeImg';
 import { channelAvatar } from '@/lib/channelAvatar';
 import CreatePost from '@/components/CreatePost';
@@ -286,6 +287,7 @@ function ratioOf(project: StudioProject): number {
  */
 export default function CreateHub({
   channels,
+  postChannels = channels,
   workspaceId,
   userId,
   role,
@@ -294,6 +296,8 @@ export default function CreateHub({
   bankData,
 }: {
   channels: ConnectedChannel[];
+  /** The ones this person may post to; the rest only name posts in the lists. */
+  postChannels?: ConnectedChannel[];
   workspaceId: string;
   userId: string;
   role: WorkspaceInfo['role'];
@@ -952,6 +956,7 @@ export default function CreateHub({
           <p className="eyebrow">{tr('hubEyebrow')}</p>
           <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{tr('cNewPost')}</h1>
           <p className="mt-1 text-sm text-muted">{tr('hubSub')}</p>
+          <FreePostsMeter className="mt-4" refreshKey={initialPosts.length} />
         </>
       )}
 
@@ -988,7 +993,7 @@ export default function CreateHub({
         <div id="post-composer" className="mt-4 scroll-mt-24">
           <CreatePost
             key={`${prefill?.key ?? 'fresh'}-${draftEdit?.key ?? 0}-${pendingFiles ? pendingFiles.length : 0}-${composeAt ?? ''}`}
-            channels={channels}
+            channels={postChannels}
             workspaceId={workspaceId}
             userId={userId}
             role={role}
@@ -1219,7 +1224,7 @@ export default function CreateHub({
 
           <div className="card min-w-0 p-4 sm:p-5 xl:col-span-2" id="ai-card">
             <AiCard
-              providers={channels.filter((c) => c.status === 'connected').map((c) => c.provider)}
+              providers={postChannels.filter((c) => c.status === 'connected').map((c) => c.provider)}
               thread={ideaThread}
               onThreadChange={setIdeaThreadMode}
               parts={ideaParts}

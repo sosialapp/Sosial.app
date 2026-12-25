@@ -7,6 +7,7 @@ import SendIcon from '@/components/SendIcon';
 import { channelAvatar } from '@/lib/channelAvatar';
 import AnalyticsCard from '@/components/LazyAnalyticsCard';
 import ConnectFirst from '@/components/ConnectFirst';
+import { FreePostsMeter } from '@/components/FreePlanLimits';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { trialAvailable } from '@/lib/billing/trial';
 import { FirstRunChecklist, TrialCountdown } from '@/components/DashboardStart';
@@ -116,14 +117,15 @@ export default async function DashboardPage() {
     firstRunOpen && !entitlement.active && ctx.workspace.role === 'owner' ? await trialAvailable(ctx.workspace.id) : false;
   const cfKeys = ['cfEyebrow', 'cfTitle', 'cfReTitle', 'cfSub', 'cfAll', 'cfPaid', 'cfMemberTitle', 'cfMemberSub', 'cfSteps'] as const;
   const cfCopy = Object.fromEntries(cfKeys.map((k) => [k, t(k)])) as Record<(typeof cfKeys)[number], string>;
-  // Dead rows (expired / revoked / error) only matter when that network has
+  // Dead rows (expired / error; revoked means disconnected on purpose) only matter when that network has
   // no working connection left; an old row next to a reconnected account is
   // history, not something to fix.
   const liveProviders = new Set(live.map((c) => c.provider));
   const needReconnect = new Set(
     channels
       .filter(
-        (c) => c.status !== 'connected' && c.status !== 'inactive' && !liveProviders.has(c.provider),
+        (c) =>
+          c.status !== 'connected' && c.status !== 'inactive' && c.status !== 'revoked' && !liveProviders.has(c.provider),
       )
       .map((c) => c.provider),
   ).size;
@@ -315,6 +317,7 @@ export default async function DashboardPage() {
         />
       ) : null}
       <FirstRunChecklist t={t} connected={!noLive} scheduled={scheduledAny} trialEligible={trialEligible} canManage={canManage} />
+      {noLive ? null : <FreePostsMeter className="mt-4" />}
 
       {/* No working account yet: the page has one job, connecting one. Zeros,
           the grade and recent posts only make sense once something can post. */}

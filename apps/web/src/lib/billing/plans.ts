@@ -19,6 +19,8 @@
  *   profile plan sections (admin-gated) may offer it.
  */
 
+import { FREE_POSTS_PER_MONTH } from '@/lib/freePlan';
+
 export type BillingInterval = 'monthly' | 'annual';
 
 export type PlanKey = 'free' | 'solo' | 'team' | 'business' | 'ultimate';
@@ -41,6 +43,9 @@ export interface PlanLimits {
   watermarkRequired: boolean;
   /** API keys a workspace may have active at once (not revoked, not expired) */
   apiKeys: number;
+  /** WhatsApp numbers (p338); each one also uses a channel. null = unlimited.
+   *  Nothing uses this yet. */
+  whatsappNumbers: number | null;
 }
 
 export interface PlanPrice {
@@ -69,12 +74,15 @@ export interface PlanDef {
 
 const MCP_LINE = 'Schedule from Claude, ChatGPT and other AI apps (MCP)';
 const IMPORT_LINE = 'Bulk-import posts from Notion and Google Sheets';
-const PAID_REPLIES = 'Unlimited keyword auto-reply rules, up to 5,000 replies a day, sent in 10 seconds';
+const paidReplies = (perDay: string) => `Unlimited keyword auto-reply rules, up to ${perDay} replies a day, sent in 10 seconds`;
 
 /** 1 GiB in bytes, storage quotas are written in whole GiB. */
 export const GiB = 1024 ** 3;
 
 /** The canonical price book. Prices are explicit, never derived. */
+/** Free's monthly post limit (accounts created since p324; older ones have none). */
+export const FREE_POSTS_POINT = `${FREE_POSTS_PER_MONTH} published posts a month`;
+
 export const PLANS: Record<PlanKey, PlanDef> = {
   free: {
     key: 'free',
@@ -93,9 +101,11 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       storageBytes: 2 * GiB,
       watermarkRequired: true,
       apiKeys: 1,
+      whatsappNumbers: 0,
     },
     points: [
       '3 connected channels',
+      FREE_POSTS_POINT,
       '10 scheduled posts per channel',
       '20 AI credits a month',
       'Calendar, queue and auto-publishing',
@@ -106,7 +116,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
   },
   solo: {
     key: 'solo',
-    automate: [PAID_REPLIES, MCP_LINE, IMPORT_LINE],
+    automate: [paidReplies('1,000'), MCP_LINE, IMPORT_LINE],
     label: 'Solo',
     blurb: 'For creators and individuals.',
     badge: 'For creators & individuals',
@@ -121,10 +131,11 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       storageBytes: 25 * GiB,
       watermarkRequired: false,
       apiKeys: 3,
+      whatsappNumbers: 1,
     },
     points: [
       '6 connected channels',
-      'Unlimited scheduled posts',
+      'Unlimited posts, scheduled or published',
       '500 AI credits a month',
       'Media library and content organization',
       'Analytics with reach, engagement and top posts',
@@ -133,7 +144,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
   },
   team: {
     key: 'team',
-    automate: [PAID_REPLIES, MCP_LINE, IMPORT_LINE],
+    automate: [paidReplies('5,000'), MCP_LINE, IMPORT_LINE],
     label: 'Team',
     blurb: 'For growing teams.',
     badge: 'For growing teams',
@@ -149,6 +160,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       storageBytes: 100 * GiB,
       watermarkRequired: false,
       apiKeys: 10,
+      whatsappNumbers: 3,
     },
     points: [
       '25 connected channels',
@@ -161,7 +173,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
   },
   business: {
     key: 'business',
-    automate: [PAID_REPLIES, MCP_LINE, IMPORT_LINE],
+    automate: [paidReplies('15,000'), MCP_LINE, IMPORT_LINE],
     label: 'Business',
     blurb: 'For agencies and businesses.',
     badge: 'For agencies & businesses',
@@ -172,16 +184,17 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       scheduledPostsPerChannel: null,
       aiCredits: 5000,
       users: null,
-      workspaces: 6,
+      workspaces: 10,
       storageBytes: 500 * GiB,
       watermarkRequired: false,
       apiKeys: 25,
+      whatsappNumbers: 10,
     },
     points: [
       '100 connected channels',
       'Unlimited scheduled posts',
       '5,000 AI credits a month',
-      'Unlimited team members, 6 workspaces',
+      'Unlimited team members, 10 workspaces',
       '25 active API keys',
     ],
   },
@@ -206,6 +219,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       storageBytes: null,
       watermarkRequired: false,
       apiKeys: 25,
+      whatsappNumbers: null,
     },
     points: [
       'Unlimited connected channels',

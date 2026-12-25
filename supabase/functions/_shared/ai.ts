@@ -152,9 +152,31 @@ export type AiStart =
     target: AiTarget;
     userId: string;
     workspaceId: string;
+    /** Free plan (p324): write one version for every channel, do not adapt it per channel. */
+    oneVersion?: boolean;
     /** give the credits back; a no-op for the workspace's own key */
     refund: () => Promise<void>;
   };
+
+export const FREE_THREAD_MESSAGE =
+  "AI threads are on paid plans. Upgrade to write them, or ask for a single post.";
+export const FREE_ADAPT_MESSAGE =
+  "Adapting a post to each channel is on paid plans. Upgrade, or pick one channel at a time.";
+
+/** Do the tighter free plan rules (p324) cover this workspace? Unsure = no. */
+async function freeRulesApply(supaUrl: string, serviceKey: string, workspaceId: string): Promise<boolean> {
+  if (!workspaceId) return false;
+  try {
+    const res = await fetch(`${supaUrl}/rest/v1/rpc/free_rules_apply`, {
+      method: "POST",
+      headers: rest(serviceKey),
+      body: JSON.stringify({ p_workspace_id: workspaceId }),
+    });
+    return res.ok && (await res.json()) === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Pick the model for this call and charge for it when it's on Sosial's key.
@@ -167,6 +189,8 @@ export async function startAiCall(
   action: AiAction,
   requestId: string,
   requestedWorkspace?: unknown,
+  /** The caller can write one version for all channels when adapting is not on the plan. */
+  canWriteOneVersion = false,
 ): Promise<AiStart> {
   const noop = async () => {};
 
@@ -174,8 +198,17 @@ export async function startAiCall(
     const uid = await callerId(ctx);
     if (!uid) return { ok: false, message: "Sign in first.", status: 401 };
     const wid = await resolveWorkspace(ctx.supaUrl, ctx.serviceKey, uid, requestedWorkspace);
+
+    // Threads and per-channel adapting are paid tools. Checked before anything is charged.
+    let oneVersion = false;
+    if ((action === "thread" || action === "adapt") && (await freeRulesApply(ctx.supaUrl, ctx.serviceKey, wid))) {
+      if (action === "thread") return { ok: false, message: FREE_THREAD_MESSAGE, status: 402 };
+      if (!canWriteOneVersion) return { ok: false, message: FREE_ADAPT_MESSAGE, status: 402 };
+      oneVersion = true;
+    }
+
     const own = await loadWorkspaceAi(ctx.supaUrl, ctx.serviceKey, wid);
-    if (own) return { ok: true, target: own, userId: uid, workspaceId: wid, refund: noop };
+    if (own) return { ok: true, target: own, userId: uid, workspaceId: wid, oneVersion, refund: noop };
 
     const platform = platformAi();
     if (!platform) return { ok: false, message: notConfigured(), status: 402 };
@@ -186,6 +219,7 @@ export async function startAiCall(
       target: platform,
       userId: uid,
       workspaceId: wid,
+      oneVersion,
       refund: () => refundAiCredits(ctx, requestId),
     };
   }

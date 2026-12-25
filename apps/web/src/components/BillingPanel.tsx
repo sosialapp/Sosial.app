@@ -5,11 +5,13 @@ import { useState, type ReactNode } from 'react';
 import {
   PAID_PLANS_OPEN, PLANS, PLAN_ORDER, priceFor, priceLabel, formatUsd, monthlyEquivalent,
   annualSavingsPct, type BillingInterval, type PlanKey,
+  FREE_POSTS_POINT,
 } from '@/lib/billing/plans';
 import type { UsageSnapshot } from '@/lib/billing/usage';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
+import { FreePostsMeter, useFreePlan } from '@/components/FreePlanLimits';
 import { channelsLine, creditsLine, perMonth } from '@/components/PricingPlans';
 
 interface EntitlementView {
@@ -58,6 +60,8 @@ export default function BillingPanel({
 }) {
   const router = useRouter();
   const t = useMessages();
+  /** Accounts from before p324 have no monthly post limit: their Free card does not list one. */
+  const newFree = useFreePlan().active;
   const [interval, setInterval] = useState<BillingInterval>(entitlement.billingInterval ?? 'monthly');
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -269,6 +273,7 @@ export default function BillingPanel({
               </div>
             ))}
           </div>
+          <FreePostsMeter className="mt-5" />
           <p className="mt-4 text-xs leading-relaxed text-faint">{t('blUsageNote')}</p>
         </div>
       </section>
@@ -392,7 +397,7 @@ export default function BillingPanel({
 
                 {prevLabel ? <p className="mt-4 mb-0 text-xs text-muted">{fill(t('prEverythingIn'), { plan: prevLabel })}</p> : null}
                 <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
-                  {p.points.map((pt) => (
+                  {p.points.filter((pt) => pt !== FREE_POSTS_POINT || entitlement.plan !== 'free' || newFree).map((pt) => (
                     <li key={pt} className="flex gap-2 text-xs leading-relaxed text-soft">
                       <svg
                         viewBox="0 0 16 16"
