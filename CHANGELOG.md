@@ -5,13 +5,105 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
-## Unreleased
+## v2026.12.25
+
+After updating, run `selfhost/setup.sh`, then `docker compose up -d --build`.
+There are 21 new database migrations and several updated edge functions.
+
+### Please read first
+
+- **Teammates now only see and use the channels they have in Team.** This
+  covers chats, comments, mentions, posting and analytics, in the app, the REST
+  API and MCP. Owners, admins and teammates with all channels keep everything.
+  Check Team > channel access after updating.
+- **Posts by teammates always wait for approval.** The rule now lives in the
+  database, so it also covers the API and MCP. An owner or admin approves them
+  under Approvals. The same goes for API keys made by a teammate.
+- **Reconnect Pinterest.** Sosial now asks for `boards:write`, which Pinterest
+  needs to create a Pin.
+
+### New
+
+- **TikTok Shop.** Connect a creator's TikTok Shop login, pick a product and
+  post a video or photos with the shop link. Connect a seller's shop to see
+  clicks and sales per video in Analytics. Optional, and needs your own TikTok
+  Shop app (see "New settings").
+- **Customer cards in Messages.** Give each person a stage, a follow-up time,
+  an owner and notes. Filter chats by who is waiting for a reply, who is due a
+  follow-up and which are yours. Every self-hosted workspace gets them; with
+  paid plans on, they are part of Ultimate.
+- **Chat with Zap.** Ask Zap about your week, or ask for posts, replies and
+  rules. It answers with cards you approve. Auto-reply rules can also be drawn
+  as a flow.
+- **Video editor in Create.** Trim, split and join clips, change the shape and
+  put text on the video, all in the browser.
+- **More languages.** The app now speaks Indonesian, Thai and Vietnamese, and
+  the Spanish translation is complete. The sign-in page has a language menu.
+- **Link forms:** a response limit, open and close times, and a send button
+  with its own colors and corners.
+- **QR code:** a shape with one corner per link.
+- **First post step.** After connecting the first channel, new workspaces go
+  straight to writing a first post, now also for TikTok and YouTube.
 
 ### Improved
 
-- **New accounts get their profile photo right after connecting.** Before,
-  a missing photo was only fetched when someone opened the Channels page. Run
-  `selfhost/setup.sh`, then `docker compose up -d --build` to update the worker.
+- **New accounts get their profile photo right after connecting.** Before, a
+  missing photo was only fetched when someone opened the Channels page.
+- **Bigger images.** Upload images up to 5 GB. The worker makes a smaller copy
+  for each network that needs one. YouTube videos can be up to 10 GB.
+- **"Delete from the networks too" really deletes there.** Before, the post
+  stayed live. A plain delete now only removes it from Sosial.
+- **No scheduled post stays queued forever.** A check every 5 minutes puts a
+  late post back in the queue, or marks it failed so you can retry it.
+- **Drafts and failed posts no longer use up the scheduled-post limit** (only
+  matters with paid plans on).
+- **Auto-replies:** the per-person cooldown counts per rule, and Instagram
+  comments are checked every 5 minutes when a rule covers the account.
+- **Telegram:** GIFs move, and deleting an album removes all of it.
+- **LinkedIn** channels that post as a Company Page show the Page's name.
+- **Facebook connect** finds Pages that Meta's list leaves out.
+- **X and YouTube** logins survive short hiccups on their side.
+- Disconnected accounts no longer show an "expired login" warning.
+- Facebook and Instagram calls use Graph API v27.0.
+
+### REST API and MCP
+
+- `POST /api/v1/media` with `{"contentType","bytes"}` returns an upload link
+  for big files (images up to 50 MB, videos up to 10 GB). Finish with
+  `POST /api/v1/media/{id}/complete`.
+- New MCP tool `upload_media`: a link, a small file inline, or an upload link.
+- Channels list `photos_ready` for TikTok Business accounts: photo posts need
+  the account's second TikTok login, videos do not.
+- API keys follow the channels and role of the person who made them.
+
+### Security
+
+- Media links given to the API are looked up first, and refused when they
+  point at a private or local address.
+- Next.js, sharp and other packages updated.
+
+### Fixed
+
+- VK takes text and links only. Posts with photos are refused right away
+  instead of failing when they publish.
+
+### Database
+
+- p306, p308, p317 to p319, p321, p324, p325, p327, p330 to p333, p337 to p339
+  and p341 to p345. Numbers that are missing belong to the hosted service.
+- p324 adds an optional tighter Free plan (a monthly post limit, 7-day
+  analytics). It is **off** unless you switch it on; the file says how.
+- p338 changes the paid plan limits: auto-replies a day (Solo 1,000, Business
+  15,000) and Business workspaces (10). Self-hosted mode stays unlimited.
+
+### New settings
+
+All optional, in `selfhost/.env`:
+
+- `TIKTOK_SHOP_APP_KEY`, `TIKTOK_SHOP_APP_SECRET`: your TikTok Shop app.
+- `TIKTOK_SHOP_SERVICE_ID`: only to connect a seller's shop.
+- `TIKTOK_SHOP_OPEN` (default 1) and `TIKTOK_SHOP_TESTERS`: set the first to 0
+  to show TikTok Shop only to the listed emails.
 
 ## v2026.12.21.1
 
