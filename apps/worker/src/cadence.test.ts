@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAY, HOUR, MINUTE, statsDue, statsEvery, threadNeedsRead, type ThreadState } from './cadence';
+import { DAY, HOUR, MINUTE, recheckDue, statsDue, statsEvery, threadNeedsRead, type ThreadState } from './cadence';
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -105,5 +105,33 @@ describe('threadNeedsRead', () => {
     const unseen = { ...base, count: null, storedCount: 2, postedAt: ago(10 * DAY) };
     expect(threadNeedsRead({ ...unseen, syncedAt: ago(2 * HOUR) }, NOW)).toBe(false);
     expect(threadNeedsRead({ ...unseen, syncedAt: ago(DAY) }, NOW)).toBe(true);
+  });
+});
+
+describe('recheckDue', () => {
+  const post = (id: string, age: number, read: number | null) => ({ id, postedAt: ago(age), syncedAt: read === null ? null : ago(read) });
+
+  it('takes the 3 newest posts, whatever order they arrive in', () => {
+    const posts = [post('d', 4 * HOUR, null), post('a', HOUR, null), post('c', 3 * HOUR, null), post('b', 2 * HOUR, null)];
+    expect(recheckDue(posts, NOW)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('waits 15 minutes between reads and never swaps in a fourth post', () => {
+    const posts = [post('a', HOUR, 5 * MINUTE), post('b', 2 * HOUR, 10 * MINUTE), post('c', 3 * HOUR, 15 * MINUTE), post('d', 4 * HOUR, null)];
+    expect(recheckDue(posts, NOW)).toEqual(['c']);
+  });
+
+  it('leaves posts of 2 days and older, and undated ones, alone', () => {
+    expect(recheckDue([post('old', 2 * DAY, null), { id: 'x', postedAt: null, syncedAt: null }], NOW)).toEqual([]);
+  });
+
+  it('stays within 288 reads a day for one account', () => {
+    const last = new Map<string, string>();
+    let reads = 0;
+    for (let t = NOW; t < NOW + DAY; t += 5 * MINUTE) {
+      const posts = ['a', 'b', 'c', 'd'].map((id) => ({ id, postedAt: ago(0), syncedAt: last.get(id) ?? null }));
+      for (const id of recheckDue(posts, t)) { last.set(id, new Date(t).toISOString()); reads++; }
+    }
+    expect(reads).toBe(288);
   });
 });

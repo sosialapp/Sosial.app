@@ -91,8 +91,10 @@ const COMMENT_PROVIDERS = new Set([
 ]);
 
 /** DM sends exist on these providers (Threads/YouTube have no DM surface). */
+// No 'tiktok_business' until TikTok approves messaging access: no DM reaches us,
+// so a rule for them would never run. Add it here (web, app, worker) once it does.
 const MESSAGE_PROVIDERS = new Set([
-  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk', 'tiktok_business',
+  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk',
 ]);
 
 /**
@@ -131,7 +133,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   wordpress: 'WordPress',
   hashnode: 'Hashnode',
   gmb: 'Google Business',
-  tiktok_business: 'TikTok Business',
+  tiktok_business: 'TikTok',
 };
 
 /* ------------------------------ pure matcher ------------------------------ */
@@ -366,6 +368,15 @@ async function loadRules(workspaceId: string, scope: 'comments' | 'messages'): P
   return Array.isArray(rows) ? rows : [];
 }
 
+/** Does a live comment rule cover this channel? Mirrors the sync cron (p325). */
+export async function hasCommentRule(workspaceId: string, channelId: string): Promise<boolean> {
+  const rules = await rest<{ id: string }[]>(
+    `/rest/v1/auto_reply_rules?workspace_id=eq.${q(workspaceId)}&enabled=eq.true&scope=in.(comments,both)` +
+      `&or=(channel_id.is.null,channel_id.eq.${q(channelId)})&select=id&limit=1`,
+  );
+  return !!rules?.length && !(await loadSettings(workspaceId)).paused;
+}
+
 async function loadRule(ruleId: string): Promise<AutoReplyRule | null> {
   const rows = await rest<AutoReplyRule[]>(
     `/rest/v1/auto_reply_rules?id=eq.${q(ruleId)}&select=*`,
@@ -397,13 +408,15 @@ async function finish(eventId: string, status: EventRow['status'], reason: strin
 }
 
 /** Up to `cap` matching event ids. The event being evaluated is excluded. */
-async function eventCount(eventId: string, filters: string, cap: number): Promise<number> {
-  const limit = Math.max(1, Math.min(cap, 1000));
+/** `cap` when that many matching replies exist, else 0. Asks for the cap-th row
+ *  only: the API returns 1,000 rows at most, so counting rows never got further. */
+export async function eventCount(eventId: string, filters: string, cap: number): Promise<number> {
+  const nth = Math.max(1, cap);
   const rows = await rest<{ id: string }[]>(
     `/rest/v1/auto_reply_events?${filters}` +
-      `&id=neq.${q(eventId)}&status=in.(queued,sent)&select=id&limit=${limit}`,
+      `&id=neq.${q(eventId)}&status=in.(queued,sent)&select=id&offset=${nth - 1}&limit=1`,
   );
-  return rows?.length ?? 0;
+  return rows?.length ? nth : 0;
 }
 
 /* -------------------------------- guardrails ------------------------------- */
@@ -445,8 +458,9 @@ export function looksLikeOurReply(text: string, templates: string[]): boolean {
  *
  * - free:     first FREE_RULE_LIMIT rules, at least 30 seconds before a reply,
  *             100 replies a day and 60 an hour for the whole team;
- * - paid:     (solo, team, business) every rule, at least 10 seconds,
- *             5,000 a day and 500 an hour for the whole team;
+ * - solo:     every rule, at least 10 seconds, 1,000 a day and 500 an hour;
+ * - team:     the same, 5,000 a day and 500 an hour for the whole team;
+ * - business: the same, 15,000 a day and 1,500 an hour for the whole team;
  * - ultimate: every rule, at least 10 seconds, no team-wide caps.
  *
  * The 10 second floor applies to every plan: an instant reply looks like a
@@ -457,7 +471,7 @@ export const MIN_DELAY_SECONDS = 10;
 export const FREE_MIN_DELAY_SECONDS = 30;
 export const FREE_RULE_LIMIT = 2;
 
-export type ReplyTier = 'free' | 'paid' | 'ultimate';
+export type ReplyTier = 'free' | 'solo' | 'team' | 'business' | 'ultimate';
 
 export interface TierLimits {
   minDelaySeconds: number;
@@ -469,7 +483,9 @@ export interface TierLimits {
 
 export const TIER_LIMITS: Record<ReplyTier, TierLimits> = {
   free: { minDelaySeconds: FREE_MIN_DELAY_SECONDS, dailyCap: 100, hourlyCap: 60 },
-  paid: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: 5000, hourlyCap: 500 },
+  solo: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: 1000, hourlyCap: 500 },
+  team: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: 5000, hourlyCap: 500 },
+  business: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: 15000, hourlyCap: 1500 },
   ultimate: { minDelaySeconds: MIN_DELAY_SECONDS, dailyCap: null, hourlyCap: null },
 };
 
@@ -510,8 +526,9 @@ export function isFreePlan(plan: string | null | undefined): boolean {
 }
 
 export function replyTier(plan: string | null | undefined): ReplyTier {
-  if (isFreePlan(plan)) return 'free';
-  return plan === 'ultimate' ? 'ultimate' : 'paid';
+  if (!plan) return 'free';
+  // An unknown plan name gets the smallest paid limits.
+  return Object.prototype.hasOwnProperty.call(TIER_LIMITS, plan) ? (plan as ReplyTier) : 'solo';
 }
 
 /** Rules a workspace may use: all of them on paid, the top few on free. */
@@ -741,8 +758,8 @@ async function forbiddenReason(
         return `Daily limit reached (${limits.dailyCap} auto-replies a day).`;
       }
       return tier === 'free'
-        ? `Free plan limit reached (${limits.dailyCap} auto-replies a day). Upgrade for up to ${TIER_LIMITS.paid.dailyCap} a day.`
-        : `Daily plan limit reached (${limits.dailyCap} auto-replies a day). Ultimate has no daily limit.`;
+        ? `Free plan limit reached (${limits.dailyCap} auto-replies a day). Upgrade for ${TIER_LIMITS.solo.dailyCap} a day or more.`
+        : `Daily plan limit reached (${limits.dailyCap} auto-replies a day).${tier === 'business' ? '' : ' A bigger plan allows more.'}`;
     }
   }
 
@@ -766,14 +783,15 @@ async function forbiddenReason(
     if (hourly >= limits.hourlyCap) return `Team limit reached (${limits.hourlyCap} auto-replies an hour).`;
   }
 
+  // Counted per rule: a reply about the price must not mute the opening hours.
   if (rule.cooldown_minutes > 0) {
     const recent = await eventCount(
       eventId,
-      `workspace_id=eq.${q(target.workspaceId)}&author_key=eq.${q(target.authorKey)}` +
+      `workspace_id=eq.${q(target.workspaceId)}&rule_id=eq.${q(rule.id)}&author_key=eq.${q(target.authorKey)}` +
         `&created_at=gte.${q(isoSince(rule.cooldown_minutes))}`,
       1,
     );
-    if (recent >= 1) return `Cooldown active for this person (${rule.cooldown_minutes} min).`;
+    if (recent >= 1) return `This person already got this rule’s reply (cooldown ${rule.cooldown_minutes} min).`;
   }
 
   return null;

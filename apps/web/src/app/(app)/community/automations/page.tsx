@@ -79,7 +79,7 @@ export default async function AutomationsPage() {
       .select(AI_SETTINGS_COLUMNS)
       .eq('workspace_id', ctx.workspace.id)
       .maybeSingle(),
-    loadAiDrafts(sb, ctx.workspace.id),
+    loadAiDrafts(sb, ctx.workspace.id, ctx.user.id),
     hasOwnAiKey(ctx.workspace.id),
   ]);
 
@@ -124,9 +124,9 @@ type ServerClient = Awaited<ReturnType<typeof createClient>>;
  * Drafts through the service role (which also closes drafts answered
  * elsewhere); members can still read them under RLS if that is unavailable.
  */
-async function loadAiDrafts(sb: ServerClient, workspaceId: string): Promise<AiReplyDraft[]> {
+async function loadAiDrafts(sb: ServerClient, workspaceId: string, userId: string): Promise<AiReplyDraft[]> {
   try {
-    return await listDrafts(workspaceId);
+    return await listDrafts(workspaceId, userId);
   } catch {
     const { data } = await sb
       .from('ai_reply_drafts')

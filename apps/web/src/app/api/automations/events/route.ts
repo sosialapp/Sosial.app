@@ -1,9 +1,10 @@
-import { supabaseAdmin } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
 import { requireAutomationMember } from '@/lib/automations';
 
 export const dynamic = 'force-dynamic';
 
-/** Recent auto-reply activity, newest first, for the debug log. */
+/** Recent auto-reply activity, newest first, for the debug log. Read as the
+ *  signed-in person, so the database keeps it to their channels (p339). */
 export async function GET(req: Request) {
   const caller = await requireAutomationMember();
   if ('error' in caller) return caller.error;
@@ -13,8 +14,8 @@ export async function GET(req: Request) {
   const requested = Number(url.searchParams.get('limit') ?? 100);
   const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, Math.round(requested))) : 100;
 
-  const admin = supabaseAdmin();
-  const { data, error } = await admin
+  const sb = await createClient();
+  const { data, error } = await sb
     .from('auto_reply_events')
     .select(
       'id,workspace_id,rule_id,channel_id,target_kind,target_id,conversation_id,' +

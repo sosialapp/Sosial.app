@@ -292,13 +292,15 @@ export default function AutomationsManager({
       setDraft(toDraft(saved));
       setDirty(false);
       setSheetOpen(false);
-      setNotice(creating ? t('noticeCreated') : t('noticeSaved'));
+      const testing = saved.dry_run || settings.dry_run;
+      const live = saved.enabled && !settings.paused;
+      setNotice(t(!creating ? 'noticeSaved' : testing ? 'noticeCreated' : live ? 'noticeCreatedLive' : 'noticeSaved'));
     } catch {
       setErr(t('errServer'));
     } finally {
       setBusy(false);
     }
-  }, [draft, selected, t, minDelay, scopeChannels]);
+  }, [draft, selected, t, minDelay, scopeChannels, settings]);
 
   const toggle = async (rule: AutoReplyRule, key: 'enabled' | 'dry_run') => {
     setBusy(true);
@@ -691,10 +693,13 @@ export default function AutomationsManager({
                   </label>
                   <div className="mt-4 divide-y divide-line-soft rounded-2xl border border-line-soft">
                     <ToggleRow block label={t('firstOnly')} on={draft.first_reply_only} disabled={!canEdit} onToggle={() => patch('first_reply_only', !draft.first_reply_only)} />
-                    <ToggleRow block label={t('dryRunRule')} on={draft.dry_run} disabled={!canEdit} onToggle={() => patch('dry_run', !draft.dry_run)} />
                   </div>
                 </div>
               </details>
+              {/* Outside the folded limits: a rule left in test mode sends nothing. */}
+              <div className="rounded-2xl border border-line-soft">
+                <ToggleRow block label={t('dryRunRule')} on={draft.dry_run} disabled={!canEdit} onToggle={() => patch('dry_run', !draft.dry_run)} />
+              </div>
               <p className="text-[11px] leading-relaxed text-muted">{t('sendNote')}</p>
               </div>
               <aside className="min-w-0 border-t border-line-soft p-5 lg:border-t-0 lg:border-l">
@@ -828,7 +833,7 @@ export default function AutomationsManager({
               rules: FREE_AUTO_REPLY.rules,
               day: dailyReplies === null ? 'unlimited' : dailyReplies.toLocaleString(),
               min: FREE_AUTO_REPLY.minDelaySeconds / 60,
-              paidDay: AUTO_REPLY_LIMITS.paid.dailyReplies.toLocaleString(),
+              paidDay: AUTO_REPLY_LIMITS.solo.dailyReplies.toLocaleString(),
             })}{' '}
             <Link href="/billing" className="font-bold underline">{t('seePlans')}</Link>
           </p>
@@ -883,6 +888,9 @@ export default function AutomationsManager({
                           )}
                           <span className="truncate">{rule.name}</span>
                         </button>
+                        {rule.dry_run || settings.dry_run ? (
+                          <Badge variant="accent" className="mt-1 ml-[22px]">{t('testModeOn')}</Badge>
+                        ) : null}
                         {/* Narrow screens drop the middle columns; their facts move under the name. */}
                         <span className="mt-1 block truncate pl-[22px] text-[11px] text-muted md:hidden">
                           {rule.keywords.slice(0, 3).join(' · ')}

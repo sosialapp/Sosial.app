@@ -125,6 +125,8 @@ describe('provider support', () => {
     expect(providerCanReply('comment', 'linkedin')).toBe(true);
     expect(providerCanReply('message', 'linkedin')).toBe(false);
     expect(providerCanReply('comment', 'tiktok')).toBe(false);
+    expect(providerCanReply('comment', 'tiktok_business')).toBe(true);
+    expect(providerCanReply('message', 'tiktok_business')).toBe(false);
     expect(providerCanReply('message', 'instagram')).toBe(true);
     expect(providerCanReply('message', 'youtube')).toBe(false);
   });
@@ -207,12 +209,20 @@ describe('guardrails: loop guard and hourly cap', () => {
   it('has team-wide caps per plan, none on ultimate', async () => {
     const { TIER_LIMITS, replyTier } = await import('./autoReply.js');
     expect(TIER_LIMITS.free.dailyCap).toBe(100);
-    expect(TIER_LIMITS.paid.dailyCap).toBe(5000);
+    expect(TIER_LIMITS.solo.dailyCap).toBe(1000);
+    expect(TIER_LIMITS.team.dailyCap).toBe(5000);
+    expect(TIER_LIMITS.business.dailyCap).toBe(15000);
+    // The hourly cap must leave room for the daily one.
+    for (const t of ['solo', 'team', 'business'] as const) {
+      expect(TIER_LIMITS[t].hourlyCap! * 24).toBeGreaterThanOrEqual(TIER_LIMITS[t].dailyCap!);
+    }
     expect(TIER_LIMITS.ultimate.dailyCap).toBeNull();
     expect(TIER_LIMITS.ultimate.hourlyCap).toBeNull();
     expect(replyTier(null)).toBe('free');
-    expect(replyTier('solo')).toBe('paid');
-    expect(replyTier('business')).toBe('paid');
+    expect(replyTier('free')).toBe('free');
+    expect(replyTier('solo')).toBe('solo');
+    expect(replyTier('business')).toBe('business');
+    expect(replyTier('something-new')).toBe('solo');
     expect(replyTier('ultimate')).toBe('ultimate');
   });
 
@@ -232,7 +242,7 @@ describe('guardrails: loop guard and hourly cap', () => {
     });
     expect(replyTeamCaps('business', { autoReplyDailyCap: 12000 })).toEqual({
       dailyCap: 12000,
-      hourlyCap: TIER_LIMITS.paid.hourlyCap,
+      hourlyCap: TIER_LIMITS.business.hourlyCap,
     });
   });
 });

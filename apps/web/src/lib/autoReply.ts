@@ -92,8 +92,10 @@ const COMMENT_PROVIDERS = new Set([
   // p293: TikTok API for Business Accounts comments.
   'tiktok_business',
 ]);
+// No 'tiktok_business' until TikTok approves messaging access: no DM reaches us,
+// so a rule for them would never run. Add it here (web, app, worker) once it does.
 const MESSAGE_PROVIDERS = new Set([
-  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk', 'tiktok_business',
+  'facebook', 'instagram', 'mastodon', 'bluesky', 'telegram', 'vk',
 ]);
 // X replies and DMs only with the X inbox switch on (self-hosted; lib/xInbox.ts).
 if (X_INBOX) { COMMENT_PROVIDERS.add('x'); MESSAGE_PROVIDERS.add('x'); }
@@ -129,7 +131,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   wordpress: 'WordPress',
   hashnode: 'Hashnode',
   gmb: 'Google Business',
-  tiktok_business: 'TikTok Business',
+  tiktok_business: 'TikTok',
 };
 
 export const MATCH_MODES: { value: MatchMode; label: string; hint: string }[] = [
@@ -328,13 +330,13 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
     .filter((r, i, all) => r && r !== reply_text && all.indexOf(r) === i)
     .slice(0, MAX_EXTRA_RESPONSES);
   if (reply_variants.some((r) => r.length > 5000)) return { ok: false, error: "Replies are limited to 5,000 characters." };
-  const delay_seconds = int(input.delay_seconds, 60, AUTO_REPLY_LIMITS.paid.minDelaySeconds, 3600);
+  const delay_seconds = int(input.delay_seconds, 60, AUTO_REPLY_LIMITS.solo.minDelaySeconds, 3600);
   const dm_delay_seconds =
     comment_action === 'both'
       ? null
       : input.dm_delay_seconds == null || input.dm_delay_seconds === ''
         ? null
-        : int(input.dm_delay_seconds, delay_seconds, AUTO_REPLY_LIMITS.paid.minDelaySeconds, 3600);
+        : int(input.dm_delay_seconds, delay_seconds, AUTO_REPLY_LIMITS.solo.minDelaySeconds, 3600);
 
   return {
     ok: true,
@@ -372,15 +374,18 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
  */
 export const AUTO_REPLY_LIMITS = {
   free: { rules: 2, dailyReplies: 100, hourlyReplies: 60, minDelaySeconds: 30 },
-  paid: { rules: null, dailyReplies: 5000, hourlyReplies: 500, minDelaySeconds: 10 },
+  solo: { rules: null, dailyReplies: 1000, hourlyReplies: 500, minDelaySeconds: 10 },
+  team: { rules: null, dailyReplies: 5000, hourlyReplies: 500, minDelaySeconds: 10 },
+  business: { rules: null, dailyReplies: 15000, hourlyReplies: 1500, minDelaySeconds: 10 },
   ultimate: { rules: null, dailyReplies: null, hourlyReplies: null, minDelaySeconds: 10 },
 } as const;
 
 export type AutoReplyTier = keyof typeof AUTO_REPLY_LIMITS;
 
 export function autoReplyTier(plan: string | null | undefined): AutoReplyTier {
-  if (!plan || plan === 'free') return 'free';
-  return plan === 'ultimate' ? 'ultimate' : 'paid';
+  if (!plan) return 'free';
+  // An unknown plan name gets the smallest paid limits.
+  return Object.prototype.hasOwnProperty.call(AUTO_REPLY_LIMITS, plan) ? (plan as AutoReplyTier) : 'solo';
 }
 
 /** p262: responses a rule may rotate besides reply_text (5 in all). */

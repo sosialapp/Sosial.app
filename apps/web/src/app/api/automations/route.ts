@@ -100,7 +100,7 @@ export async function GET() {
   });
 }
 
-/** Create a rule. New rules start as a dry run so nothing fires by surprise. */
+/** Create a rule. It is a dry run unless the caller says otherwise, so nothing fires by surprise. */
 export async function POST(req: Request) {
   const caller = await requireAutomationAdmin();
   if ('error' in caller) return caller.error;
@@ -135,8 +135,8 @@ export async function POST(req: Request) {
     .from('auto_reply_rules')
     .insert({
       ...parsed.value,
-      // New rules are log-only until the user explicitly flips them live.
-      dry_run: true,
+      // Log-only unless the form was saved with the dry run switched off.
+      dry_run: input.dry_run !== false,
       workspace_id: ctx.workspace.id,
       created_by: ctx.user.id,
     })

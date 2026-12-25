@@ -11,7 +11,7 @@
  * the inserted rows), plain-language errors for the UI.
  */
 import type { Job } from './db';
-import { rest, readSecret, deferJob } from './db';
+import { rest, readSecret, deferJob, callRpc } from './db';
 import { restPatch } from './rest';
 import { adapterFor } from './adapters';
 import { MissingScope, SetupNeeded } from './adapters/http';
@@ -27,10 +27,10 @@ import { ensureToken as ensureGmbToken } from './gmb';
 import { ensureToken as ensureTikTokBusinessToken } from './tiktokBusiness';
 import { debug, info, warn } from './logger';
 import { reconnectMessage } from './channelAuth';
-import { autoDmAllowed, autoReplySendAllowed, isGenericAuthorName } from './autoReply';
+import { autoDmAllowed, autoReplySendAllowed, hasCommentRule, isGenericAuthorName } from './autoReply';
 import { aiAutoSendAllowed } from './aiReply';
 import { zapSendAllowed } from './zap';
-import { threadNeedsRead } from './cadence';
+import { recheckDue, threadNeedsRead } from './cadence';
 import { budgetSpent, inBackoff } from './usage';
 import { xInboxEnabled } from './xInbox';
 
@@ -838,12 +838,18 @@ export async function handleSyncComments(job: Job): Promise<void> {
       warn(`sync_comments channel ${channelId}: own posts unavailable (${String(e?.message ?? e).slice(0, 120)})`);
     }
   }
-  if (!remoteIds.size) { debug(`sync_comments channel ${channelId}: no posts`); return; }
+  // Instagram's count can trail a new comment, so an account with an
+  // auto-reply rule also has its newest posts read when the count sits still.
+  const recheckable = c.provider === 'instagram' && fromPlatform.size > 0
+    && (await hasCommentRule(c.workspace_id, c.id).catch(() => false))
+    ? [...fromPlatform.keys()].filter((id) => !deletedRemoteIds.has(id))
+    : [];
+  if (!remoteIds.size && !recheckable.length) { debug(`sync_comments channel ${channelId}: no posts`); return; }
 
   // Read only threads that can have changed: the count moved, or (where the
   // count can't tell) the post is due by age. Every sweep used to read every
   // thread, which used up Instagram's hourly calls and YouTube's daily quota.
-  const stored = await threadRows(c.id, [...remoteIds]);
+  const stored = await threadRows(c.id, [...new Set([...remoteIds, ...recheckable])]);
   const covers = COUNT_COVERS_REPLIES.has(c.provider);
   const onDemand = job.payload?.on_demand === true;
   const due = [...remoteIds].filter((id) => {
@@ -857,6 +863,14 @@ export async function handleSyncComments(job: Job): Promise<void> {
       onDemand,
     });
   });
+  const rechecks = new Set(
+    recheckDue(recheckable.map((id) => ({
+      id,
+      postedAt: postedAt.get(id),
+      syncedAt: stored.get(id)?.comments_synced_at,
+    }))).filter((id) => !due.includes(id)),
+  );
+  due.push(...rechecks);
   debug(`sync_comments channel ${channelId}: ${remoteIds.size} threads, ${due.length} to read${onDemand ? ' (refresh)' : ''}`);
   if (!due.length) return;
 
@@ -885,7 +899,8 @@ export async function handleSyncComments(job: Job): Promise<void> {
     try {
       let page = await adapter.listComments(account, remoteId, null);
       flat = page.items;
-      if (page.cursor) { // one extra page — existing threads don't grow that fast
+      // A recheck is one call: the first page only.
+      if (page.cursor && !rechecks.has(remoteId)) { // one extra page — existing threads don't grow that fast
         const more = await adapter.listComments(account, remoteId, page.cursor);
         flat = flat.concat(more.items);
       }
@@ -1221,8 +1236,13 @@ export async function handleSendPrivateReply(job: Job): Promise<void> {
     }, { text });
   } catch (e: any) {
     const msg = String(e?.message ?? e).slice(0, 500);
-    await restPatch('comments', commentId, { private_reply_error: msg });
-    if (transientSendError(msg)) throw e;
+    // A try that will be repeated is still "sending": saying "failed" now would
+    // invite a second message.
+    const retry = transientSendError(msg);
+    if (!retry || job.attempts >= job.max_attempts) {
+      await restPatch('comments', commentId, { private_reply_error: msg });
+    }
+    if (retry) throw e;
     warn(`send_private_reply ${commentId}: ${msg}`);
     return;
   }
