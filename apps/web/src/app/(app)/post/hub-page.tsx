@@ -63,13 +63,17 @@ export default async function HubPage({ tab, searchTab }: { tab: Tab; searchTab?
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
   const sb = await createClient();
-  const [channels, posts, bankData] = await Promise.all([
+  const [channels, allowed, posts, bankData] = await Promise.all([
     fetchLiveChannels(sb, ctx.workspace.id),
+    ctx.workspace.role === 'member' ? sb.rpc('my_channel_ids') : null,
     // Unsigned: the list signs only the page on screen, the composer signs a
     // post when it is opened for editing.
     fetchPosts(sb, ctx.workspace.id, { sign: false }),
     initialTab === 'bank' ? loadBank(sb, ctx.workspace.id) : Promise.resolve(undefined),
   ]);
+  // Create offers only the channels this person has in Team (p342). The post
+  // lists keep every channel, for names and photos.
+  const usable = !allowed || allowed.error ? null : new Set((allowed.data ?? []) as string[]);
   return (
     <Suspense
       fallback={
@@ -81,6 +85,7 @@ export default async function HubPage({ tab, searchTab }: { tab: Tab; searchTab?
     >
       <CreateHub
         channels={channels}
+        postChannels={usable ? channels.filter((c) => usable.has(c.id)) : channels}
         workspaceId={ctx.workspace.id}
         userId={ctx.user.id}
         role={ctx.workspace.role}

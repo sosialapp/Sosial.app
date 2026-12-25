@@ -14,7 +14,9 @@ import dynamic from 'next/dynamic';
 import MediaSourcesDialog from '@/components/MediaSourcesDialog';
 import PinBoardPicker from '@/components/PinBoardPicker';
 import { missingPhotoLogin, photoLoginUrl } from '@/lib/ttPhotoLogin';
+import { isTikTokProvider, tiktokChoiceProblem, tiktokTargetOptions } from '@/lib/ttChoice';
 import TikTokOptions, { EMPTY_TIKTOK_CHOICE, OptRow, type TikTokChoice } from '@/components/TikTokOptions';
+import type { VideoEdit } from '@/lib/videoEdit';
 import CoverOptions, { coverTargetOptions, type WebCovers } from '@/components/CoverOptions';
 import { GitBranch, Plus, WandSparkles } from '@/components/icons';
 import DateTimePicker from '@/components/DateTimePicker';
@@ -24,6 +26,7 @@ import TagPeople from '@/components/TagPeople';
 /** The blog article editor (TipTap + ProseMirror + the recharts chart node,
  *  roughly 250 KB gzipped) only renders for blog channels, so it loads on
  *  first use instead of with every composer, /post tab and /composer visit. */
+const VideoEditor = dynamic(() => import('@/components/VideoEditor'), { ssr: false });
 const ArticleEditor = dynamic(() => import('@/components/ArticleEditor'), {
   loading: () => <div className="h-[260px] animate-pulse rounded-2xl border border-line bg-paper-dim" aria-hidden="true" />,
 });
@@ -42,7 +45,8 @@ import { validateUpload, targetWarnings } from '@/lib/mediaLimits';
 import { minQueueTime, queueTooSoon } from '@/lib/queue';
 import { createClient } from '@/lib/supabase/client';
 import type { ConnectedChannel, WorkspaceInfo } from '@/lib/types';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
+import { videoEditorMessages } from '@/lib/i18n/videoEditor';
 import { fill } from '@/lib/i18n/locales';
 
 /** Native reply-chains exist on these four channels only, same as the app. */
@@ -115,6 +119,8 @@ function RailDesignTile({
 import PostPreview from '@/components/studio/PostPreview';
 import type { PhotoTagging } from '@/components/studio/TaggablePhoto';
 import { MAX_TAGS } from '@/lib/mentions';
+
+/** Both TikTok connections (Login Kit and TikTok Business) take TikTok post settings. */
 
 /**
  * Right-rail switch: Template (text captions or canvas designs into the
@@ -356,6 +362,7 @@ export default function CreatePost({
 }) {
   const router = useRouter();
   const t = useMessages();
+  const tv = useT(videoEditorMessages);
   const ready = useMemo(
     () => channels.filter((c) => c.status === 'connected' && isPublishableProvider(c.provider)),
     [channels],
@@ -516,7 +523,9 @@ export default function CreatePost({
   /** Channels currently picked, drives the format pills. */
   const chosenNow = useMemo(() => ready.filter((c) => picked.includes(c.id)), [ready, picked]);
   /** TikTok accounts among the picks (their live creator info drives the panel). */
-  const chosenTikTok = useMemo(() => chosenNow.filter((c) => c.provider === 'tiktok'), [chosenNow]);
+  // Both TikTok connections take the same post settings (privacy, comments,
+  // duet/stitch, content labels), so one panel serves them.
+  const chosenTikTok = useMemo(() => chosenNow.filter((c) => isTikTokProvider(c.provider)), [chosenNow]);
   // Video covers (CoverOptions): a tile per network that takes one, only while
   // the post can use it (that channel is picked, the media fits, not a thread).
   const [covers, setCovers] = useState<WebCovers>({});
@@ -529,7 +538,8 @@ export default function CreatePost({
       !!coverVideo &&
       chosenNow.some((c) => c.provider === 'instagram') &&
       formatList(types.instagram ?? 'post', 'instagram').some((f) => f !== 'story'),
-    tiktok: !thread && chosenTikTok.length > 0,
+    // Photos with a shop link: TikTok always opens on the first one.
+    tiktok: !thread && chosenTikTok.length > 0 && (!ttChoice.shop || !!coverVideo),
   };
   /** Only the covers that still apply go out with the post. */
   const liveCovers = (): WebCovers => ({
@@ -542,15 +552,24 @@ export default function CreatePost({
    *  button (the guidelines want the publish button itself to refuse). */
   /** TikTok Business photo posts go out through the account's original
    *  TikTok login (TikTok's Business API refuses photos); these lack one. */
-  const ttNoPhotoLogin = missingPhotoLogin(chosenTikTok, channels, segs[0]?.media.some((m) => m.kind === 'image') ?? false);
+  // A shop link goes out through the TikTok Shop login instead.
+  const ttNoPhotoLogin = missingPhotoLogin(
+    chosenTikTok,
+    channels,
+    !ttChoice.shop && (segs[0]?.media.some((m) => m.kind === 'image') ?? false),
+  );
   const ttPhotoMsg = ttNoPhotoLogin.length
-    ? `TikTok only takes photo posts through its regular login: connect TikTok once with ${ttNoPhotoLogin.map((c) => '@' + String(c.handle || c.display_name || '').replace(/^@+/, '')).join(', ')} (videos, comments and DMs stay on TikTok Business).`
+    ? fill(t('ttPhotoLogin'), {
+        names: ttNoPhotoLogin.map((c) => '@' + String(c.handle || c.display_name || '').replace(/^@+/, '')).join(', '),
+      })
     : null;
   const ttHold =
     chosenTikTok.length === 0
       ? null
       : ttPhotoMsg ?? ttBlock ??
-        (ttChoice.commercial && !ttChoice.brandOrganic && !ttChoice.brandContent
+        (ttChoice.shop
+          ? null
+          : ttChoice.commercial && !ttChoice.brandOrganic && !ttChoice.brandContent
           ? t('ttCommercialNote')
           : ttChoice.brandContent && ttChoice.privacy === 'SELF_ONLY'
             ? t('ttPrivateNoBrand')
@@ -721,7 +740,7 @@ export default function CreatePost({
       const onlyImage = next.length > 0 && next.every((m) => m.kind === 'image');
       if (onlyVideo || onlyImage) {
         setTypes((prev) =>
-          prev.tiktok ? prev : { ...prev, tiktok: onlyVideo ? 'video' : 'photo' },
+          prev.tiktok ? prev : { ...prev, tiktok: onlyVideo ? 'video' : 'photo', tiktok_business: onlyVideo ? 'video' : 'photo' },
         );
       }
     }
@@ -737,6 +756,39 @@ export default function CreatePost({
         return { ...s, media };
       }),
     );
+  }
+
+  /* The video editor: opened from a video tile, its result takes that tile's
+     place. Edits are kept per finished file, so reopening one continues it. */
+  const [editing, setEditing] = useState<{ part: number; url: string; file: File; edit?: VideoEdit } | null>(null);
+  const editsOf = useRef(new WeakMap<File, VideoEdit>());
+  async function openVideoEditor(part: number, mi: number) {
+    const m = segs[part]?.media[mi];
+    if (!m) return;
+    let file = m.file;
+    if (!file) {
+      try {
+        const res = await fetch(m.url);
+        if (!res.ok) throw new Error(String(res.status));
+        file = new File([await res.blob()], 'video.mp4', { type: res.headers.get('content-type') ?? 'video/mp4' });
+      } catch {
+        setErr(tv('errLoad'));
+        return;
+      }
+    }
+    setEditing({ part, url: m.url, file, edit: editsOf.current.get(file) });
+  }
+  function saveVideoEdit(file: File, edit: VideoEdit) {
+    if (!editing) return;
+    editsOf.current.set(file, edit);
+    const [made] = toMediaItems([file]);
+    setSegs((prev) =>
+      prev.map((s, j) => (j === editing.part ? { ...s, media: s.media.map((m) => (m.url === editing.url ? made : m)) } : s)),
+    );
+    if (editing.url.startsWith('blob:')) URL.revokeObjectURL(editing.url);
+    // The old cover moment belongs to the old cut.
+    if (editing.part === 0) setCovers((c) => ({ ...c, tiktokAtMs: undefined }));
+    setEditing(null);
   }
 
   function reorderMediaIn(i: number, from: number, to: number) {
@@ -757,7 +809,7 @@ export default function CreatePost({
     e?.preventDefault();
     setErr(null);
     const chosen = ready.filter((c) => picked.includes(c.id));
-    const hasTikTok = chosen.some((c) => c.provider === 'tiktok');
+    const hasTikTok = chosen.some((c) => isTikTokProvider(c.provider));
     if (!chosen.length) {
       setErr(t('cErrPick'));
       return;
@@ -801,20 +853,9 @@ export default function CreatePost({
         setErr(ttHold);
         return;
       }
-      // TikTok publishes with an audience the user picked explicitly: the
-      // guidelines forbid preselecting one, so an empty choice is an error.
-      if (hasTikTok && !ttChoice.privacy) {
-        setErr(t('cpTtAudienceErr'));
-        return;
-      }
-      // Commercial content: toggled on but nothing disclosed is not allowed.
-      if (hasTikTok && ttChoice.commercial && !ttChoice.brandOrganic && !ttChoice.brandContent) {
-        setErr(t('ttErrBrand'));
-        return;
-      }
-      // Branded content cannot be private (TikTok's own rule).
-      if (hasTikTok && ttChoice.brandContent && ttChoice.privacy === 'SELF_ONLY') {
-        setErr(t('ttBrandedNoPrivate'));
+      const ttWrong = hasTikTok ? tiktokChoiceProblem(ttChoice) : null;
+      if (ttWrong) {
+        setErr(t(ttWrong));
         return;
       }
       // A story is media by definition; never send one empty and fail the
@@ -861,16 +902,7 @@ export default function CreatePost({
             if (isArticleProvider(c.provider)) targetOptions[c.provider] = articleOptions(articleDoc);
           }
         }
-        if (ttChoice.privacy && chosen.some((c) => c.provider === 'tiktok')) {
-          targetOptions['tiktok'] = {
-            ttPrivacy: ttChoice.privacy,
-            ttDisableComment: !ttChoice.allowComment,
-            ttDisableDuet: !ttChoice.allowDuet,
-            ttDisableStitch: !ttChoice.allowStitch,
-            ttBrandOrganic: ttChoice.brandOrganic,
-            ttBrandContent: ttChoice.brandContent,
-          };
-        }
+        Object.assign(targetOptions, tiktokTargetOptions(ttChoice, chosen.map((c) => c.provider)));
         if (threadsTopic.trim() && chosen.some((c) => c.provider === 'threads')) {
           targetOptions['threads'] = { ...(targetOptions['threads'] ?? {}), threadsTopic: threadsTopic.trim() };
         }
@@ -953,6 +985,7 @@ export default function CreatePost({
         <PublishMonitor
           postIds={monitorIds}
           mode={monitorMode}
+          approval={role === 'member'}
           scheduleIso={monitorMode === 'schedule' ? whenIso : null}
           channels={ready
             .filter((x) => picked.includes(x.id))
@@ -1082,7 +1115,7 @@ export default function CreatePost({
             {(() => {
               const seen = new Set<string>();
               const fmtChannels = chosenNow.filter((ch) => {
-                if (ch.provider === 'tiktok' || postTypeOptions(ch.provider).length < 2 || seen.has(ch.provider)) return false;
+                if (isTikTokProvider(ch.provider) || postTypeOptions(ch.provider).length < 2 || seen.has(ch.provider)) return false;
                 seen.add(ch.provider);
                 return true;
               });
@@ -1097,9 +1130,17 @@ export default function CreatePost({
                     value={types[provider] ?? options[0].id}
                     onChange={(id) => {
                       if (provider === 'tiktok') userPickedType.current = true;
-                      setTypes((prev) => ({ ...prev, [provider]: id }));
+                      // One TikTok format pill drives both TikTok connections.
+                      setTypes((prev) =>
+                        provider === 'tiktok'
+                          ? { ...prev, tiktok: id, tiktok_business: id }
+                          : { ...prev, [provider]: id },
+                      );
                     }}
-                    options={options.map((o) => ({ value: o.id, label: o.label }))}
+                    options={options.map((o) => ({
+                      value: o.id,
+                      label: o.label === 'Video' ? t('fmtVideo') : o.label === 'Photo' ? t('fmtPhoto') : o.label,
+                    }))}
                   />
                 );
               };
@@ -1190,6 +1231,7 @@ export default function CreatePost({
                         value={ttChoice}
                         onChange={setTtChoice}
                         isPhoto={segs[0]?.media.some((m) => m.kind === 'image') ?? false}
+                        kinds={segs[0]?.media.map((m) => m.kind) ?? []}
                         videoUrl={segs[0]?.media.find((m) => m.kind === 'video')?.url}
                         onBlock={setTtBlock}
                         format={postTypeOptions('tiktok').length > 1 ? formatPills('tiktok') : null}
@@ -1199,7 +1241,7 @@ export default function CreatePost({
                           {ttPhotoMsg}{' '}
                           {ttNoPhotoLogin.map((c) => (
                             <a key={c.id} href={photoLoginUrl(c)} className="mr-2 text-ink underline">
-                              Connect TikTok{ttNoPhotoLogin.length > 1 ? ` (@${String(c.handle || c.display_name || '').replace(/^@+/, '')})` : ''}
+                              {t('ttConnect')}{ttNoPhotoLogin.length > 1 ? ` (@${String(c.handle || c.display_name || '').replace(/^@+/, '')})` : ''}
                             </a>
                           ))}
                         </p>
@@ -1387,6 +1429,7 @@ export default function CreatePost({
                   onAddFiles={(list) => addFilesTo(0, list)}
                   onRemoveMedia={(mi) => removeMediaFrom(0, mi)}
                   onReorderMedia={(from, to) => reorderMediaIn(0, from, to)}
+                  onEditVideo={(mi) => void openVideoEditor(0, mi)}
                   placeholder={t('cpMindPh')}
                   limit={limit}
                   label={t('cpPostText')}
@@ -1426,6 +1469,7 @@ export default function CreatePost({
                         onAddFiles={(list) => addFilesTo(idx, list)}
                         onRemoveMedia={(mi) => removeMediaFrom(idx, mi)}
                         onReorderMedia={(from, to) => reorderMediaIn(idx, from, to)}
+                        onEditVideo={(mi) => void openVideoEditor(idx, mi)}
                         placeholder={fill(t('hubPartPh'), { n: idx + 1 })}
                         rows={3}
                         limit={limit}
@@ -1657,6 +1701,9 @@ export default function CreatePost({
           />
         </div>
       </div>
+      {editing ? (
+        <VideoEditor source={editing.file} initial={editing.edit} onClose={() => setEditing(null)} onSave={saveVideoEdit} />
+      ) : null}
     </form>
   );
 }

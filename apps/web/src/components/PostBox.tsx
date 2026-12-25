@@ -1,12 +1,14 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
+import { Scissors } from 'lucide-react';
 import { Image as ImageIcon, ChevronDown, Film, Plus, X } from '@/components/icons';
 import { EmojiButton } from '@/components/Emoji';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import SafeImg from '@/components/SafeImg';
 import MediaSourcesDialog from '@/components/MediaSourcesDialog';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
+import { videoEditorMessages } from '@/lib/i18n/videoEditor';
 
 export interface MediaItem {
   /** Present for freshly-picked files; absent for media loaded from a post. */
@@ -44,6 +46,7 @@ export default function PostBox({
   onAddFiles,
   onRemoveMedia,
   onReorderMedia,
+  onEditVideo,
   placeholder,
   rows = 5,
   limit,
@@ -57,6 +60,8 @@ export default function PostBox({
   onAddFiles: (list: FileList | File[] | null) => void;
   onRemoveMedia: (i: number) => void;
   onReorderMedia: (from: number, to: number) => void;
+  /** Opens the video editor; no edit button without it. */
+  onEditVideo?: (i: number) => void;
   placeholder: string;
   rows?: number;
   limit: number;
@@ -71,6 +76,7 @@ export default function PostBox({
   const [lightbox, setLightbox] = useState<MediaItem | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const t = useMessages();
+  const tv = useT(videoEditorMessages);
   const mediaBtnRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -146,7 +152,7 @@ export default function PostBox({
             <span className="h-7 w-7 shrink-0 rounded-full border border-dashed border-line" aria-hidden="true" />
           )}
           <span className="min-w-0 flex-1 truncate text-xs">
-            <span className="text-faint">{names.length ? 'Posting to ' : ''}</span>
+            <span className="text-faint">{names.length ? `${t('cpPostingTo')} ` : ''}</span>
             <span className={`font-bold ${names.length ? 'text-soft' : 'text-faint'}`}>{toLine}</span>
           </span>
           {partLabel ? <span className="shrink-0 text-[11px] font-bold text-faint">{partLabel}</span> : null}
@@ -222,6 +228,20 @@ export default function PostBox({
                   <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[9px] font-bold text-white" aria-hidden="true">
                     Video
                   </span>
+                  {onEditVideo ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditVideo(i);
+                      }}
+                      aria-label={tv('edit')}
+                      title={tv('edit')}
+                      className="absolute bottom-1 right-1 grid h-7 w-7 place-items-center rounded-full bg-accent text-on-accent shadow transition hover:scale-105"
+                    >
+                      <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </>
               )}
               <button
@@ -263,10 +283,10 @@ export default function PostBox({
           className={toolBtn}
         >
           <ImageIcon className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Media</span>
+          <span className="hidden sm:inline">{t('cMedia')}</span>
           <ChevronDown className="h-3 w-3 text-faint" aria-hidden="true" />
         </button>
-        <EmojiButton align="top" onPick={insertEmoji} className={toolBtn} label="Emoji" />
+        <EmojiButton align="top" onPick={insertEmoji} className={toolBtn} label={t('aiEmoji')} />
         {tools}
         <span className="flex-1" />
         <span className="flex items-center gap-2 pr-1.5" title={`${used} / ${limit}`}>
