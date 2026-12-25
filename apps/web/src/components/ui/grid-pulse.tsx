@@ -45,6 +45,8 @@ export type GridPulseProps = Omit<
    * always light one at a time, so `blockSizes` is ignored.
    */
   shape?: "square" | "hex";
+  /** Lit cells only: the honeycomb itself is drawn behind (HeroGrid, app/hive.css). */
+  bare?: boolean;
 };
 
 /** Hue at the top of the field and how far it turns by the bottom: yellow,
@@ -85,24 +87,34 @@ type Block = {
 const easeOut = (t: number) => 1 - (1 - t) ** 2;
 const SQRT3 = Math.sqrt(3);
 
-/** Corners of a pointy-top hexagon of circumradius r, around (0,0). */
-const hexCorners = (r: number) =>
-  Array.from({ length: 6 }, (_, i) => {
+/** Row radius for a cell width, on whole pixels so tiles repeat without a seam. */
+const hexRadius = (cell: number) => Math.round(cell / SQRT3);
+
+/** A pointy-top hexagon with rounded corners, inset so neighbours never touch. */
+const roundedHex = (cx: number, cy: number, cell: number, inset = 0.08) => {
+  const r = hexRadius(cell) * (1 - inset);
+  const cut = r * 0.16;
+  const p = Array.from({ length: 6 }, (_, i) => {
     const a = (Math.PI / 180) * (60 * i - 90);
-    return [r * Math.cos(a), r * Math.sin(a)] as const;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)] as const;
   });
+  const to = (a: readonly [number, number], b: readonly [number, number]) => {
+    const t = cut / Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return `${(a[0] + (b[0] - a[0]) * t).toFixed(2)},${(a[1] + (b[1] - a[1]) * t).toFixed(2)}`;
+  };
+  return `${p
+    .map((c, i) => `${i ? "L" : "M"}${to(c, p[(i + 5) % 6])}Q${c[0].toFixed(2)},${c[1].toFixed(2)} ${to(c, p[(i + 1) % 6])}`)
+    .join("")}Z`;
+};
 
 /**
- * One repeat of the honeycomb hairlines, `cell` wide and 3 radii tall: the
+ * One repeat of the honeycomb, `cell` wide and 3 radii tall: the
  * hexagon in the middle row plus the neighbours that cross the tile edges,
  * so tiles meet without a seam.
  */
 const honeycombPath = (cell: number) => {
-  const r = cell / SQRT3;
-  const at = (cx: number, cy: number) =>
-    `M${hexCorners(r)
-      .map(([x, y]) => `${(cx + x).toFixed(2)},${(cy + y).toFixed(2)}`)
-      .join("L")}Z`;
+  const r = hexRadius(cell);
+  const at = (cx: number, cy: number) => roundedHex(cx, cy, cell);
   return [
     at(cell / 2, r),
     at(0, 2.5 * r),
@@ -143,6 +155,7 @@ export function GridPulse({
   blockSizes,
   blockWeights,
   shape = "square",
+  bare = false,
   className,
   style,
   ...props
@@ -164,9 +177,9 @@ export function GridPulse({
     let cols = 1;
     let rows = 1;
     // Honeycomb geometry: circumradius and row step (rows interlock by 1.5r).
-    const radius = cell / SQRT3;
+    const radius = hexRadius(cell);
     const stepY = hex ? 1.5 * radius : cell;
-    const corners = hexCorners(radius - 1);
+    const cellPath = new Path2D(roundedHex(0, 0, cell));
     /** Centre of a cell in px. Hex rows alternate: even rows sit half a cell in. */
     const centre = (col: number, row: number) =>
       hex
@@ -194,6 +207,8 @@ export function GridPulse({
     let width = 0;
     let height = 0;
     let clear: DOMRect[] = [];
+    // A band (HeroGridBand) sits beside the page's words, not around them.
+    const textBox = (el.closest("[data-grid-band]") ?? el).parentElement ?? document.body;
     let tints = TINTS;
     /** The grid's text colour, read once per theme change (never per frame: it forces a style recalc). */
     let markColor = "";
@@ -261,7 +276,7 @@ export function GridPulse({
     // box would hold a band of cells dark where there is nothing to read.
     const measureText = () => {
       const bounds = el.getBoundingClientRect();
-      const scope = el.parentElement ?? document;
+      const scope = textBox;
       clear = [...scope.querySelectorAll(avoid)].flatMap((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
@@ -310,6 +325,8 @@ export function GridPulse({
         if (nearest === 0) break;
       }
       if (nearest === Number.POSITIVE_INFINITY) return 1;
+      // Hero cells are big: count from the cell's edge, not its middle.
+      if (bare) nearest = Math.max(0, nearest - radius * 0.9);
       return FAINT + (1 - FAINT) * Math.min(1, nearest / (FADE * cell));
     };
 
@@ -346,12 +363,10 @@ export function GridPulse({
         // Inset by the hairline, so the lattice still shows between blocks.
         if (hex) {
           const c = centre(b.col, b.row);
-          ctx.beginPath();
-          corners.forEach(([dx, dy], i) =>
-            i ? ctx.lineTo(c.x + dx, c.y + dy) : ctx.moveTo(c.x + dx, c.y + dy),
-          );
-          ctx.closePath();
-          ctx.fill();
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          ctx.fill(cellPath);
+          ctx.restore();
           // The mark sits in a cell-sized square centred on the hexagon.
           x = c.x - cell / 2;
           y = c.y - cell / 2;
@@ -417,18 +432,20 @@ export function GridPulse({
       }
       if (span < 1 || !area(col, row, span)) return;
       const now = performance.now();
+      const dim = hex
+        ? brightness(centre(col, row).x, centre(col, row).y)
+        : brightness(col * cell + (span * cell) / 2, row * cell + (span * cell) / 2);
       blocks.set(`${col},${row},${span}`, {
         col,
         row,
         span,
         colour: ink(row),
-        dim: hex
-          ? brightness(centre(col, row).x, centre(col, row).y)
-          : brightness(col * cell + (span * cell) / 2, row * cell + (span * cell) / 2),
+        dim,
         born: now,
         until: now + hold,
         logo:
-          paths.length > 0 && Math.random() < logoChance
+          // No logo on a cell that touches the words.
+          paths.length > 0 && !(bare && dim <= FAINT) && Math.random() < logoChance
             ? Math.floor(Math.random() * paths.length)
             : -1,
       });
@@ -512,7 +529,7 @@ export function GridPulse({
         });
       }
     });
-    copy.observe(el.parentElement ?? document.body, {
+    copy.observe(textBox, {
       childList: true,
       subtree: true,
       characterData: true,
@@ -541,7 +558,7 @@ export function GridPulse({
       clearTimeout(beat);
       window.removeEventListener("pointermove", onMove);
     };
-  }, [cell, reach, ambient, maxLit, avoid, logos, logoChance, sizesKey, weightsKey, hex]);
+  }, [cell, reach, ambient, maxLit, avoid, logos, logoChance, sizesKey, weightsKey, hex, bare]);
 
   return (
     <div
@@ -573,16 +590,14 @@ export function GridPulse({
       }
       {...props}
     >
-      {hex ? (
-        // The honeycomb hairlines as a tiled SVG pattern. Neighbouring
-        // hexagons share edges, so the stroke is opaque ink and the whole
-        // layer takes the faintness: a shared edge never draws darker.
-        <svg className="absolute inset-0 size-full text-ink opacity-[0.07]">
+      {hex && !bare ? (
+        // Its own honeycomb as a tiled SVG pattern, for boxes with their own ground.
+        <svg className="absolute inset-0 size-full text-ink opacity-[0.1]">
           <defs>
             <pattern
               id={patternId}
               width={cell}
-              height={(3 * cell) / SQRT3}
+              height={3 * hexRadius(cell)}
               patternUnits="userSpaceOnUse"
             >
               <path d={honeycombPath(cell)} fill="none" stroke="currentColor" strokeWidth={1} />

@@ -15,7 +15,7 @@ import type {
   SendResult, Capabilities, InboxAdapter, DirectResult, MentionPage,
 } from './types';
 
-const GRAPH = 'https://graph.facebook.com/v21.0';
+const GRAPH = 'https://graph.facebook.com/v27.0';
 
 // Messenger conversations carry no picture; the Page can read a PSID's
 // `profile_pic` (Messenger User Profile API). Cached a few hours per person.

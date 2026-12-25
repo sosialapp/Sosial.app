@@ -96,8 +96,8 @@ async function pingChannel(c: ChannelRow, t: TokenRow): Promise<void> {
     const label = c.provider === 'instagram' ? 'Instagram' : 'Facebook';
     const base =
       c.provider === 'instagram'
-        ? 'https://graph.instagram.com/v23.0'
-        : 'https://graph.facebook.com/v21.0';
+        ? 'https://graph.instagram.com/v27.0'
+        : 'https://graph.facebook.com/v27.0';
     const r = await fetch(`${base}/me?fields=id`, {
       headers: { Authorization: `Bearer ${secret}` },
     });

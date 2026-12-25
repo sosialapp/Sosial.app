@@ -40,7 +40,7 @@ describe('facebook adapter', () => {
     const calls = stub({ message_id: 'm_1', recipient_id: 'psid-9' });
     const res = await facebook.sendMessage(fb, 'conv-1', { text: 'hello' }, 'psid-9');
     expect(res.externalId).toBe('m_1');
-    expect(calls[0].url).toBe('https://graph.facebook.com/v21.0/123/messages');
+    expect(calls[0].url).toBe('https://graph.facebook.com/v27.0/123/messages');
     const body = JSON.parse(String(calls[0].init.body));
     expect(body).toMatchObject({
       recipient: { id: 'psid-9' },
@@ -114,7 +114,7 @@ describe('instagram adapter', () => {
   it('sends to recipient.id, never a conversation id', async () => {
     const calls = stub({ message_id: 'ig_m1' });
     await instagram.sendMessage(ig, 't_1', { text: 'hi' }, '555');
-    expect(calls[0].url).toBe('https://graph.instagram.com/v23.0/987/messages');
+    expect(calls[0].url).toBe('https://graph.instagram.com/v27.0/987/messages');
     const body = JSON.parse(String(calls[0].init.body));
     expect(body.recipient).toEqual({ id: '555' });
     expect(body.recipient.conversation_id).toBeUndefined();

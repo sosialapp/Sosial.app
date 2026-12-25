@@ -21,6 +21,10 @@ import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
 const API = 'https://discord.com/api/v10';
 const CONTENT_MAX = 2000;
 const MAX_FILES = 10;
+/** Discord goes by the file name: a GIF called .jpg does not move. */
+const EXT: Record<string, string> = {
+  'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/quicktime': 'mov', 'video/webm': 'webm',
+};
 
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: Record<string, unknown> | null; status: string };
@@ -132,8 +136,8 @@ export async function publishDiscordTarget(bundle: Bundle): Promise<{ remoteId: 
   for (let i = 0; i < media.length; i++) {
     const m = media[i];
     const bytes = await storageDownload(await storageSign('post-media', m.storage_path), 25 * 1024 * 1024);
-    const ext = m.kind === 'video' ? 'mp4' : 'jpg';
     const mime = m.mime_type ?? (m.kind === 'video' ? 'video/mp4' : 'image/jpeg');
+    const ext = EXT[mime] ?? (m.kind === 'video' ? 'mp4' : 'jpg');
     form.append(`files[${i}]`, new Blob([new Uint8Array(bytes)], { type: mime }), `sosial-${i}.${ext}`);
   }
   const msg = await callDiscord<DiscordMessage>(token, `/channels/${channelId}/messages`, {

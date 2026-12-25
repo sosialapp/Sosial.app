@@ -17,7 +17,7 @@ import { info, warn } from './logger';
 import { accessToken, listChannels, tokenRow, type ChannelRow } from './avatars';
 
 const IG_GRAPH = 'https://graph.instagram.com';
-const FB_GRAPH = 'https://graph.facebook.com/v21.0';
+const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 const THREADS_API = 'https://graph.threads.net';
 const X_API = 'https://api.x.com/2';
 const YT_API = 'https://www.googleapis.com/youtube/v3';

@@ -74,9 +74,10 @@ export async function coverTargetOptions(
     const up = await uploadMedia(sb, workspaceId, c.file, 'image');
     out[platform] = { cover_path: up.storagePath };
   }
-  if (providers.has('tiktok')) {
-    if (covers.tiktokAtMs != null) out.tiktok = { ...(out.tiktok ?? {}), ttCoverMs: Math.max(0, Math.round(covers.tiktokAtMs)) };
-    if (covers.tiktokIndex != null) out.tiktok = { ...(out.tiktok ?? {}), ttCoverIndex: covers.tiktokIndex };
+  for (const p of ['tiktok', 'tiktok_business'] as const) {
+    if (!providers.has(p)) continue;
+    if (covers.tiktokAtMs != null) out[p] = { ...(out[p] ?? {}), ttCoverMs: Math.max(0, Math.round(covers.tiktokAtMs)) };
+    if (covers.tiktokIndex != null) out[p] = { ...(out[p] ?? {}), ttCoverIndex: covers.tiktokIndex };
   }
   return out;
 }

@@ -36,6 +36,21 @@ describe('Pinterest video upload', () => {
     await expect(createVideoPin('b', 't', 'T', 'D', Buffer.from('v'), 'video/mp4')).rejects.toThrow(/bytes rejected \(400, EntityTooLarge: Your proposed upload/);
   });
 
+  it('asks to reconnect when the login lacks a permission, instead of renewing it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url.endsWith('/media') && init.method === 'POST') {
+        return Response.json({ media_id: 'm1', upload_url: 'https://s3.example/upload', upload_parameters: {} });
+      }
+      if (url === 'https://s3.example/upload') return new Response(null, { status: 204 });
+      if (url.includes('/media/m1')) return Response.json({ status: 'succeeded' });
+      return Response.json({ code: 3, message: "Your token does not have sufficient permissions to perform this operation. Missing: ['boards:write']" }, { status: 401 });
+    }));
+    const err = await createVideoPin('b', 't', 'T', 'D', Buffer.from('v'), 'video/mp4').catch((e: Error) => e.message);
+    expect(err).toMatch(/reconnect Pinterest to approve it/);
+    // "session expired" would trigger a renewal, which cannot add a permission.
+    expect(err).not.toMatch(/session expired/i);
+  });
+
   it('s3Reason tolerates empty and non-XML bodies', () => {
     expect(s3Reason('')).toBe('');
     expect(s3Reason('nope')).toBe('');

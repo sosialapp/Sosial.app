@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import { ChromeIcon, VERIFIED_SEAL } from '@/components/studio/blocks';
+import { useMessages } from '@/lib/i18n/client';
 import { providerMeta } from '@/lib/providers';
 import TaggablePhoto, { type PhotoTagging } from '@/components/studio/TaggablePhoto';
 
@@ -202,12 +203,13 @@ export default function PostPreview({
   /** Instagram only: tap the photo to place photo tags. */
   tagging?: PhotoTagging;
 }) {
+  const t = useMessages();
   const meta = providerMeta(provider);
   if (!PREVIEWABLE.includes(provider)) {
     return (
       <div className="rounded-2xl border border-dashed border-line px-4 py-5 text-center">
         <p className="text-[13px] font-bold">{meta.label}</p>
-        <p className="mt-1 text-xs text-muted">No preview for this channel, it will still post normally.</p>
+        <p className="mt-1 text-xs text-muted">{t('cpNoPreview')}</p>
       </div>
     );
   }

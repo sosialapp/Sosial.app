@@ -32,7 +32,7 @@ function ytError(label: string, data: any, status: number): Error {
   const message = String(e.message ?? data?.message ?? `request failed (${status})`);
   if (status === 401) {
     return new Error(
-      `${label}: YouTube session expired, toggle cloud publishing off and on in Connect to refresh.`,
+      `${label}: YouTube session expired, reconnect this account.`,
     );
   }
   if (status === 403) {

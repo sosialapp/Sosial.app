@@ -21,12 +21,15 @@ import {
 } from './db';
 import { storageRemove, storageHeadSize } from './rest';
 import { assertMediaAllowed } from './mediaLimits';
+import { fitImagesForTarget, removeFitted } from './fitImages';
 import { publishBlueskyTarget, blueskyPostUrl } from './bsky';
 import { publishThreadsTarget } from './threads';
 import { publishXTarget } from './x';
 import { publishYouTubeTarget } from './youtube';
 import { publishTikTokTarget } from './tiktok';
 import { publishTikTokBusinessTarget } from './tiktokBusinessPublish';
+import { isShopPost, publishShopPost, shopRunOf, ShopWait } from './tiktokShopPublish';
+import { ShopPostError } from './tiktokShop';
 import { publishFacebookTarget, publishInstagramTarget } from './meta';
 import { publishMastodonTarget } from './mastodon';
 import { publishLinkedInTarget } from './linkedin';
@@ -60,8 +63,9 @@ import {
   handleModerateComment,
 } from './sync';
 import { handleAutoReply } from './autoReply';
-import { handleZapDaily, handleZapReport } from './zap';
+import { handleZapChatPost, handleZapDaily, handleZapReport } from './zap';
 import { handleLearnBank } from './bankLearn';
+import { handleSyncShopOrders } from './tiktokShopOrders';
 import { handleDeliverWebhook } from './webhooks';
 import { RateLimited } from './adapters/http';
 import { restPatch } from './rest';
@@ -100,7 +104,7 @@ async function handlePublishTarget(job: Job): Promise<void> {
   debug(`publish_target ${targetId} (job ${job.id})`);
   const rawBundle = await getPublishBundle(targetId);
   if (!rawBundle) throw new Error(`target ${targetId} not found, nothing to publish`);
-  const bundle = targetMediaBundle(rawBundle);
+  let bundle = targetMediaBundle(rawBundle);
   const status = String(bundle?.target?.status ?? '');
   // Terminal states never re-fire: sent = idempotent success (cron only
   // enqueues 'queued', so reaching here sent means a retry after success).
@@ -144,6 +148,11 @@ async function handlePublishTarget(job: Job): Promise<void> {
       await deferJob(job.id, runAt);
       return;
     }
+  }
+  // A shop post parks between steps: it took its place in both windows on the
+  // first run, and waiting for a new one could hold a half-done post for hours.
+  const shopPost = isShopPost(provider, bundle?.target?.options);
+  if (channelId && !(shopPost && shopRunOf(bundle.target.options, targetId))) {
     const remaining = await channelDailyRemaining(channelId, provider);
     if (remaining <= 0) {
       const nextSlot = await channelDailyNextSlot(channelId);
@@ -168,11 +177,19 @@ async function handlePublishTarget(job: Job): Promise<void> {
     }
   }
 
+  let fittedScratch: string[] = [];
   try {
+    // Images over this network's limit get a smaller JPEG copy first, so any
+    // image up to the 5 GB upload ceiling can go anywhere.
+    if (bundle?.media?.length) {
+      const fitted = await fitImagesForTarget(provider, bundle.media);
+      fittedScratch = fitted.scratch;
+      if (fitted.scratch.length) bundle = { ...bundle, media: fitted.media };
+    }
     // Publish-time ruleset: this target's provider must be able to take the
     // attached media (per-platform video caps in mediaLimits; YouTube ≤10 GB
-    // and ≤4 h; images ≤10 MB). A broken rule fails THIS target with a clear
-    // reason, other targets on the post still publish.
+    // and ≤4 h). A broken rule fails THIS target with a clear reason, other
+    // targets on the post still publish.
     const media = (bundle?.media ?? []) as {
       kind: string;
       storage_path: string;
@@ -211,6 +228,12 @@ async function handlePublishTarget(job: Job): Promise<void> {
       const { tweetId, tweetUrl } = await publishXTarget(pub);
       await settle(tweetId, tweetUrl);
       debug(`target ${targetId} sent → ${tweetId}`);
+      return;
+    }
+    if (shopPost) {
+      const { remoteId, remoteUrl } = await publishShopPost(pub);
+      await settle(remoteId, remoteUrl);
+      debug(`target ${targetId} sent → ${remoteId}`);
       return;
     }
     if (provider === 'tiktok') {
@@ -311,8 +334,12 @@ async function handlePublishTarget(job: Job): Promise<void> {
     }
     throw notPorted(`publish_target:${provider}`);
   } catch (e: any) {
+    if (e instanceof ShopWait) {
+      await deferJob(job.id, e.runAt);
+      return;
+    }
     const message = String(e?.message ?? e ?? 'publish failed').slice(0, 500);
-    const kind = publishErrorKind(message);
+    const kind = e instanceof ShopPostError ? e.kind : publishErrorKind(message);
 
     if (kind === 'rate') {
       // Throttled: wait the window out without using an attempt, and stop
@@ -342,6 +369,8 @@ async function handlePublishTarget(job: Job): Promise<void> {
     // with this message only when the attempts run out.
     await noteTargetError(targetId, message);
     throw e;
+  } finally {
+    if (fittedScratch.length) await removeFitted(fittedScratch);
   }
 }
 
@@ -651,8 +680,10 @@ export async function dispatch(job: Job): Promise<void> {
     case 'auto_reply': return handleAutoReply(job);
     case 'push_user': return handlePushUser(job);
     case 'learn_bank': return handleLearnBank(job);
+    case 'sync_shop_orders': return handleSyncShopOrders(job);
     case 'zap_daily': return handleZapDaily(job);
     case 'zap_report': return handleZapReport(job);
+    case 'zap_chat_post': return handleZapChatPost(job);
     default: throw new Error(`unknown job kind '${String((job as any)?.kind)}' (job ${job.id})`);
   }
 }

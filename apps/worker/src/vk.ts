@@ -1,5 +1,4 @@
 import { readSecret } from './db';
-import { storageDownload, storageSign } from './rest';
 import { info } from './logger';
 import { planMentions, resolveVkMention, type FetchLike } from './mentions';
 import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
@@ -10,13 +9,14 @@ import { tagResultOf, tagsOf, withMentionText, type TagResult } from './tags';
  * VK user-OAuth token flows were retired in 2024 and user-wall posting is
  * support-gated, so Sosial posts to owned communities/pages only: the admin
  * mints an unlimited community access key (Community → Manage → Working
- * with API → Access Tokens, wall + photos rights) and connects with it.
+ * with API → Access Tokens, wall rights) and connects with it.
  * - Validation: groups.getById (proves the key, names the community)
- * - Publish: wall.post {owner_id:-gid, from_group:1, message, attachments}
- * - Images: photos.getWallUploadServer → multipart upload →
- *   photos.saveWallPhoto → photo{owner}_{id} (up to 10 per post)
- * Videos need the video.save upload dance + processing poll and are a v1
- * omission (compat declares no video), VK defaults apply otherwise.
+ * - Publish: wall.post {owner_id:-gid, from_group:1, message}
+ * Text and links only. photos.getWallUploadServer refuses community keys
+ * (error 27; VK's API schema lists it for user logins only). Do not "fix" this
+ * with photos.getMessagesUploadServer + saveMessagesPhoto: wall.post answers
+ * with a post id, but the published post has no photo
+ * (github.com/VKCOM/vk-api-schema/issues/242, seen Nov and Dec 2026).
  */
 
 interface Bundle {
@@ -59,46 +59,14 @@ function groupId(externalId: string): string {
   return gid;
 }
 
-async function uploadWallPhoto(
-  token: string,
-  gid: string,
-  bytes: Uint8Array,
-  mime: string,
-): Promise<string> {
-  const srv = await vk<{ response: { upload_url: string } }>(token, 'photos.getWallUploadServer', {
-    group_id: gid,
-  });
-  const uploadUrl = srv.response?.upload_url;
-  if (!uploadUrl) throw new Error('VK did not return an upload URL.');
-  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-  const form = new FormData();
-  form.append('photo', new Blob([bytes as BlobPart], { type: mime }), `sosial.${ext}`);
-  const upRes = await fetch(uploadUrl, {
-    method: 'POST',
-    body: form,
-    signal: AbortSignal.timeout(60000), // photo bytes can take a while
-  });
-  const up = (await upRes.json().catch(() => null)) as {
-    server?: number;
-    photo?: string;
-    hash?: string;
-  } | null;
-  if (!upRes.ok || !up?.server || !up.photo || !up.hash) {
-    throw new Error('VK rejected the photo upload.');
-  }
-  const saved = await vk<{ response: { id: number; owner_id: number }[] }>(token, 'photos.saveWallPhoto', {
-    group_id: gid,
-    photo: up.photo,
-    server: String(up.server),
-    hash: up.hash,
-  });
-  const photo = saved.response?.[0];
-  if (!photo?.id) throw new Error('VK did not save the photo.');
-  return `photo${photo.owner_id}_${photo.id}`;
-}
+/** Plain words for the queue. The wording keeps it a permanent failure (publishErrors.ts). */
+export const VK_NO_MEDIA =
+  'VK does not let apps add photos or videos to community posts, so this post was not sent to VK. Post it there as text or a link, or add the photo in VK.';
 
 export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string; tagResult?: TagResult }> {
   let b = bundle;
+  // Never drop the photo quietly: a post without its picture is a wrong post.
+  if (b.media?.length) throw new Error(VK_NO_MEDIA);
   const gid = groupId(b.channel.external_id);
   if (!b.secrets.access_secret_id) {
     throw new Error('VK access key is missing, reconnect the channel in Connect.');
@@ -125,28 +93,11 @@ export async function publishVkTarget(bundle: Bundle): Promise<{ remoteId: strin
   }
 
   const text = (b.target.caption ?? b.post.body ?? '').trim();
-  const images = [...(b.media ?? [])]
-    .filter((m) => m.kind === 'image')
-    .sort((a, z) => a.position - z.position)
-    .slice(0, 10);
-
-  const attachments: string[] = [];
-  for (const img of images) {
-    const bytes = await storageDownload(
-      await storageSign('post-media', img.storage_path),
-      25 * 1024 * 1024,
-    );
-    attachments.push(await uploadWallPhoto(token, gid, bytes, img.mime_type ?? 'image/jpeg'));
-  }
-
-  if (!text && attachments.length === 0) {
-    throw new Error('VK needs text or a photo, this post has neither.');
-  }
+  if (!text) throw new Error('VK needs text or a link, this post has neither.');
   const posted = await vk<{ response: { post_id: number } }>(token, 'wall.post', {
     owner_id: `-${gid}`,
     from_group: '1',
     message: text,
-    ...(attachments.length ? { attachments: attachments.join(',') } : {}),
   });
   const postId = posted.response?.post_id;
   if (!postId) throw new Error('VK publish failed.');
@@ -206,7 +157,7 @@ export async function vkValidate(
   } catch (e) {
     throw new Error(
       `VK rejected those credentials: ${e instanceof Error ? e.message : 'unknown error'}. ` +
-        'Check the community access key (Manage → Working with API → Access Tokens, wall + photos rights) and that the key belongs to this community.',
+        'Check the community access key (Manage → Working with API → Access Tokens, wall rights) and that the key belongs to this community.',
     );
   }
 }

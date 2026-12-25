@@ -2388,14 +2388,6 @@ html:has(> body .app-shell.theme-dark) body {
   }
 }
 
-/* A static honeycomb texture, for surfaces that don't need the interactive
-   one (HeroGrid): the bento cards, the pricing comparison. The strokes sit in
-   one group at low opacity, so edges shared by two hexagons don't draw darker. */
-.hex-paper {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.497' viewBox='0 0 28 48.497'%3E%3Cg opacity='.09' fill='none' stroke='%231C1A14' stroke-width='1'%3E%3Cpath d='M14.00,0.00L28.00,8.08L28.00,24.25L14.00,32.33L-0.00,24.25L0.00,8.08ZM0.00,24.25L14.00,32.33L14.00,48.50L0.00,56.58L-14.00,48.50L-14.00,32.33ZM28.00,24.25L42.00,32.33L42.00,48.50L28.00,56.58L14.00,48.50L14.00,32.33ZM0.00,-24.25L14.00,-16.17L14.00,-0.00L0.00,8.08L-14.00,-0.00L-14.00,-16.17ZM28.00,-24.25L42.00,-16.17L42.00,-0.00L28.00,8.08L14.00,-0.00L14.00,-16.17Z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 28px 48.497px;
-}
-
 /* Link page editor (components/LinkPageEditor): cards inside the panel lose
    their own box, panels slide in, the Add sheet rises, the toast drops in. */
 .lp-flat-card {

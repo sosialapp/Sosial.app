@@ -83,7 +83,7 @@ async function xjson(url: string, init: RequestInit, fallback: string): Promise<
   return j;
 }
 
-const EXPIRED_MSG = 'X session expired, toggle cloud publishing off and on in Connect to refresh.';
+const EXPIRED_MSG = 'X session expired, reconnect this account.';
 
 /** In-flight refresh per channel: concurrent jobs share one refresh. */
 const refreshing = new Map<string, Promise<string>>();
@@ -165,12 +165,17 @@ async function refreshUnderLease(b: Bundle, force: boolean): Promise<string> {
   }
 }
 
+/** A refusal that says nothing about this account: worth asking again. */
+export function xTokenHiccup(status: number, j: any): boolean {
+  return status === 429 || status >= 500 || /client id was invalid/i.test(String(j?.error_description ?? ''));
+}
+
 async function refreshWith(b: Bundle, s: TokenState): Promise<string> {
   if (!s.refresh_token_secret_id) throw new Error(EXPIRED_MSG);
   const byo = await byoOAuthApp(b.channel.oauth_app_id);
   const clientId = byo?.id || String(b.channel.metadata?.xClientId ?? '');
   if (!clientId) {
-    throw new Error('X channel imported before client-id metadata, toggle cloud publishing off and on in Connect to refresh.');
+    throw new Error('X channel imported before client-id metadata, reconnect this account.');
   }
   const refresh = await readSecret(s.refresh_token_secret_id);
   if (!refresh) throw new Error(EXPIRED_MSG);
@@ -181,19 +186,27 @@ async function refreshWith(b: Bundle, s: TokenState): Promise<string> {
   });
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
   if (byo?.secret) headers.Authorization = `Basic ${Buffer.from(`${clientId}:${byo.secret}`).toString('base64')}`;
-  const r = await fetch(X_TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers,
-    body: body.toString(),
-  });
-  const j: any = await r.json().catch(() => ({}));
+  // X's token endpoint now and then refuses a healthy app ("client id was
+  // invalid") or answers 5xx; the same request passes seconds later, and the
+  // refresh token is not spent by a refused try.
+  let j: any = {};
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await sleep(1500 * attempt);
+    const r = await fetch(X_TOKEN_ENDPOINT, { method: 'POST', headers, body: body.toString() });
+    j = await r.json().catch(() => ({}));
+    if (j.access_token || !xTokenHiccup(r.status, j)) break;
+    if (attempt === 3) throw new Error('X is not accepting logins right now, try again later.');
+  }
   if (!j.access_token) {
     // The token may have been replaced while this request was out (a
     // reconnect re-imported it): one retry with the stored one.
     const again = await tokenState(b.channel.id);
     const latest = again?.refresh_token_secret_id ? await readSecret(again.refresh_token_secret_id) : null;
     if (again && latest && latest !== refresh) return refreshWith(b, again);
-    throw new Error(`${xerr(j, 'X session expired')}, toggle cloud publishing off and on in Connect to refresh.`);
+    if (j.error === 'invalid_grant' || /token was invalid|expired|revoked/i.test(String(j.error_description ?? ''))) {
+      throw new Error(EXPIRED_MSG);
+    }
+    throw new Error(xerr(j, 'X sign-in failed.'));
   }
   const newAccess = String(j.access_token);
   const newRefresh = String(j.refresh_token || refresh);
@@ -415,7 +428,7 @@ export async function publishXTarget(bundle: Bundle): Promise<{ tweetId: string;
     } catch (e: any) {
       if (String(e?.message ?? '') === '__EXPIRED__' && !force) return attempt(true);
       if (String(e?.message ?? '') === '__EXPIRED__') {
-        throw new Error('X session expired, toggle cloud publishing off and on in Connect to refresh.');
+        throw new Error('X session expired, reconnect this account.');
       }
       throw e;
     }

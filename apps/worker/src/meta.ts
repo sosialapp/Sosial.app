@@ -1,15 +1,19 @@
 /** Server-side Facebook Page and Instagram Business publishing. */
-import { readSecret } from './db';
-import { storageDownload, storageSign, storageHeadSize } from './rest';
+import { markTargetProgress, readSecret } from './db';
+import { restPatch, storageDownload, storageSign, storageHeadSize } from './rest';
+import { warn } from './logger';
 import { assertMediaAllowed } from './mediaLimits';
 import { instagramFeedImage, instagramStoryImage, removeScratch } from './publishImages';
 import { publishErrorKind } from './publishErrors';
 import { applyMentionText, handleFits, instagramUserTags, planMentions, type MentionPlan, type PostTag } from './mentions';
+import { coverImage, type CoverImage } from './coverImage';
 import { tagResultOf, tagsOf, type TagResult } from './tags';
 
-const FB_GRAPH = 'https://graph.facebook.com/v21.0';
+const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 const IG_GRAPH = 'https://graph.instagram.com';
 const IG_WAIT_MS = 180_000;
+/** A job is given up and retried after 120 s, so a slower upload must not publish. */
+const REEL_PUBLISH_BEFORE_MS = 90_000;
 
 interface Bundle {
   target: { id: string; provider: string; caption: string | null; options: any; format: string | null };
@@ -109,6 +113,78 @@ async function fbVideoStory(b: Bundle, pageId: string, tokenValue: string, video
   return String(fj.post_id ?? fj.id ?? videoId);
 }
 
+/**
+ * A Reel through Meta's Reels session, used when the post must carry the "AI
+ * info" label: /videos has no such field and ignores it without an error.
+ * The cover is set before the finish call, so a refused label or cover means
+ * nothing is published. Reels take 3 to 90 seconds.
+ * `saveId` stores the reel's id the moment Facebook accepts it, so a retry
+ * settles on it instead of posting twice; null clears it after a failure.
+ */
+export async function fbLabelledReel(
+  pageId: string,
+  tokenValue: string,
+  videoUrl: string,
+  caption: string,
+  cover: CoverImage | null,
+  saveId: (id: string | null) => Promise<void>,
+  pollMs = 5000,
+): Promise<string> {
+  const startedAt = Date.now();
+  const post = async (path: string, fields: Record<string, string>): Promise<any> => {
+    const r = await fetch(`${FB_GRAPH}/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...fields, access_token: tokenValue }),
+    });
+    const j = await json(r);
+    if (!r.ok || j.error || j.success === false) throw new Error(errorText(j, 'Facebook reel publish failed.'));
+    return j;
+  };
+  const start = await post(`${pageId}/video_reels`, { upload_phase: 'start' });
+  const videoId = String(start.video_id ?? '');
+  const uploadUrl = String(start.upload_url ?? '');
+  if (!videoId || !uploadUrl) throw new Error('Facebook reel upload init failed.');
+  const up = await fetch(uploadUrl, { method: 'POST', headers: { Authorization: `OAuth ${tokenValue}`, file_url: videoUrl } });
+  const uj = await json(up);
+  if (!up.ok || uj.error || uj.success === false) throw new Error(errorText(uj, 'Facebook reel upload failed.'));
+  if (cover) {
+    const form = new FormData();
+    form.append('access_token', tokenValue);
+    form.append('is_preferred', 'true');
+    form.append('source', cover.blob, cover.name);
+    const r = await fetch(`${FB_GRAPH}/${videoId}/thumbnails`, { method: 'POST', body: form });
+    const j = await json(r);
+    if (!r.ok || j.error || j.success === false) throw new Error(`Facebook refused the cover: ${errorText(j, 'no reason given')}`);
+  }
+  if (Date.now() - startedAt > REEL_PUBLISH_BEFORE_MS) throw new Error('Facebook reel upload timed out, nothing was posted.');
+  await post(`${pageId}/video_reels`, {
+    upload_phase: 'finish',
+    video_id: videoId,
+    video_state: 'PUBLISHED',
+    description: caption,
+    is_ai_generated: 'true',
+  });
+  await saveId(videoId);
+  // Facebook has the reel now: only a clear "failed" may fail the target. Any
+  // other trouble settles on the id, because a retry would post it twice.
+  for (let i = 0; i < 12; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const st = await fetch(`${FB_GRAPH}/${videoId}?fields=status&access_token=${encodeURIComponent(tokenValue)}`, { signal: AbortSignal.timeout(10_000) })
+      .then(json)
+      .catch(() => ({}));
+    const s = st?.status ?? {};
+    const failed = [s.uploading_phase, s.processing_phase, s.publishing_phase].find((p) => p?.status === 'error');
+    if (failed || s.video_status === 'error') {
+      await saveId(null);
+      const why = failed?.error?.message ?? failed?.errors?.[0]?.message;
+      throw new Error(`Facebook could not process the video${why ? `: ${why}` : '.'}`);
+    }
+    if (s.publishing_phase?.status === 'complete' || s.video_status === 'ready') break;
+  }
+  return videoId;
+}
+
 async function fbStory(b: Bundle, pageId: string, tokenValue: string): Promise<string> {
   const video = media(b, 'video')[0];
   if (video) return fbVideoStory(b, pageId, tokenValue, video);
@@ -157,11 +233,33 @@ export async function publishFacebookTarget(bundle: Bundle): Promise<{ remoteId:
     // Graph pulls the bytes itself (file_url), no 128 MB buffer on the worker,
     // so multi-GB videos work. The signed URL must outlive the crawl.
     const url = await storageSign('post-media', video.storage_path, 3600);
-    const r = await fetch(`${FB_GRAPH}/${pageId}/videos`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ description: caption, file_url: url, access_token: tokenValue }),
-    });
+    let cover: CoverImage | null;
+    try {
+      cover = await coverImage(b.target.options);
+      if (feed === 'reel' && b.target.options?.aiGenerated === true) {
+        const saveId = async (id: string | null): Promise<void> => {
+          const saved = id
+            ? markTargetProgress(b.target.id, id, `https://www.facebook.com/reel/${id}`)
+            : restPatch('post_targets', b.target.id, { remote_id: null, remote_url: null });
+          await saved.catch((e) => warn(`facebook target ${b.target.id}: could not save the reel id (${String(e?.message ?? e).slice(0, 120)})`));
+        };
+        const id = await fbLabelledReel(pageId, tokenValue, url, caption, cover, saveId);
+        return { remoteId: id, remoteUrl: `https://www.facebook.com/reel/${id}` };
+      }
+    } catch (e) {
+      // The story is already live: a retry of this job would post it twice.
+      if (storyId) throw new Error('The story went out, but Facebook did not take the video or its cover. Post it again without the story.');
+      throw e;
+    }
+    const fields = { description: caption, file_url: url, access_token: tokenValue };
+    let init: RequestInit = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields) };
+    if (cover) {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(fields)) form.append(key, value);
+      form.append('thumb', cover.blob, cover.name);
+      init = { method: 'POST', body: form };
+    }
+    const r = await fetch(`${FB_GRAPH}/${pageId}/videos`, init);
     const j = await json(r);
     if (!r.ok || j.error || (!j.id && !j.post_id)) throw new Error(errorText(j, 'Facebook publish failed.'));
     const id = String(j.post_id ?? j.id);
@@ -275,6 +373,11 @@ export async function igCreateTagged(
   }
 }
 
+/** Instagram's "AI info" self-disclosure. Goes on the carousel, never its slides. */
+export function igAiLabel(options: any): Record<string, string> {
+  return options?.aiGenerated === true ? { is_ai_generated: 'true' } : {};
+}
+
 async function igStory(b: Bundle, igId: string, accessToken: string): Promise<{ id: string; tags: IgTagState }> {
   const caption = b.target.caption ?? b.post.body ?? '';
   const tags = igTagState(tagsOf(b), caption);
@@ -286,11 +389,11 @@ async function igStory(b: Bundle, igId: string, accessToken: string): Promise<{ 
     let creationId: string;
     if (video) {
       const url = await storageSign('post-media', video.storage_path, 3600);
-      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', video_url: url, caption: c ?? caption }), tags, false);
+      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', video_url: url, caption: c ?? caption, ...igAiLabel(b.target.options) }), tags, false);
     } else if (image) {
       const hosted = await instagramStoryImage(image);
       scratch = hosted.scratchKey;
-      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', image_url: hosted.url, caption: c ?? caption }), tags, false);
+      creationId = await igCreateTagged(create, (c) => ({ media_type: 'STORIES', image_url: hosted.url, caption: c ?? caption, ...igAiLabel(b.target.options) }), tags, false);
     } else {
       throw new Error('Instagram stories need a photo or video.');
     }
@@ -394,6 +497,7 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
           caption: c ?? caption,
           share_to_feed: b.target.options?.igShareToFeed === false ? 'false' : 'true',
           ...(coverUrl ? { cover_url: coverUrl } : {}),
+          ...igAiLabel(b.target.options),
         }),
         tags,
         false,
@@ -401,7 +505,7 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
     } else if (images.length === 1) {
       const hosted = await instagramFeedImage(images[0]);
       scratch.push(hosted.scratchKey);
-      creationId = await igCreateTagged(create, (c) => ({ image_url: hosted.url, caption: c ?? caption }), tags, true);
+      creationId = await igCreateTagged(create, (c) => ({ image_url: hosted.url, caption: c ?? caption, ...igAiLabel(b.target.options) }), tags, true);
     } else if (images.length > 1) {
       const children: string[] = [];
       for (const image of images.slice(0, 20)) {
@@ -414,11 +518,16 @@ export async function publishInstagramTarget(bundle: Bundle): Promise<{ remoteId
         media_type: 'CAROUSEL',
         children: children.join(','),
         caption: tags.mode === 'text' ? tags.textCaption : caption,
+        ...igAiLabel(b.target.options),
       });
     } else {
       throw new Error('Instagram needs a photo or video.');
     }
-    await waitInstagram(creationId, accessToken);
+    await waitInstagram(creationId, accessToken).catch((e) => {
+      // The story is already live: a retry of this job would post it twice.
+      if (storyId) throw new Error('The story went out, but Instagram did not finish preparing the post. Post it again without the story.');
+      throw e;
+    });
     const r = await fetch(`${IG_GRAPH}/${igId}/media_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${encodeURIComponent(accessToken)}`, { method: 'POST' });
     const j = await json(r);
     if (!r.ok || j.error || !j.id) throw new Error(errorText(j, 'Instagram publish failed.'));

@@ -29,7 +29,7 @@ import { ensureToken as ensureGmbToken } from './gmb';
 import { businessScopesOf, ensureToken as ensureTikTokBusinessToken, getBusinessProfile } from './tiktokBusiness';
 import { STATS_MAX_AGE, statsDue } from './cadence';
 import { budgetSpent, inBackoff, noteResponse } from './usage';
-export const FB_GRAPH = 'https://graph.facebook.com/v21.0';
+export const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 export const IG_GRAPH = 'https://graph.instagram.com';
 export const THREADS_API = 'https://graph.threads.net';
 const X_API = 'https://api.x.com/2';
@@ -308,6 +308,15 @@ export const isFacebookVideoId = (remoteId: string): boolean => /^\d+$/.test(rem
 /** Facebook no longer serves this object (deleted, or the Page lost access).
  *  Retrying cannot help, so it is not a job failure. */
 export class PostUnreadable extends Error {}
+
+/** The network has nothing to give for this post: it is gone (Meta words it
+ *  differently per API and code) or the platform has no stats at all. Asking
+ *  again gives the same answer, and every retry of the job re-reads the whole
+ *  account, so these never fail it. */
+export function isUnreadablePost(e: unknown): boolean {
+  if (e instanceof PostUnreadable) return true;
+  return /object .*does not exist, cannot be loaded|stats aren't available for/i.test(String((e as any)?.message ?? e ?? ''));
+}
 
 const FB_FIELDS: Record<string, string> = {
   shares: 'shares',
@@ -898,7 +907,7 @@ export async function snapshotChannel(
       });
       updated += 1;
     } catch (e: any) {
-      if (e instanceof PostUnreadable) {
+      if (isUnreadablePost(e)) {
         // Keeps the last numbers. fetched_at moves so the post follows the
         // normal cadence instead of being treated as never read.
         const saved = await writeStats({
@@ -907,7 +916,7 @@ export async function snapshotChannel(
           post_id: target.post_id,
           channel_id: c.id,
           provider: c.provider,
-          note: e.message,
+          note: String(e.message).slice(0, 300),
           fetched_at: new Date().toISOString(),
         }).then(() => true, () => false);
         if (saved) {

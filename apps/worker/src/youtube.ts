@@ -94,10 +94,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     if (access) return access;
   }
   if (!b.secrets.refresh_secret_id) {
-    throw new Error('YouTube session expired, toggle cloud publishing off and on in Connect to refresh.');
+    throw new Error('YouTube session expired, reconnect this account.');
   }
   const refresh = await readSecret(b.secrets.refresh_secret_id);
-  if (!refresh) throw new Error('YouTube session expired, toggle cloud publishing off and on in Connect to refresh.');
+  if (!refresh) throw new Error('YouTube session expired, reconnect this account.');
   const { id, secret } = await clientCreds(b.channel);
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -113,7 +113,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   const j: any = await r.json().catch(() => ({}));
   if (!j?.access_token) {
     const msg = String(j?.error_description || j?.error || 'YouTube session expired');
-    throw new Error(`${msg}, toggle cloud publishing off and on in Connect to refresh.`);
+    if (j?.error === 'invalid_grant' || /expired|revoked/i.test(msg)) {
+      throw new Error('YouTube session expired, reconnect this account.');
+    }
+    throw new Error(`YouTube sign-in failed: ${msg}`);
   }
   const newAccess = String(j.access_token);
   const newRefresh = String(j.refresh_token || refresh);
@@ -303,7 +306,7 @@ export async function publishYouTubeTarget(bundle: Bundle): Promise<{ videoId: s
     } catch (e: any) {
       if (String(e?.message ?? '') === '__EXPIRED__' && !force) return attempt(true);
       if (String(e?.message ?? '') === '__EXPIRED__') {
-        throw new Error('YouTube session expired, toggle cloud publishing off and on in Connect to refresh.');
+        throw new Error('YouTube session expired, reconnect this account.');
       }
       throw e;
     }

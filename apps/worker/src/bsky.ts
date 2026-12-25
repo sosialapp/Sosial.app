@@ -128,9 +128,9 @@ function mintedError(status: number, body: any): Error {
 export async function ensureSession(b: Bundle, force = false): Promise<Session> {
   const pdsHost = b.channel.instance_url || 'https://bsky.social';
   const did = b.channel.external_id;
-  if (!did) throw new Error('Bluesky channel missing DID, re-enable cloud publishing.');
+  if (!did) throw new Error('Bluesky channel missing DID, reconnect this account.');
   const access = b.secrets.access_secret_id ? await readSecret(b.secrets.access_secret_id) : null;
-  if (!access) throw new Error('Bluesky token missing, re-enable cloud publishing.');
+  if (!access) throw new Error('Bluesky token missing, reconnect this account.');
 
   if (jwtLike(access)) {
     const fresh =
@@ -497,7 +497,7 @@ export async function publishBlueskyTarget(bundle: Bundle): Promise<{ uri: strin
           return await publishWith(sess2, opts.images, opts.text, opts.replyTo, dids, langs);
         }
         if (String(e?.message ?? '') === '__EXPIRED__') {
-          throw new Error('Bluesky session expired, toggle cloud publishing off and on in Connect to refresh.');
+          throw new Error('Bluesky session expired, reconnect this account.');
         }
         throw e;
       }

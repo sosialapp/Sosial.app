@@ -133,6 +133,36 @@ interface PublishTry {
   subcode?: number;
 }
 
+async function containerStatus(creationId: string, tok: string): Promise<string> {
+  try {
+    const r = await fetch(
+      `${THREADS_API}/v1.0/${encodeURIComponent(creationId)}?fields=status&access_token=${tok}`,
+      { signal: signal() },
+    );
+    return String(((await r.json()) as any)?.status ?? '').toUpperCase();
+  } catch {
+    return '';
+  }
+}
+
+/** The id of the post that just went out, when the publish answer was lost. */
+async function justPublished(a: OnePost, tok: string): Promise<string | null> {
+  try {
+    const edge = a.replyToId ? 'replies' : 'threads';
+    const r = await fetch(
+      `${THREADS_API}/v1.0/${a.threadsId}/${edge}?fields=id,text,timestamp&limit=5&access_token=${tok}`,
+      { signal: signal() },
+    );
+    const rows = (((await r.json()) as any)?.data ?? []) as { id: string; text?: string; timestamp?: string }[];
+    const hit = rows.find(
+      (x) => (x.text ?? '').trim() === a.text.trim() && Date.now() - Date.parse(x.timestamp ?? '') < 5 * 60_000,
+    );
+    return hit ? String(hit.id) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** threads_publish. The 100/33 transient can hit the POST on a fresh
  *  container; one bounded retry before giving up. */
 async function publishContainer(
@@ -141,16 +171,24 @@ async function publishContainer(
   tok: string,
 ): Promise<PublishTry> {
   let pj: any = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const p = await fetch(
       `${THREADS_API}/v1.0/${a.threadsId}/threads_publish?creation_id=${encodeURIComponent(creationId)}&access_token=${tok}`,
       { method: 'POST', headers: { Authorization: `Bearer ${a.token}` }, signal: signal() },
     );
     pj = await p.json().catch(() => ({}));
-    if (p.status === 401) throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (p.status === 401) throw new Error('Threads session expired, reconnect this account.');
     if (pj?.error?.code === 100 && pj?.error?.error_subcode === 33 && attempt === 0) {
       await sleep(5000);
       continue;
+    }
+    // "An unknown error has occurred" (code 1/2) is a Meta hiccup. The post may
+    // or may not be out, so ask the container before trying again.
+    if (!pj?.id && (pj?.error?.code === 1 || pj?.error?.code === 2) && attempt < 2) {
+      await sleep(4000 * (attempt + 1));
+      const status = await containerStatus(creationId, tok);
+      if (status === 'PUBLISHED') return { id: (await justPublished(a, tok)) ?? creationId };
+      if (status === 'FINISHED') continue;
     }
     break;
   }
@@ -190,7 +228,7 @@ export async function publishOne(a: OnePost): Promise<string> {
       signal: signal(),
     });
     cj = await c.json().catch(() => ({}));
-    if (c.status === 401) throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (c.status === 401) throw new Error('Threads session expired, reconnect this account.');
     if (cj?.error?.code === 100 && cj?.error?.error_subcode === 33 && attempt < 2) {
       await sleep(attempt === 0 ? 5000 : 15000);
       continue;
@@ -248,7 +286,7 @@ async function patchExpiry(channelId: string, expiresAt: Date): Promise<void> {
  *  attempt comes in about a day, when the 24-hour floor has certainly passed. */
 const THREADS_RETRY_SOON_MS = 17 * 24 * 60 * 60 * 1000;
 
-const THREADS_DEAD_MSG = 'Threads session expired, toggle cloud publishing off and on in Connect to refresh.';
+const THREADS_DEAD_MSG = 'Threads session expired, reconnect this account.';
 
 /** The token answers /me. A refused refresh alone never proves a dead login. */
 async function tokenAlive(token: string): Promise<boolean> {
@@ -295,7 +333,7 @@ async function currentSecret(channelId: string, loadedId: string): Promise<{ id:
  */
 export async function ensureToken(b: Bundle, force = false): Promise<string> {
   if (!b.secrets.access_secret_id) {
-    throw new Error('Threads token missing, re-enable cloud publishing.');
+    throw new Error('Threads token missing, reconnect this account.');
   }
   let secretId = b.secrets.access_secret_id;
   let expiresAt = b.secrets.expires_at;
@@ -404,7 +442,7 @@ async function publishCarousel(args: {
       signal: signal(),
     });
     const cj: any = await c.json().catch(() => ({}));
-    if (c.status === 401) throw new Error('Threads session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (c.status === 401) throw new Error('Threads session expired, reconnect this account.');
     if (cj?.error || !cj?.id) throw new Error(gerr(cj, 'Threads carousel item failed', 'carousel-item') + codeHint(cj));
     children.push(String(cj.id));
   }
@@ -436,8 +474,8 @@ async function publishCarousel(args: {
 export async function publishThreadsTarget(bundle: Bundle): Promise<{ remoteId: string; remoteUrl: string }> {
   const b = bundle as Bundle;
   const savedId = b.channel.external_id;
-  if (!savedId) throw new Error('Threads channel missing user ID, re-enable cloud publishing.');
-  if (!b.secrets.access_secret_id) throw new Error('Threads token missing, re-enable cloud publishing.');
+  if (!savedId) throw new Error('Threads channel missing user ID, reconnect this account.');
+  if (!b.secrets.access_secret_id) throw new Error('Threads token missing, reconnect this account.');
   // Extends the long-lived token in place when it is near death; publishes on
   // day 59 are the ones that used to fail with a bare 401.
   const token = await ensureToken(b);

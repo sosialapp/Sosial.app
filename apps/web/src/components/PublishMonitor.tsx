@@ -32,6 +32,7 @@ export default function PublishMonitor({
   scheduleIso = null,
   doneLabel = 'Go to queue',
   channels = [],
+  approval = false,
 }: {
   postIds: string[];
   onDone: () => void;
@@ -40,6 +41,8 @@ export default function PublishMonitor({
   scheduleIso?: string | null;
   /** Settled-state button: where landing implies the label (queue nav vs close). */
   doneLabel?: string;
+  /** Schedule mode for a teammate: the post waits for an owner or admin. */
+  approval?: boolean;
   /** The accounts being posted to, so rows show from the start with their faces. */
   channels?: { id: string; provider: string; avatar?: string; name: string }[];
 }) {
@@ -126,6 +129,8 @@ export default function PublishMonitor({
   const failed = rows.filter((r) => r.status === 'failed').length;
   const skipped = rows.filter((r) => r.status === 'skipped').length;
   const settled = rows.length > 0 && pending === 0;
+  // A teammate's post goes to Approvals instead of out (p343).
+  const waiting = scheduled ? approval : settled && rows.some((r) => r.status === 'needs_approval');
 
   // Schedule mode is a two-step save: working until the row lands, then done.
   const saved = scheduled && postIds.length > 0;
@@ -148,6 +153,8 @@ export default function PublishMonitor({
           ? error || 'Failed'
           : status === 'skipped'
             ? 'Skipped'
+            : status === 'needs_approval'
+              ? 'Needs approval'
             : status === 'publishing'
               ? 'Posting…'
               : 'Waiting…';
@@ -177,7 +184,9 @@ export default function PublishMonitor({
       }));
   const count = rows.length || channels.length;
 
-  const title = scheduled
+  const title = waiting && done
+    ? 'Sent for approval'
+    : scheduled
     ? saved
       ? 'Scheduled'
       : 'Scheduling…'
@@ -191,7 +200,9 @@ export default function PublishMonitor({
           ? `Posted, ${skipped} skipped`
           : 'Posted';
 
-  const subtitle = scheduled
+  const subtitle = waiting && done
+    ? 'It goes out once an owner or admin approves it.'
+    : scheduled
     ? saved
       ? whenLabel
         ? `Goes out ${whenLabel}`

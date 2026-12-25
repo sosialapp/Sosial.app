@@ -40,7 +40,9 @@ const TRANSIENT = [
   /bad gateway|service unavailable|gateway time/i,
   /temporar(y|ily) (unavailable|error|issue)/i,
   /an unexpected error has occurred.*retry/i,
-  /please retry|try again later/i,
+  /please retry|try again later|retry shortly/i,
+  // The network is still preparing our upload; nothing has been posted yet.
+  /still processing/i,
   /is_transient["']?\s*:\s*true/i,
 ];
 
@@ -51,6 +53,8 @@ const PERMANENT = [
   /expired|revoked|re-?connect|reauth|invalid (oauth|access) token|session has been invalidated/i,
   /permission|not authori[sz]ed|forbidden|\b(401|403)\b/i,
   /could not process the video/i,
+  // TikTok already has the post; a second try could publish it twice.
+  /may still land/i,
 ];
 
 export function publishErrorKind(message: unknown): PublishErrorKind {

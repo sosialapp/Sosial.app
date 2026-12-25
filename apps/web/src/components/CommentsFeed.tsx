@@ -144,11 +144,14 @@ function PostThumb({ post, size }: { post: PostContext | undefined; size: number
 
 export default function CommentsFeed({
   channels,
+  limited = false,
   workspaceId,
   reloadKey = 0,
   query = '',
 }: {
   channels: ConnectedChannel[];
+  /** This teammate has only some of the team's channels. */
+  limited?: boolean;
   workspaceId: string;
   reloadKey?: number;
   /** Search words (lib/communitySearch searchTerm); empty = the whole feed. */
@@ -714,14 +717,18 @@ export default function CommentsFeed({
           title={
             show === 'open' && groups.length
               ? 'All caught up'
-              : chan === 'all'
+              : limited && channels.length === 0
+                ? 'No comments for you here'
+                : chan === 'all'
                 ? 'No comments yet'
                 : 'No comments on this channel yet'
           }
         >
           {show === 'open' && groups.length
             ? 'Every comment has an answer from you, or is hidden.'
-            : 'Publish to your channels, get a comment, and it lands here when the engine sweeps - every 5 minutes or on Refresh.'}
+            : limited && channels.length === 0
+              ? 'You have no channels in this team yet. Ask an owner or admin to give you some in Team.'
+              : 'Publish to your channels, get a comment, and it lands here when the engine sweeps - every 5 minutes or on Refresh.'}
         </PaneEmpty>
       ) : (
         <ul

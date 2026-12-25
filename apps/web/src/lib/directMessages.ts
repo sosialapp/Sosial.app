@@ -26,7 +26,7 @@ export const NO_START_DM: Record<string, string> = {
   youtube: 'YouTube has no direct messages.',
   linkedin: 'LinkedIn only offers messaging to approved partners.',
   tiktok: 'TikTok has no direct messages API.',
-  tiktok_business: 'TikTok Business only lets you reply after the person messages you first.',
+  tiktok_business: 'TikTok only lets you reply after the person messages you first.',
   pinterest: 'Pinterest has no direct messages API.',
   x: 'X messages are off on this server (X_INBOX).',
 };

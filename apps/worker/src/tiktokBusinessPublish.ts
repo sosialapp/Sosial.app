@@ -60,6 +60,7 @@ export function businessVideoPostInfo(tt: Tt, caption: string): Record<string, u
     disable_stitch: tt.disableStitch,
     is_brand_organic: tt.brandOrganic,
     is_branded_content: tt.brandContent,
+    ...(tt.aiGenerated ? { is_ai_generated: true } : {}),
     ...(typeof tt.coverTimestampMs === 'number' && tt.coverTimestampMs >= 0
       ? { thumbnail_offset: Math.round(tt.coverTimestampMs) }
       : {}),

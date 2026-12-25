@@ -52,7 +52,7 @@ function wrapError(e: unknown, label: string, messaging = false): Error {
   if (e instanceof MissingScope) {
     if (messaging) {
       return new MissingScope(
-        `${label}: TikTok Business messages are not available for this account. It needs a TikTok Business account with messaging access. Reconnect TikTok Business and allow the messaging permissions.`,
+        `${label}: TikTok messages are not available for this account. TikTok has not given it messaging access. Reconnect TikTok and allow the messaging permissions.`,
       );
     }
     return new MissingScope(`${label}: ${e.message}`);
@@ -61,13 +61,13 @@ function wrapError(e: unknown, label: string, messaging = false): Error {
     if (e.code === 40104 || e.code === 40105) {
       if (messaging) {
         return new MissingScope(
-          `${label}: TikTok Business messages are not available for this account. It needs a TikTok Business account with messaging access. Reconnect TikTok Business and allow the messaging permissions.`,
+          `${label}: TikTok messages are not available for this account. TikTok has not given it messaging access. Reconnect TikTok and allow the messaging permissions.`,
         );
       }
-      return new Error('TikTok Business session expired, reconnect TikTok Business.');
+      return new Error('TikTok session expired, reconnect TikTok.');
     }
     if (e.code === 40130) {
-      return new MissingScope(`${label}: TikTok Business permission missing (${e.message}). Reconnect TikTok Business and allow the permissions.`);
+      return new MissingScope(`${label}: TikTok permission missing (${e.message}). Reconnect TikTok and allow the permissions.`);
     }
     return new Error(`${label}: ${e.message}`);
   }
@@ -197,7 +197,7 @@ export const tiktokBusiness: InboxAdapter = {
         );
       } catch (e) {
         if (type === 'SINGLE') {
-          throw wrapError(e, 'TikTok Business messages', true);
+          throw wrapError(e, 'TikTok messages', true);
         }
       }
     }
@@ -254,14 +254,14 @@ export const tiktokBusiness: InboxAdapter = {
       items.sort((a, b) => a.sentAt.localeCompare(b.sentAt));
       return { items, cursor: null };
     } catch (e) {
-      throw wrapError(e, 'TikTok Business messages', true);
+      throw wrapError(e, 'TikTok messages', true);
     }
   },
 
   async sendMessage(account, conversationId, content): Promise<SendResult> {
     const text = content.text.trim();
-    if (!text) throw new Error('TikTok Business message is empty.');
-    if (text.length > 6000) throw new Error('TikTok Business messages are limited to 6000 characters.');
+    if (!text) throw new Error('TikTok message is empty.');
+    if (text.length > 6000) throw new Error('TikTok messages are limited to 6000 characters.');
     try {
       const data = await req<any>(account, '/business/message/send/', {
         method: 'POST',
@@ -278,7 +278,7 @@ export const tiktokBusiness: InboxAdapter = {
         sentAt: new Date().toISOString(),
       };
     } catch (e) {
-      throw wrapError(e, 'TikTok Business message', true);
+      throw wrapError(e, 'TikTok message', true);
     }
   },
 
@@ -300,7 +300,7 @@ export const tiktokBusiness: InboxAdapter = {
         : null;
       return { items: flattenComments(data), cursor: next };
     } catch (e) {
-      throw wrapError(e, 'TikTok Business comments');
+      throw wrapError(e, 'TikTok comments');
     }
   },
 
@@ -323,8 +323,8 @@ export const tiktokBusiness: InboxAdapter = {
 
   async replyToComment(account, commentId, content, postId): Promise<SendResult> {
     const text = content.text.trim();
-    if (!text) throw new Error('TikTok Business reply is empty.');
-    if (!postId) throw new Error('TikTok Business comment is missing its video, refresh the comments.');
+    if (!text) throw new Error('TikTok reply is empty.');
+    if (!postId) throw new Error('TikTok comment is missing its video, refresh the comments.');
     try {
       const data = await req<any>(account, '/business/comment/reply/create/', {
         method: 'POST',
@@ -340,12 +340,12 @@ export const tiktokBusiness: InboxAdapter = {
         sentAt: new Date().toISOString(),
       };
     } catch (e) {
-      throw wrapError(e, 'TikTok Business reply');
+      throw wrapError(e, 'TikTok reply');
     }
   },
 
   async setCommentHidden(account, commentId, hide, postId): Promise<void> {
-    if (!postId) throw new Error('TikTok Business comment is missing its video, refresh the comments.');
+    if (!postId) throw new Error('TikTok comment is missing its video, refresh the comments.');
     try {
       await req(account, '/business/comment/hide/', {
         method: 'POST',
@@ -357,7 +357,7 @@ export const tiktokBusiness: InboxAdapter = {
         },
       });
     } catch (e) {
-      throw wrapError(e, 'TikTok Business comment moderation');
+      throw wrapError(e, 'TikTok comment moderation');
     }
   },
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { facebookStats, isFacebookVideoId, PostUnreadable } from './stats';
+import { facebookStats, isFacebookVideoId, isUnreadablePost, PostUnreadable } from './stats';
 
 describe('isFacebookVideoId', () => {
   it('treats a bare numeric id as a video and page_post ids as posts', () => {
@@ -90,5 +90,17 @@ describe('facebookStats', () => {
     const s = await facebookStats('121_343', read);
     expect(s.shares).toBe(4);
     expect(s.note).toMatch(/pages_read_user_content/);
+  });
+});
+
+describe('isUnreadablePost', () => {
+  it('knows a deleted post in every wording Meta uses', () => {
+    expect(isUnreadablePost(new Error("Unsupported get request. Object with ID '181' does not exist, cannot be loaded due to missing permissions, or does not support this operation"))).toBe(true);
+    expect(isUnreadablePost(new Error('(#10) Object does not exist, cannot be loaded due to missing permission or reviewable feature'))).toBe(true);
+    expect(isUnreadablePost(new Error("Stats aren't available for telegram via its API."))).toBe(true);
+  });
+  it('still fails on an expired login or an outage', () => {
+    expect(isUnreadablePost(new Error('Error validating access token: Session has expired'))).toBe(false);
+    expect(isUnreadablePost(new Error('An unknown error has occurred.'))).toBe(false);
   });
 });

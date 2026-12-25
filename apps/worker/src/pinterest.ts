@@ -41,7 +41,6 @@ export function pinContentToken(oauthToken: string): string {
   return pinSandbox() && sandboxToken ? sandboxToken : oauthToken;
 }
 const PIN_TOKEN_ENDPOINT = 'https://api.pinterest.com/v5/oauth/token';
-const PIN_SCOPES = 'boards:read,pins:read,pins:write,user_accounts:read';
 const MAX_IMAGES = 4;
 const MAX_TITLE = 100;
 const MAX_DESC = 800;
@@ -65,6 +64,11 @@ function perr(j: any, status: number, fallback: string): string {
     (typeof j?.error === 'string' ? j.error : j?.error?.message) ||
     j?.message;
   const base = typeof m === 'string' && m.length > 0 ? m : fallback;
+  // Code 3: the login works but was approved without a permission we now ask
+  // for (boards:write). Renewing cannot add it, only a new sign-in can.
+  if (status === 401 && (j?.code === 3 || /sufficient permissions/i.test(base))) {
+    return 'Pinterest did not allow publishing with this login, reconnect Pinterest to approve it.';
+  }
   if (status === 401) return 'Pinterest session expired, reconnect Pinterest.';
   if (status === 403) return `${base}, the app may lack a scope or production access; check developers.pinterest.com.`;
   if (status === 429) return 'Pinterest rate limit hit, the job will retry shortly.';
@@ -119,10 +123,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   return leasedRefresh(b.channel.id, b.secrets, force, async (s) => {
     if (!s.refresh_token_secret_id) {
-      throw new Error('Pinterest session expired, toggle cloud publishing off and on in Connect to refresh.');
+      throw new Error('Pinterest session expired, reconnect this account.');
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
-    if (!refresh) throw new Error('Pinterest session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (!refresh) throw new Error('Pinterest session expired, reconnect this account.');
     const { id, secret } = await clientCreds(b.channel);
     const r = await fetch(PIN_TOKEN_ENDPOINT, {
       method: 'POST',
@@ -133,7 +137,7 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
       body: new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: refresh,
-        scope: PIN_SCOPES,
+        // No scope: the renewed login keeps exactly what the person approved.
       }).toString(),
     });
     const j: any = await r.json().catch(() => ({}));
@@ -186,7 +190,7 @@ export function s3Reason(xml: string): string {
   return [code, msg].filter(Boolean).join(': ').slice(0, 160);
 }
 
-async function createImagePin(boardId: string, token: string, title: string, description: string, buf: Buffer, mime: string, tag: string, link?: string): Promise<string> {
+async function createImagePin(boardId: string, token: string, title: string, description: string, buf: Buffer, mime: string, tag: string, link?: string, aiDisclosures: string[] = []): Promise<string> {
   if (buf.byteLength > MAX_BYTES) {
     throw new Error(`${tag}: over Pinterest’s 10 MB limit.`);
   }
@@ -196,6 +200,7 @@ async function createImagePin(boardId: string, token: string, title: string, des
     body: JSON.stringify({
       board_id: boardId,
       ...(link ? { link } : {}),
+      ...(aiDisclosures.length ? { ai_disclosures: { values: aiDisclosures } } : {}),
       title: fit(title, MAX_TITLE),
       description: fit(description, MAX_DESC),
       media_source: {
@@ -218,7 +223,7 @@ export async function createVideoPin(
   description: string,
   buf: Buffer | null,
   mime: string,
-  extras: { link?: string; coverImageUrl?: string; coverKeyFrameTime?: number } = {},
+  extras: { link?: string; coverImageUrl?: string; coverKeyFrameTime?: number; aiDisclosures?: string[] } = {},
   stream?: { open: () => Promise<ReadableStream<Uint8Array> | null>; byteSize: number },
 ): Promise<string> {
   if (stream && stream.byteSize > MAX_VIDEO_BYTES) {
@@ -326,6 +331,7 @@ export async function createVideoPin(
     body: JSON.stringify({
       board_id: boardId,
       ...(extras.link ? { link: extras.link } : {}),
+      ...(extras.aiDisclosures?.length ? { ai_disclosures: { values: extras.aiDisclosures } } : {}),
       title: fit(title, MAX_TITLE),
       description: fit(description, MAX_DESC),
       // Pinterest refuses a video Pin without a cover (400 "Please provide
@@ -374,6 +380,7 @@ async function publishPinterestTargetOnce(bundle: Bundle, force: boolean): Promi
   const link = typeof o.pinLink === 'string' && /^https?:\/\//i.test(o.pinLink.trim()) ? o.pinLink.trim() : undefined;
   const coverImageUrl = typeof o.pinCoverImageUrl === 'string' && /^https?:\/\//i.test(o.pinCoverImageUrl.trim()) ? o.pinCoverImageUrl.trim() : undefined;
   const coverFrame = typeof o.pinCoverKeyFrameTime === 'number' && Number.isFinite(o.pinCoverKeyFrameTime) ? Math.max(0, o.pinCoverKeyFrameTime) : undefined;
+  const aiDisclosures = Array.isArray(o.pinAiDisclosures) ? o.pinAiDisclosures.map(String) : [];
   const images = (b.media ?? [])
     .filter((m) => m.kind === 'image')
     .sort((a, z) => a.position - z.position)
@@ -395,7 +402,7 @@ async function publishPinterestTargetOnce(bundle: Bundle, force: boolean): Promi
     ids.push(await createVideoPin(
       boardId, token, titleOverride || firstLine || 'Sosial video', caption, null,
       videoMime(video.storage_path, video.mime_type),
-      { link, coverImageUrl, coverKeyFrameTime: coverFrame },
+      { link, coverImageUrl, coverKeyFrameTime: coverFrame, aiDisclosures },
       {
         byteSize,
         open: async () => (await storageStream('post-media', video.storage_path))?.body ?? null,
@@ -414,7 +421,7 @@ async function publishPinterestTargetOnce(bundle: Bundle, force: boolean): Promi
     } catch (e: any) {
       throw new Error(`Photo ${i + 1}/${images.length}: download failed, ${e?.message ?? 'storage error'}`);
     }
-    ids.push(await createImagePin(boardId, token, title, caption, raw, imageMime(m.storage_path, m.mime_type), `Photo ${i + 1}/${images.length}`, link));
+    ids.push(await createImagePin(boardId, token, title, caption, raw, imageMime(m.storage_path, m.mime_type), `Photo ${i + 1}/${images.length}`, link, aiDisclosures));
   }
   const first = ids[0] ?? '';
   info(`pinterest target ${b.target.id}: PINS x${ids.length}`);

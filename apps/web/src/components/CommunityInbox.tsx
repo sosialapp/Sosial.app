@@ -25,11 +25,14 @@ type InboxTab = 'comments' | 'messages';
 
 export default function CommunityInbox({
   channels,
+  mine,
   workspaceId,
   plan,
   initialTab = 'comments',
 }: {
   channels: ConnectedChannel[];
+  /** The channels this person has in Team: their comments and chats. */
+  mine: ConnectedChannel[];
   workspaceId: string;
   plan: string;
   /** ?tab=messages lands straight on the DM inbox (section pills link here). */
@@ -188,11 +191,12 @@ export default function CommunityInbox({
       ) : null}
 
       {tab === 'comments' ? (
-        <CommentsFeed channels={channels} workspaceId={workspaceId} reloadKey={reloadKey} query={query} />
+        <CommentsFeed channels={mine} limited={mine.length < channels.length} workspaceId={workspaceId} reloadKey={reloadKey} query={query} />
       ) : (
         <MessagesInbox
           workspaceId={workspaceId}
-          channels={channels}
+          channels={mine}
+          limited={mine.length < channels.length}
           paid={plan !== 'free'}
           reloadKey={reloadKey}
           query={query}

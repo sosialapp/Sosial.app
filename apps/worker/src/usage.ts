@@ -16,6 +16,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MINUTE } from './cadence';
+import { info } from './logger';
 
 /** Back off once any window is this full (percent). */
 export const SOFT_PCT = 80;
@@ -157,6 +158,21 @@ export function appLevelHold(status: number, headers: HeaderLike, body?: any, no
   return null;
 }
 
+/** Hourly line with the fullest Meta app window seen, so the headroom is
+ *  visible before anything has to be held back. */
+let peak = -1;
+let peakSince = Date.now() - 55 * MINUTE;
+export function notePeak(headers: HeaderLike, now = Date.now()): number | null {
+  const pct = fullest(json(headers.get('x-app-usage')));
+  if (pct !== null && pct > peak) peak = pct;
+  if (peak < 0 || now - peakSince < 60 * MINUTE) return null;
+  const seen = peak;
+  peak = -1;
+  peakSince = now;
+  info(`Meta app usage: peak ${Math.round(seen)}% this hour (background reads pause at ${SOFT_PCT}%)`);
+  return seen;
+}
+
 /* ------------------------------ job context ------------------------------ */
 
 export class Tracker {
@@ -166,6 +182,7 @@ export class Tracker {
   limited = false;
 
   observe(status: number, headers: HeaderLike, body?: any, now = Date.now()): void {
+    notePeak(headers, now);
     const app = appLevelHold(status, headers, body, now);
     if (app !== null) holdMetaApp(app);
     const r = readUsage(status, headers, body, now);

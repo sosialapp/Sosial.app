@@ -40,7 +40,7 @@ const registry: Record<string, InboxAdapter> = {
 
 /** Providers with chat/comment capability but no unified support yet. */
 const notAvailable: Record<string, string> = {
-  tiktok: 'Unified messaging for TikTok is not available, the API only exposes comments. Connect TikTok Business for comments and DMs.',
+  tiktok: 'Unified messaging for TikTok is not available, the API only exposes comments. Reconnect TikTok in Channels to get comments.',
   pinterest: 'Messaging and comment management are not exposed by the Pinterest API.',
   ghost: 'The Ghost Admin API does not expose comments, so Ghost channels publish only.',
   discord: 'Discord webhooks can post but cannot read replies, so Discord channels publish only.',

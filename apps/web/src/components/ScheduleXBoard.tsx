@@ -325,7 +325,15 @@ export default function ScheduleXBoard({
   const [selectedKey, setSelectedKey] = useState(() => dayKey(new Date()));
   const [err, setErr] = useState<string | null>(null);
   /** Null = all. Set = only these channel ids / statuses. */
-  const [chanFilter, setChanFilter] = useState<string[] | null>(null);
+  const [chanPick, setChanPick] = useState<string[] | null>(null);
+  /** Disconnected accounts stay as 'revoked' rows so old posts keep their name
+   *  and picture, but they get no column on the board and no filter button. */
+  const shownChannels = useMemo(() => channels.filter((c) => c.status !== 'revoked'), [channels]);
+  /** A picked channel that is disconnected while the page is open drops out. */
+  const chanFilter = useMemo(() => {
+    const kept = chanPick?.filter((id) => shownChannels.some((c) => c.id === id));
+    return kept?.length ? kept : null;
+  }, [chanPick, shownChannels]);
   const [statusFilter, setStatusFilter] = useState<string[] | null>(null);
   const [pending, startTransition] = useTransition();
   // Schedule-X renders client-side only (local timezone + Temporal).
@@ -392,11 +400,9 @@ export default function ScheduleXBoard({
   /** Channel rail: the first pick narrows to that channel, later picks add
    *  or drop channels; nothing left (or everything) means all again. */
   const pickChan = (id: string) => {
-    setChanFilter((prev) => {
-      if (!prev) return [id];
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      return next.length === 0 || next.length === channels.length ? null : next;
-    });
+    if (!chanFilter) return setChanPick([id]);
+    const next = chanFilter.includes(id) ? chanFilter.filter((x) => x !== id) : [...chanFilter, id];
+    setChanPick(next.length === 0 || next.length === shownChannels.length ? null : next);
   };
 
   const toggleStatus = (s: string) => {
@@ -1353,7 +1359,7 @@ export default function ScheduleXBoard({
   /** The viewed week, one column per channel, each split into its seven days
    *  (a post to three channels shows in all three). Respects the filters. */
   const boardColumns = useMemo(() => {
-    const shown = channels.filter((c) => !chanFilter || chanFilter.includes(c.id));
+    const shown = shownChannels.filter((c) => !chanFilter || chanFilter.includes(c.id));
     return shown.map((c) => ({
       channel: c,
       days: weekDays.map((d) => {
@@ -1365,7 +1371,7 @@ export default function ScheduleXBoard({
         };
       }),
     }));
-  }, [channels, chanFilter, weekDays, byDay]);
+  }, [shownChannels, chanFilter, weekDays, byDay]);
 
   /** Drag and drop on the board. A card can land on any day of its own column
    *  (new day) or of a channel the post doesn't go to yet (new channel). The
@@ -1927,7 +1933,7 @@ export default function ScheduleXBoard({
         <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
         {/* Channel rail: every connected account as an avatar. Tap one to
             see only it, tap more to add them, tap All to bring back the lot. */}
-        {channels.length > 1 ? (
+        {shownChannels.length > 1 ? (
           <div
             role="group"
             aria-label={t('cChannels')}
@@ -1935,7 +1941,7 @@ export default function ScheduleXBoard({
           >
             <button
               type="button"
-              onClick={() => setChanFilter(null)}
+              onClick={() => setChanPick(null)}
               aria-pressed={!chanFilter}
               className={`h-8 shrink-0 rounded-full px-3 text-xs font-bold transition ${
                 chanFilter ? 'text-muted hover:bg-surface hover:text-ink' : 'bg-ink text-bone'
@@ -1943,7 +1949,7 @@ export default function ScheduleXBoard({
             >
               {t('calAllShort')}
             </button>
-            {channels.map((c) => {
+            {shownChannels.map((c) => {
               const net = providerMeta(c.provider).label;
               const own = c.display_name?.trim();
               const label = own && own !== net ? `${net} · ${own}` : net;
@@ -2025,7 +2031,7 @@ export default function ScheduleXBoard({
           <button
             type="button"
             onClick={() => {
-              setChanFilter(null);
+              setChanPick(null);
               setStatusFilter(null);
             }}
             className="text-xs font-medium text-muted underline-offset-2 transition hover:text-ink hover:underline"

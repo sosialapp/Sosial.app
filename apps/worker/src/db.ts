@@ -29,6 +29,8 @@ export interface Job {
     | 'push_user'
     // weekly content bank auto-learn: best posts → style examples (p213)
     | 'learn_bank'
+    // TikTok Shop orders and commission (p331, see src/tiktokShopOrders.ts)
+    | 'sync_shop_orders'
     // Posts view (p248): refresh the latest 50, delete any of them on the network
     | 'sync_channel_posts'
     | 'delete_channel_post'
@@ -38,6 +40,7 @@ export interface Job {
     | 'sync_mentions'
     | 'zap_daily'
     | 'zap_report'
+    | 'zap_chat_post'
     | 'cleanup_payg_post'
     | 'deliver_webhook';
   payload: Record<string, any>;

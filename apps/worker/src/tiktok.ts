@@ -57,7 +57,7 @@ function friendly(code: string, fallback: string): string {
     case 'scope_not_authorized':
       return 'TikTok is missing the video.publish permission, disconnect and reconnect TikTok.' + tag;
     case 'access_token_invalid':
-      return 'TikTok session expired, toggle cloud publishing off and on in Connect to refresh.' + tag;
+      return 'TikTok session expired, reconnect this account.' + tag;
     case 'url_ownership_unverified':
       return 'TikTok only pulls photos from a domain you own and have verified, set the photo host in Connect → TikTok (video posts don’t need it).' + tag;
     case 'picture_size_check_failed':
@@ -100,6 +100,10 @@ interface TtOptions {
   coverTimestampMs?: number;
   /** Photo carousel cover, 0-based index into the uploaded photos. */
   coverIndex?: number;
+  /** "Creator labeled as AI-generated". TikTok can't take it off later. */
+  aiGenerated?: boolean;
+  /** false = no recommended sound on a photo post. */
+  autoAddMusic?: boolean;
   /** Photo carousel full description (Zernio tiktokSettings.description). */
   description?: string;
 }
@@ -114,6 +118,7 @@ function videoPostInfo(o: TtOptions, caption: string): Record<string, unknown> {
     disable_stitch: o.disableStitch,
     brand_organic_toggle: o.brandOrganic,
     brand_content_toggle: o.brandContent,
+    ...(o.aiGenerated ? { is_aigc: true } : {}),
     ...(typeof o.coverTimestampMs === 'number' && o.coverTimestampMs >= 0
       ? { video_cover_timestamp_ms: Math.round(o.coverTimestampMs) }
       : {}),
@@ -129,7 +134,7 @@ function photoPostInfo(o: TtOptions, caption: string): Record<string, unknown> {
     ...(description ? { description } : {}),
     privacy_level: o.privacy,
     disable_comment: o.disableComment,
-    auto_add_music: true,
+    auto_add_music: o.autoAddMusic !== false,
     brand_organic_toggle: o.brandOrganic,
     brand_content_toggle: o.brandContent,
   };
@@ -144,6 +149,10 @@ function photoPostInfo(o: TtOptions, caption: string): Record<string, unknown> {
  */
 export function optionsOf(options: any, saved?: any): TtOptions {
   const o = (options ?? {}) as Record<string, unknown>;
+  const labels = {
+    ...(o.aiGenerated === true ? { aiGenerated: true } : {}),
+    ...(o.ttAutoAddMusic === false ? { autoAddMusic: false } : {}),
+  };
   const own = String(o.ttPrivacy ?? '').trim();
   const d = (saved ?? null) as Record<string, unknown> | null;
   if (!own && d && typeof d.privacy === 'string' && d.privacy.trim()) {
@@ -155,6 +164,7 @@ export function optionsOf(options: any, saved?: any): TtOptions {
       disableStitch: d.allowStitch !== true,
       brandOrganic: d.brandOrganic === true,
       brandContent: d.brandContent === true,
+      ...labels,
       ...(typeof o.ttCoverMs === 'number' && Number.isFinite(o.ttCoverMs)
         ? { coverTimestampMs: Number(o.ttCoverMs) }
         : {}),
@@ -173,6 +183,7 @@ export function optionsOf(options: any, saved?: any): TtOptions {
     disableStitch: o.ttDisableStitch === true,
     brandOrganic: o.ttBrandOrganic === true,
     brandContent: o.ttBrandContent === true,
+    ...labels,
     ...(typeof o.ttCoverMs === 'number' && Number.isFinite(o.ttCoverMs)
       ? { coverTimestampMs: Number(o.ttCoverMs) }
       : {}),
@@ -233,10 +244,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   return leasedRefresh(b.channel.id, b.secrets, force, async (s) => {
     if (!s.refresh_token_secret_id) {
-      throw new Error('TikTok session expired, toggle cloud publishing off and on in Connect to refresh.');
+      throw new Error('TikTok session expired, reconnect this account.');
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
-    if (!refresh) throw new Error('TikTok session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (!refresh) throw new Error('TikTok session expired, reconnect this account.');
     const { key, secret } = await clientCreds(b.channel);
     const r = await fetch(TT_TOKEN_ENDPOINT, {
       method: 'POST',
@@ -482,6 +493,8 @@ async function publishPhotos(token: string, urls: string[], title: string, tt: T
       },
       post_mode: 'DIRECT_POST',
       media_type: 'PHOTO',
+      // On photo posts the label sits beside post_info, not inside it.
+      ...(tt.aiGenerated ? { is_aigc: true } : {}),
     }),
   });
   const j: any = await init.json().catch(() => ({}));

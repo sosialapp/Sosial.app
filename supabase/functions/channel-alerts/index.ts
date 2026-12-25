@@ -15,7 +15,7 @@ import { channelAlertHtml } from "./email.ts";
 
 const NAMES: Record<string, string> = {
   x: "X", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", facebook: "Facebook",
-  tiktok: "TikTok", tiktok_business: "TikTok Business", youtube: "YouTube", linkedin: "LinkedIn", pinterest: "Pinterest",
+  tiktok: "TikTok", tiktok_business: "TikTok", youtube: "YouTube", linkedin: "LinkedIn", pinterest: "Pinterest",
   mastodon: "Mastodon", telegram: "Telegram", discord: "Discord", wordpress: "WordPress",
   devto: "DEV", hashnode: "Hashnode", ghost: "Ghost", vk: "VK", gmb: "Google Business",
 };

@@ -73,13 +73,13 @@ export async function businessRequest<T = any>(o: BusinessRequest): Promise<T> {
   });
   const j = r.data;
   if (!j || typeof j !== 'object') {
-    throw new BusinessApiError(-1, `TikTok Business request failed (HTTP ${r.status}).`);
+    throw new BusinessApiError(-1, `TikTok request failed (HTTP ${r.status}).`);
   }
   const code = Number(j.code ?? -1);
   if (code !== 0) {
-    const msg = String(j.message ?? (j.raw ? `HTTP ${r.status}: ${j.raw}` : `TikTok Business error ${code}`));
+    const msg = String(j.message ?? (j.raw ? `HTTP ${r.status}: ${j.raw}` : `TikTok error ${code}`));
     if (code === 40100) throw new RateLimited(60);
-    if (code === 40130) throw new MissingScope(`TikTok Business: ${msg}`);
+    if (code === 40130) throw new MissingScope(`TikTok: ${msg}`);
     throw new BusinessApiError(code, msg);
   }
   return (j.data ?? {}) as T;
@@ -89,7 +89,7 @@ function clientCreds(): { id: string; secret: string } {
   const id = env('TT_BUSINESS_CLIENT_ID') || env('TIKTOK_BUSINESS_CLIENT_ID');
   const secret = env('TT_BUSINESS_CLIENT_SECRET') || env('TIKTOK_BUSINESS_CLIENT_SECRET');
   if (!id || !secret) {
-    throw new Error('TikTok Business needs TT_BUSINESS_CLIENT_ID + TT_BUSINESS_CLIENT_SECRET on the worker.');
+    throw new Error('TikTok needs TT_BUSINESS_CLIENT_ID + TT_BUSINESS_CLIENT_SECRET on the worker.');
   }
   return { id, secret };
 }
@@ -127,10 +127,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   return leasedRefresh(b.channel.id, b.secrets, force, async (s) => {
     if (!s.refresh_token_secret_id) {
-      throw new Error('TikTok Business session expired, reconnect TikTok Business.');
+      throw new Error('TikTok session expired, reconnect TikTok.');
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
-    if (!refresh) throw new Error('TikTok Business session expired, reconnect TikTok Business.');
+    if (!refresh) throw new Error('TikTok session expired, reconnect TikTok.');
     const { id, secret } = clientCreds();
     const r = await fetch(`${TT_BUSINESS_API}/tt_user/oauth2/refresh_token/`, {
       method: 'POST',
@@ -146,9 +146,9 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     const j: any = await r.json().catch(() => ({}));
     const d = j?.data ?? {};
     if (Number(j?.code) !== 0 || !d.access_token) {
-      const msg = String(j?.message || `TikTok Business token refresh failed (HTTP ${r.status})`);
+      const msg = String(j?.message || `TikTok token refresh failed (HTTP ${r.status})`);
       if ([40104, 40105, 40131].includes(Number(j?.code)) || /invalid|expired|revoked/i.test(msg)) {
-        throw new Error('TikTok Business session expired, reconnect TikTok Business.');
+        throw new Error('TikTok session expired, reconnect TikTok.');
       }
       throw new Error(`${msg}, will retry.`);
     }

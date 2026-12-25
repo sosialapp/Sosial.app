@@ -38,7 +38,7 @@ function threadsError(label: string, data: any, status: number): Error {
   const message = String(e.message ?? data?.message ?? `request failed (${status})`);
   if (status === 401 || Number(e.code) === 190) {
     return new Error(
-      `${label}: Threads session expired, toggle cloud publishing off and on in Connect to refresh.`,
+      `${label}: Threads session expired, reconnect this account.`,
     );
   }
   return new Error(`${label}: ${message}`);

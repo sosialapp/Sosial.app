@@ -55,7 +55,9 @@ async function deliver(tokens: string[], msg: PushMessage): Promise<{ sent: numb
           })),
         ),
       });
-      const tickets = (await r.json().catch(() => [])) as PushTicket[];
+      // Expo wraps the tickets: { data: [ticket, ...] }, in the order sent.
+      const reply = (await r.json().catch(() => null)) as { data?: PushTicket[] } | null;
+      const tickets = reply?.data;
       for (let j = 0; j < chunk.length; j++) {
         const tk = Array.isArray(tickets) ? tickets[j] : undefined;
         if (!r.ok || tk?.status !== 'ok') {

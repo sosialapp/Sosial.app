@@ -49,7 +49,7 @@ function normalizeBase(instanceUrl: string | null): string {
     .split('/')[0]
     .split('?')[0];
   if (!host || /\s/.test(host)) {
-    throw new Error('Mastodon channel missing its instance, toggle cloud publishing off and on in Connect.');
+    throw new Error('Mastodon channel missing its instance, reconnect this account.');
   }
   return `https://${host}`;
 }
@@ -121,7 +121,7 @@ export async function publishMastodonTarget(bundle: Bundle): Promise<{ remoteId:
   const tags = tagsOf(b);
   const plan = tags.length ? planMentions('mastodon', tags, { instanceHost: base }) : null;
   if (plan) b = withMentionText(b, plan);
-  if (!b.secrets.access_secret_id) throw new Error('Mastodon token missing, re-enable cloud publishing.');
+  if (!b.secrets.access_secret_id) throw new Error('Mastodon token missing, reconnect this account.');
   const token = await readSecret(b.secrets.access_secret_id);
   if (!token) throw new Error('Mastodon session expired, reconnect Mastodon in Connect.');
 

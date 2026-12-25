@@ -16,7 +16,7 @@ import type {
   SendResult, Capabilities, InboxAdapter, DirectResult, MentionPage,
 } from './types';
 
-const GRAPH = 'https://graph.instagram.com/v23.0';
+const GRAPH = 'https://graph.instagram.com/v27.0';
 
 // `/me` returns the app-scoped id, but participants and message senders carry
 // the professional account id (`user_id`). Without both we mistake our own

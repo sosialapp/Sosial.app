@@ -41,6 +41,7 @@ const PERMISSIONS: { scope: string; label: string; hint: string; default: boolea
   { scope: 'posts:read', label: 'View posts & schedule', hint: 'Read the queue and calendar', default: true },
   { scope: 'channels:read', label: 'View connected channels', hint: 'See which accounts exist', default: true },
   { scope: 'media:read', label: 'View uploaded media', hint: 'Browse the media library', default: true },
+  { scope: 'analytics:read', label: 'View analytics', hint: 'Followers, views and engagement per channel', default: true },
   { scope: 'comments:read', label: 'Read comments on your posts', hint: 'See what people replied', default: true },
   { scope: 'bank:read', label: 'Read your content bank', hint: 'Use your notes, links, posts and media descriptions', default: true },
   { scope: 'bank:write', label: 'Add notes to your content bank', hint: 'Save facts it learns for next time', default: true },

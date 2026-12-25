@@ -20,7 +20,7 @@ import { ensureToken as ensureYouTubeToken } from './youtube';
 import { ensureToken as ensureGmbToken } from './gmb';
 import { ensureSession as ensureBlueskySession } from './bsky';
 
-const FB_GRAPH = 'https://graph.facebook.com/v21.0';
+const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 const IG_GRAPH = 'https://graph.instagram.com';
 const THREADS_API = 'https://graph.threads.net';
 const X_API = 'https://api.x.com/2';

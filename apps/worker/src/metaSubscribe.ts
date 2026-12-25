@@ -5,8 +5,8 @@ import { readSecret, rest } from './db';
 import { restPatch } from './rest';
 import { warn } from './logger';
 
-const GRAPH = 'https://graph.facebook.com/v21.0';
-const IG_GRAPH = 'https://graph.instagram.com/v21.0';
+const GRAPH = 'https://graph.facebook.com/v27.0';
+const IG_GRAPH = 'https://graph.instagram.com/v27.0';
 // `comments` and `messaging_reactions` need extra review; requesting a denied
 // field fails the whole call, and `feed` already carries comment events.
 const FIELDS = 'messages,messaging_postbacks,feed';

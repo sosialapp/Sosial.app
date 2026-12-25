@@ -98,10 +98,10 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
   }
   return leasedRefresh(b.channel.id, b.secrets, force, async (s) => {
     if (!s.refresh_token_secret_id) {
-      throw new Error('LinkedIn session expired, toggle cloud publishing off and on in Connect to refresh.');
+      throw new Error('LinkedIn session expired, reconnect this account.');
     }
     const refresh = await readSecret(s.refresh_token_secret_id);
-    if (!refresh) throw new Error('LinkedIn session expired, toggle cloud publishing off and on in Connect to refresh.');
+    if (!refresh) throw new Error('LinkedIn session expired, reconnect this account.');
     const { id, secret } = await clientCreds(b.channel);
     const r = await fetch(LI_TOKEN_ENDPOINT, {
       method: 'POST',
@@ -301,7 +301,7 @@ async function publishLinkedInTargetOnce(bundle: Bundle, force: boolean): Promis
   // Post author: picked Company Page when one is set, else the member. Image
   // upload owner must match the author, or LinkedIn 403s the post.
   const author = orgId ? `urn:li:organization:${orgId}` : personUrn;
-  if (!author) throw new Error('LinkedIn not connected, re-enable cloud publishing.');
+  if (!author) throw new Error('LinkedIn not connected, reconnect this account.');
   const token = await ensureToken(b, force);
 
   // Tagged company pages become `@[Name](urn:li:organization:id)` mentions.
