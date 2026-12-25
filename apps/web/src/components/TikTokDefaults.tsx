@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { useMessages } from '@/lib/i18n/client';
+import { fill } from '@/lib/i18n/locales';
 import TikTokOptions, { EMPTY_TIKTOK_CHOICE, type TikTokChoice } from '@/components/TikTokOptions';
 
 /**
@@ -49,6 +51,7 @@ export default function TikTokDefaultsPanel({
   canManage: boolean;
 }) {
   const router = useRouter();
+  const t = useMessages();
   const stored = (channel.metadata?.ttDefaults ?? undefined) as TikTokDefaults | undefined;
   const [choice, setChoice] = useState<TikTokChoice>(() => toChoice(stored));
   const [busy, setBusy] = useState(false);
@@ -57,11 +60,11 @@ export default function TikTokDefaultsPanel({
   const save = async (clear = false) => {
     if (busy || !canManage) return;
     if (!clear && !choice.privacy) {
-      setMsg({ ok: false, text: 'Pick who can see the posts first.' });
+      setMsg({ ok: false, text: t('tsPickAudience') });
       return;
     }
     if (!clear && choice.commercial && !choice.brandOrganic && !choice.brandContent) {
-      setMsg({ ok: false, text: 'Commercial content is on: pick "Your brand" and/or "Branded content", or turn it off.' });
+      setMsg({ ok: false, text: t('tsPickBrand') });
       return;
     }
     setBusy(true);
@@ -99,10 +102,10 @@ export default function TikTokDefaultsPanel({
         .eq('workspace_id', workspaceId);
       if (error) throw new Error(error.message);
       if (clear) setChoice(EMPTY_TIKTOK_CHOICE);
-      setMsg({ ok: true, text: clear ? 'Saved settings removed.' : 'Saved. Automated posts to this account use these settings.' });
+      setMsg({ ok: true, text: clear ? t('tsRemoved') : t('tsSaved') });
       router.refresh();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save the settings.' });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : t('tsFail') });
     } finally {
       setBusy(false);
     }
@@ -112,11 +115,10 @@ export default function TikTokDefaultsPanel({
     <div className="space-y-2 rounded-xl border border-line bg-paper px-3 py-2.5">
       <div>
         <p className="text-xs font-bold">
-          TikTok settings{channel.display_name ? ` for ${channel.display_name}` : ''}
+          {channel.display_name ? fill(t('tsTitleFor'), { name: channel.display_name }) : t('tsTitle')}
         </p>
         <p className="text-[11px] text-muted">
-          Used for posts made outside Create, like the Telegram bot and other automations. Posts you make in Create
-          keep the settings you pick there.
+          {t('tsSub')}
         </p>
       </div>
       <fieldset disabled={!canManage || busy} className="space-y-2">
@@ -126,6 +128,8 @@ export default function TikTokDefaultsPanel({
           value={choice}
           onChange={setChoice}
           isPhoto={false}
+          kinds={[]}
+          noShop
         />
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
@@ -135,7 +139,7 @@ export default function TikTokDefaultsPanel({
           disabled={!canManage || busy}
           className="btn btn-primary !px-3.5 !py-1.5 !text-xs"
         >
-          {busy ? 'Saving…' : 'Save settings'}
+          {busy ? t('cSaving') : t('tsSave')}
         </button>
         {stored ? (
           <button
@@ -144,18 +148,18 @@ export default function TikTokDefaultsPanel({
             disabled={!canManage || busy}
             className="btn btn-ghost !px-3 !py-1.5 !text-xs"
           >
-            Remove saved settings
+            {t('tsRemove')}
           </button>
         ) : null}
-        {!canManage ? <span className="text-[11px] text-muted">Only owners and admins can change these.</span> : null}
+        {!canManage ? <span className="text-[11px] text-muted">{t('tsManagers')}</span> : null}
       </div>
       {msg ? (
         <p className={`text-[11px] font-bold ${msg.ok ? 'text-muted' : 'text-[#9F2F2D] dark:text-[#f2a8a8]'}`}>{msg.text}</p>
       ) : stored?.privacy ? (
-        <p className="text-[11px] font-bold text-muted">Automated posts use the saved settings.</p>
+        <p className="text-[11px] font-bold text-muted">{t('tsInUse')}</p>
       ) : (
         <p className="text-[11px] font-bold text-[#9F2F2D] dark:text-[#f2a8a8]">
-          No saved settings: automated TikTok posts will be refused until you save them.
+          {t('tsNone')}
         </p>
       )}
     </div>

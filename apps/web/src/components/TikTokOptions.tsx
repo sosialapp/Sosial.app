@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { invokeStock } from '@/lib/cloudSources';
 import { TT_PRIVACY_LABELS } from '@/lib/providers';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
+import { tiktokShopMessages } from '@/lib/i18n/tiktokShop';
+import { linkTitleProblem, shopMediaProblem, type ShopPick } from '@/lib/tiktokShop';
+import TikTokShopPicker from './TikTokShopPicker';
 
 /**
  * TikTok's Content Sharing Guidelines require the publish surface to show, at
@@ -41,6 +44,8 @@ export interface TikTokChoice {
   commercial: boolean;
   brandOrganic: boolean;
   brandContent: boolean;
+  /** Product behind the post's yellow shop link. */
+  shop?: ShopPick | null;
 }
 
 export const EMPTY_TIKTOK_CHOICE: TikTokChoice = {
@@ -67,9 +72,11 @@ export default function TikTokOptions({
   value,
   onChange,
   isPhoto,
+  kinds,
   videoUrl,
   onBlock,
   format,
+  noShop,
 }: {
   workspaceId: string;
   channels: ChannelLite[];
@@ -77,17 +84,24 @@ export default function TikTokOptions({
   onChange: (next: TikTokChoice) => void;
   /** Photo carousel: TikTok only offers comment control for photos. */
   isPhoto: boolean;
+  /** Every attached file's kind, for the shop link's photo rules. */
+  kinds: string[];
   /** The attached video, measured against the account's max duration. */
   videoUrl?: string;
   /** Why TikTok would refuse this post right now (null = nothing blocks). */
   onBlock?: (reason: string | null) => void;
   /** The composer's Video / Photo control, shown in the TikTok header row. */
   format?: ReactNode;
+  /** Saved account settings: a product belongs to one post, not to all. */
+  noShop?: boolean;
 }) {
   const t = useMessages();
+  const ts = useT(tiktokShopMessages);
   const [creators, setCreators] = useState<TikTokCreator[]>([]);
   const [loading, setLoading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  /** TikTok's own yes or no to shop links on this account's photos. */
+  const [shopPhotos, setShopPhotos] = useState<boolean | null>(null);
   const ids = channels.map((c) => c.id).join(',');
 
   useEffect(() => {
@@ -158,6 +172,11 @@ export default function TikTokOptions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.join(','), value.privacy]);
 
+  // TikTok Business photo posts go out with auto_add_music (worker), so the
+  // "no music" note only fits the original TikTok connection.
+  const allBusiness =
+    channels.length > 0 &&
+    channels.every((c) => (c.metadata as { tiktokBusiness?: unknown } | null)?.tiktokBusiness === true);
   const commentOff = creators.some((c) => c.commentDisabled);
   const duetOff = creators.some((c) => c.duetDisabled);
   const stitchOff = creators.some((c) => c.stitchDisabled);
@@ -181,6 +200,7 @@ export default function TikTokOptions({
     };
   }, [videoUrl, isPhoto]);
 
+  const shopMedia = value.shop ? shopMediaProblem(kinds, shopPhotos) : null;
   const cannotPost = creators.find((c) => !c.canPost);
   const tooLong = maxMin > 0 && videoSec > maxMin * 60 + 0.5;
   const block = cannotPost
@@ -189,7 +209,13 @@ export default function TikTokOptions({
       ? t('ttTooLong')
           .replace('{n}', String(Math.ceil(videoSec / 60)))
           .replace('{m}', String(Math.round(maxMin)))
-      : null;
+      : value.shop
+        ? shopMedia
+          ? ts(shopMedia)
+          : linkTitleProblem(value.shop.linkTitle)
+            ? ts('fixLink')
+            : null
+        : null;
   useEffect(() => {
     onBlock?.(block);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -234,102 +260,120 @@ export default function TikTokOptions({
       {/* 2b - privacy, no default */}
       <OptRow label={t('ttAudienceRow')} htmlFor="tt-privacy">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <select
-            id="tt-privacy"
-            value={value.privacy}
-            onChange={(e) => set({ privacy: e.target.value })}
-            className="field !h-9 w-full max-w-[17rem] !py-0 !text-sm"
-            required
-            aria-required="true"
-          >
-            <option value="">{t('ttPickAudience')}</option>
-            {options.map((o) => (
-              <option
-                key={o}
-                value={o}
-                disabled={o === 'SELF_ONLY' && value.brandContent}
-                title={o === 'SELF_ONLY' && value.brandContent ? t('ttPrivateNoBrand') : undefined}
-              >
-                {TT_PRIVACY_LABELS[o] ?? o}
-              </option>
-            ))}
-          </select>
-          {value.brandContent ? <span className="text-[11px] text-faint">{t('ttPrivateNoBrand')}</span> : null}
+          {value.shop ? (
+            <p className="flex min-h-8 items-center text-xs text-soft">{ts('alwaysPublic')}</p>
+          ) : (
+            <select
+              id="tt-privacy"
+              value={value.privacy}
+              onChange={(e) => set({ privacy: e.target.value })}
+              className="field !h-9 w-full max-w-[17rem] !py-0 !text-sm"
+              required
+              aria-required="true"
+            >
+              <option value="">{t('ttPickAudience')}</option>
+              {options.map((o) => (
+                <option
+                  key={o}
+                  value={o}
+                  disabled={o === 'SELF_ONLY' && value.brandContent}
+                  title={o === 'SELF_ONLY' && value.brandContent ? t('ttPrivateNoBrand') : undefined}
+                >
+                  {TT_PRIVACY_LABELS[o] ?? o}
+                </option>
+              ))}
+            </select>
+          )}
+          {value.brandContent && !value.shop ? <span className="text-[11px] text-faint">{t('ttPrivateNoBrand')}</span> : null}
         </div>
       </OptRow>
 
       {/* 2c - interactions, off by default, greyed when the account says no */}
-      <OptRow label={t('ttInteractions')} group>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
-          <OptSwitch
-            label={t('ttAllowComment')}
-            on={value.allowComment && !commentOff}
-            disabled={commentOff}
-            onToggle={() => set({ allowComment: !value.allowComment })}
-          />
-          {isPhoto ? null : (
-            <>
-              <OptSwitch
-                label={t('ttAllowDuet')}
-                on={value.allowDuet && !duetOff}
-                disabled={duetOff}
-                onToggle={() => set({ allowDuet: !value.allowDuet })}
-              />
-              <OptSwitch
-                label={t('ttAllowStitch')}
-                on={value.allowStitch && !stitchOff}
-                disabled={stitchOff}
-                onToggle={() => set({ allowStitch: !value.allowStitch })}
-              />
-            </>
-          )}
-          {isPhoto ? <span className="text-[11px] text-faint">{t('ttPhotoComment')}</span> : null}
-        </div>
-      </OptRow>
+      {value.shop ? null : (
+        <OptRow label={t('ttInteractions')} group>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+            <OptSwitch
+              label={t('ttAllowComment')}
+              on={value.allowComment && !commentOff}
+              disabled={commentOff}
+              onToggle={() => set({ allowComment: !value.allowComment })}
+            />
+            {isPhoto ? null : (
+              <>
+                <OptSwitch
+                  label={t('ttAllowDuet')}
+                  on={value.allowDuet && !duetOff}
+                  disabled={duetOff}
+                  onToggle={() => set({ allowDuet: !value.allowDuet })}
+                />
+                <OptSwitch
+                  label={t('ttAllowStitch')}
+                  on={value.allowStitch && !stitchOff}
+                  disabled={stitchOff}
+                  onToggle={() => set({ allowStitch: !value.allowStitch })}
+                />
+              </>
+            )}
+            {isPhoto ? <span className="text-[11px] text-faint">{t('ttPhotoComment')}</span> : null}
+          </div>
+        </OptRow>
+      )}
+
+      {/* The product link belongs to one creator, so only with one account picked. */}
+      {noShop ? null : (
+        <TikTokShopPicker
+          channelId={channels.length === 1 ? channels[0].id : null}
+          value={value.shop ?? null}
+          onChange={(shop) => set({ shop })}
+          onPhotos={setShopPhotos}
+        />
+      )}
 
       {/* 3 - commercial content disclosure, off by default */}
-      <OptRow label={t('ttBrandRow')} group>
-        <div className="grid min-w-0 gap-2">
-          <OptSwitch
-            label={t('ttCommercial')}
-            on={value.commercial}
-            onToggle={() =>
-              set({
-                commercial: !value.commercial,
-                ...(value.commercial ? { brandOrganic: false, brandContent: false } : {}),
-              })
-            }
-          />
-          {value.commercial ? (
-            <div className="grid gap-2 border-l-2 border-line-soft pl-3">
-              <p
-                className={
-                  value.brandOrganic || value.brandContent
-                    ? 'text-[11px] text-faint'
-                    : 'text-[11px] font-semibold text-amber-700 dark:text-amber-300'
-                }
-              >
-                {t('ttCommercialNote')}
-              </p>
-              <OptSwitch label={t('ttYourBrand')} on={value.brandOrganic} onToggle={() => set({ brandOrganic: !value.brandOrganic })} />
-              {/* Branded content can't be private: while "Only me" is the audience it's off and says why. */}
-              <OptSwitch
-                label={t('ttBrandedContent')}
-                on={value.brandContent}
-                disabled={value.privacy === 'SELF_ONLY' && !value.brandContent}
-                title={value.privacy === 'SELF_ONLY' ? t('ttBrandNeedsPublic') : undefined}
-                onToggle={() => set({ brandContent: !value.brandContent })}
-              />
-              {value.privacy === 'SELF_ONLY' && !value.brandContent ? (
-                <p className="text-[11px] text-faint">{t('ttBrandNeedsPublic')}</p>
-              ) : null}
-              {value.brandContent || value.brandOrganic ? (
-                <p className="text-[11px] font-semibold text-ink">{value.brandContent ? t('ttLabelPaid') : t('ttLabelPromo')}</p>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </OptRow>
+      {value.shop ? null : (
+        <OptRow label={t('ttBrandRow')} group>
+          <div className="grid min-w-0 gap-2">
+            <OptSwitch
+              label={t('ttCommercial')}
+              on={value.commercial}
+              onToggle={() =>
+                set({
+                  commercial: !value.commercial,
+                  ...(value.commercial ? { brandOrganic: false, brandContent: false } : {}),
+                })
+              }
+            />
+            {value.commercial ? (
+              <div className="grid gap-2 border-l-2 border-line-soft pl-3">
+                <p
+                  className={
+                    value.brandOrganic || value.brandContent
+                      ? 'text-[11px] text-faint'
+                      : 'text-[11px] font-semibold text-amber-700 dark:text-amber-300'
+                  }
+                >
+                  {t('ttCommercialNote')}
+                </p>
+                <OptSwitch label={t('ttYourBrand')} on={value.brandOrganic} onToggle={() => set({ brandOrganic: !value.brandOrganic })} />
+                {/* Branded content can't be private: while "Only me" is the audience it's off and says why. */}
+                <OptSwitch
+                  label={t('ttBrandedContent')}
+                  on={value.brandContent}
+                  disabled={value.privacy === 'SELF_ONLY' && !value.brandContent}
+                  title={value.privacy === 'SELF_ONLY' ? t('ttBrandNeedsPublic') : undefined}
+                  onToggle={() => set({ brandContent: !value.brandContent })}
+                />
+                {value.privacy === 'SELF_ONLY' && !value.brandContent ? (
+                  <p className="text-[11px] text-faint">{t('ttBrandNeedsPublic')}</p>
+                ) : null}
+                {value.brandContent || value.brandOrganic ? (
+                  <p className="text-[11px] font-semibold text-ink">{value.brandContent ? t('ttLabelPaid') : t('ttLabelPromo')}</p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </OptRow>
+      )}
 
       {block ? <p className="text-xs font-semibold text-[#9F2F2D] dark:text-[#f2a8a8]">{block}</p> : null}
       {note && note !== block ? <p className="text-[11px] text-amber-700 dark:text-amber-300">{note}</p> : null}
@@ -338,11 +382,11 @@ export default function TikTokOptions({
       <p className="text-[11px] leading-relaxed text-faint">
         <span data-testid="tt-sound-note">
           <span aria-hidden="true">♪ </span>
-          {isPhoto ? t('ttSoundPhoto') : t('ttSoundVideo')}
+          {isPhoto && value.shop ? ts('photoSound') : isPhoto ? t(allBusiness ? 'ttSoundPhotoBusiness' : 'ttSoundPhoto') : t('ttSoundVideo')}
         </span>{' '}
         {maxMin > 0 && !isPhoto ? <>{t('ttMaxDuration').replace('{n}', String(Math.round(maxMin)))} </> : null}
         {t('ttDeclare')}{' '}
-        {value.brandContent ? (
+        {value.brandContent && !value.shop ? (
           <>
             <a href={BC_URL} target="_blank" rel="noreferrer" className="font-semibold text-soft underline underline-offset-2 hover:text-ink">
               {t('ttBCPolicy')}

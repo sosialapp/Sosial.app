@@ -165,6 +165,7 @@ https://social.example.com/auth.html
 | Threads | developers.facebook.com | `THREADS_APP_ID`, `THREADS_APP_SECRET` |
 | TikTok | developers.tiktok.com | `TT_CLIENT_KEY`, `TT_CLIENT_SECRET` (photo posts also need `TT_PHOTO_HOST`) |
 | TikTok Business (comments, DMs, analytics) | business-api.tiktok.com | `TT_BUSINESS_CLIENT_ID`, `TT_BUSINESS_CLIENT_SECRET` (redirect URL: `https://<your domain>/api/oauth/tiktok-business/`) |
+| TikTok Shop (product links, clicks and sales; optional) | partner.tiktokshop.com | `TIKTOK_SHOP_APP_KEY`, `TIKTOK_SHOP_APP_SECRET`, and `TIKTOK_SHOP_SERVICE_ID` to connect a seller's shop (redirect URL: `https://<your domain>/api/oauth/tiktok-shop/callback`) |
 | YouTube, Google Business Profile | console.cloud.google.com | `YT_CLIENT_ID`, `YT_CLIENT_SECRET` |
 | LinkedIn | linkedin.com/developers | `LI_CLIENT_ID`, `LI_CLIENT_SECRET` |
 | Pinterest | developers.pinterest.com | `PIN_CLIENT_ID`, `PIN_CLIENT_SECRET` |

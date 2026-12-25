@@ -63,6 +63,14 @@ services:
       STRIPE_PRICE_ULTIMATE_LIFETIME: ${STRIPE_PRICE_ULTIMATE_LIFETIME:-}
       # Optional bot check on sign-up (Turnstile or hCaptcha).
       CAPTCHA_SECRET_KEY: ${CAPTCHA_SECRET_KEY:-}
+      # TikTok Shop (optional): product links on TikTok posts, clicks and sales.
+      # Shown to everyone once the app keys are set; TIKTOK_SHOP_OPEN=0 limits
+      # it to the emails in TIKTOK_SHOP_TESTERS.
+      TIKTOK_SHOP_APP_KEY: ${TIKTOK_SHOP_APP_KEY:-}
+      TIKTOK_SHOP_APP_SECRET: ${TIKTOK_SHOP_APP_SECRET:-}
+      TIKTOK_SHOP_SERVICE_ID: ${TIKTOK_SHOP_SERVICE_ID:-}
+      TIKTOK_SHOP_OPEN: ${TIKTOK_SHOP_OPEN:-1}
+      TIKTOK_SHOP_TESTERS: ${TIKTOK_SHOP_TESTERS:-}
       # Shared with the renderer; only it may open /render/design.
       SOSIAL_RENDER_KEY: ${SOSIAL_RENDER_KEY:-}
       # Workspaces can plug in their own OpenAI / Anthropic / Gemini /
@@ -117,6 +125,8 @@ services:
       TT_PHOTO_HOST: ${TT_PHOTO_HOST:-}
       TT_BUSINESS_CLIENT_ID: ${TT_BUSINESS_CLIENT_ID:-}
       TT_BUSINESS_CLIENT_SECRET: ${TT_BUSINESS_CLIENT_SECRET:-}
+      TIKTOK_SHOP_APP_KEY: ${TIKTOK_SHOP_APP_KEY:-}
+      TIKTOK_SHOP_APP_SECRET: ${TIKTOK_SHOP_APP_SECRET:-}
       LI_CLIENT_ID: ${LI_CLIENT_ID:-}
       LI_CLIENT_SECRET: ${LI_CLIENT_SECRET:-}
       PIN_CLIENT_ID: ${PIN_CLIENT_ID:-}
