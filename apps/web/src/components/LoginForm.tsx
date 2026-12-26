@@ -388,9 +388,9 @@ export default function LoginForm({
         )}
 
         {(err || externalError) && (
-          <p className="mt-4 text-sm text-[#9F2F2D]">{err ?? externalError}</p>
+          <p className="mt-4 text-sm text-[#9F2F2D] dark:text-[#F2A8A8]">{err ?? externalError}</p>
         )}
-        {note && <p className="mt-4 text-sm text-[#346538]">{note}</p>}
+        {note && <p className="mt-4 text-sm text-[#346538] dark:text-[#8FD0A0]">{note}</p>}
 
         <p className="mt-4 text-center text-xs text-muted">
           {forgotMode ? (

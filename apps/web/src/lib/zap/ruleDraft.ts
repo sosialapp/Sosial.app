@@ -51,6 +51,24 @@ export async function draftRules(ws: string, text: string, opts: { runId: string
   if (!ai?.ok) return { ok: false, status: 502, error: String(ai?.error ?? 'Zap could not draft that right now. Try again in a minute.').slice(0, 300) };
 
   const { cards, question, dropped } = readRuleCards(ai.result, channels, `${text}\n${pageFacts}`);
+  // "My newest post": pin it to the post it is today.
+  await Promise.all(
+    cards.map(async (c) => {
+      if (c.posts !== 'latest' || !c.rule.channel_id) return;
+      const { data } = await admin
+        .from('channel_posts')
+        .select('external_id')
+        .eq('channel_id', c.rule.channel_id)
+        .is('deleted_at', null)
+        .not('posted_at', 'is', null)
+        .order('posted_at', { ascending: false })
+        .limit(1);
+      const id = (data?.[0] as { external_id: string } | undefined)?.external_id;
+      // Not read yet: let the owner pick it instead of answering everywhere.
+      if (id) c.rule.only_posts = [id];
+      else c.posts = 'choose';
+    }),
+  );
   let ids: string[] = [];
   if (cards.length) {
     const { data } = await admin
@@ -65,7 +83,7 @@ export async function draftRules(ws: string, text: string, opts: { runId: string
           status: 'proposed',
           reason: text.slice(0, 300),
           payload: {
-            rule: c.rule, channel_label: c.channel_label, request: text, mode: 'suggest', model: ai?.model ?? null,
+            rule: c.rule, channel_label: c.channel_label, posts: c.posts, request: text, mode: 'suggest', model: ai?.model ?? null,
             source: opts.source, ...(opts.chatMessageId ? { chat_message_id: opts.chatMessageId } : {}),
           },
         })),

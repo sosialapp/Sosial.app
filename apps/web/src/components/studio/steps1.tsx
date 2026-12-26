@@ -298,7 +298,7 @@ export function TitleStep({ page, patchTitle, patchPage }: Pick<StepApi, 'page' 
               type="button"
               onClick={() => patchTitle({ bold: !t.bold })}
               aria-pressed={t.bold}
-              className={`flex h-12 w-12 items-center justify-center rounded-xl text-lg font-bold transition ${t.bold ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
+              className={`flex h-12 w-12 items-center justify-center rounded-full text-lg font-bold transition ${t.bold ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
             >
               B
             </button>
@@ -306,7 +306,7 @@ export function TitleStep({ page, patchTitle, patchPage }: Pick<StepApi, 'page' 
               type="button"
               onClick={() => patchTitle({ italic: !t.italic })}
               aria-pressed={t.italic}
-              className={`flex h-12 w-12 items-center justify-center rounded-xl text-lg italic transition ${t.italic ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
+              className={`flex h-12 w-12 items-center justify-center rounded-full text-lg italic transition ${t.italic ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
             >
               I
             </button>
@@ -466,14 +466,14 @@ export function PhotoSocialsStep({ page, patchPfp, patchPage }: Pick<StepApi, 'p
                           <button
                             type="button"
                             onClick={() => set({ bold: !(found?.bold ?? true) })}
-                            className={`flex h-8 w-9 items-center justify-center rounded-lg text-sm font-bold transition ${(found?.bold ?? true) ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
+                            className={`flex h-8 w-9 items-center justify-center rounded-full text-sm font-bold transition ${(found?.bold ?? true) ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
                           >
                             B
                           </button>
                           <button
                             type="button"
                             onClick={() => set({ italic: !(found?.italic ?? false) })}
-                            className={`flex h-8 w-9 items-center justify-center rounded-lg text-sm italic transition ${(found?.italic ?? false) ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
+                            className={`flex h-8 w-9 items-center justify-center rounded-full text-sm italic transition ${(found?.italic ?? false) ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-paper text-muted'}`}
                           >
                             I
                           </button>

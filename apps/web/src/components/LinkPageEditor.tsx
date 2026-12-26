@@ -1,5 +1,6 @@
 'use client';
 
+import { Switch } from '@/components/ui/switch';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { createPortal } from 'react-dom';
@@ -9,7 +10,7 @@ import {
   Smartphone, Smile, Sparkles, Trash2, Type, Undo2, UserRound, Users, X, ShoppingBag, QrCode,
 } from '@/components/icons';
 import { Shuffle, Zap } from 'lucide-react';
-import { AddPanel, GroupLabel, Kebab, NavRow, PanelHead, SettingRow, Switch, Toast } from '@/components/linkEditor/parts';
+import { AddPanel, GroupLabel, Kebab, NavRow, PanelHead, SettingRow, Toast } from '@/components/linkEditor/parts';
 import { Checkbox, Slider } from '@/components/linkEditor/controls';
 import { BRANDS } from '@/components/linkBlocks/views';
 import { looksLikeUrl, type CatalogCategory, type CatalogItem } from '@/lib/linkCatalog';
@@ -49,7 +50,7 @@ import LinkTemplatePreview from '@/components/LinkTemplatePreview';
 import { BLOCK_EDITORS, BLOCK_ICONS } from '@/components/linkBlocks/editors';
 import LinkGetPaid from '@/components/LinkGetPaid';
 import LinkFormResponses, { PageFormResponses } from '@/components/LinkFormResponses';
-import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab as blockTabOf, clickTarget } from '@/lib/linkBlocks';
+import { BANNER_SLIDES_MAX, bannerSlides, BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab as blockTabOf, clickTarget } from '@/lib/linkBlocks';
 import { cellSize, cleanBlockLayout, cleanPageLayout, GRID_COLS, PHONE_COLS, resolveLayout, resolveShopLayout, ROW, type BlockHeight, type BlockWidth, type LayoutMode, type PageTab, type PhoneCols, type TabLayout } from '@/lib/linkLayout';
 import { cleanTune, MATERIALS, PILL, TUNE, type DesignTokens, type Material, type TextAlign, type Tune } from '@/lib/linkDesign';
 import { dropIndex, rowShift } from '@/lib/linkDrag';
@@ -67,7 +68,7 @@ type BlockTab = 'details' | 'style' | 'insights' | 'responses';
 /** Inside the editor's panel, cards drop their own white box (the panel is the box). */
 const FlatCards = createContext(false);
 /** What the media picker is choosing for. */
-type PickTarget = 'avatar' | 'block' | 'block2' | 'icon' | 'bg' | 'bgvideo' | 'bgdesktop' | 'cover' | 'item' | 'share' | 'question';
+type PickTarget = 'avatar' | 'block' | 'block2' | 'icon' | 'bg' | 'bgvideo' | 'bgdesktop' | 'cover' | 'item' | 'slide' | 'share' | 'question';
 const VIDEO_CAP_MB = Math.round(BG_VIDEO_MAX_BYTES / 1024 / 1024);
 const tooBig = () => new Error(`Videos must be under ${VIDEO_CAP_MB} MB. A short clip (10–30 seconds) works best; put longer ones on YouTube and add them as a player.`);
 
@@ -262,6 +263,8 @@ export default function LinkPageEditor({
   const [pickFor, setPickFor] = useState<PickTarget | null>(null);
   /** Which product in a collection the picker is choosing a photo for. */
   const pickItem = useRef(0);
+  /** Which slide of a sliding banner the picker is choosing a picture for (one past the last adds a slide). */
+  const pickSlide = useRef(0);
   /** Which form question the picker is choosing a picture or clip for. */
   const pickQuestion = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -284,10 +287,12 @@ export default function LinkPageEditor({
   useEffect(() => {
     // Form questions' pictures show the width of the form, like photo blocks.
     const questionPics = blocks.flatMap((b) => (b.kind === 'form' ? fieldMediaIds(b.data?.fields).images : []));
-    const fullIds = new Set([...blocks.filter((b) => b.kind === 'image' && b.media_id).map((b) => b.media_id!), ...questionPics]);
+    const slidePics = blocks.flatMap((b) => bannerSlides(b).map((sl) => sl.media_id));
+    const fullIds = new Set([...blocks.filter((b) => b.kind === 'image' && b.media_id).map((b) => b.media_id!), ...questionPics, ...slidePics]);
     const ids = [
       page?.avatar_media_id,
       ...questionPics,
+      ...slidePics,
       ...blocks.flatMap((b) => [b.media_id, b.media2_id, b.style?.icon?.kind === 'image' ? b.style.icon.media_id : null, b.data?.icon_media_id ?? null, ...(b.data?.items ?? []).map((it) => it.media_id)]),
     ].filter((x): x is string => !!x && !images[x]);
     if (!ids.length) return;
@@ -428,6 +433,13 @@ export default function LinkPageEditor({
     if (pickFor === 'item' && draftRef.current) {
       const d = draftRef.current.data ?? {};
       editDraft({ data: { ...d, items: (d.items ?? []).map((x, j) => (j === pickItem.current ? { ...x, media_id: mediaId } : x)) } });
+    }
+    // A picture in a sliding banner: a new slide, or another picture for one that's there.
+    if (pickFor === 'slide' && draftRef.current?.kind === 'banner') {
+      const d = draftRef.current.data ?? {};
+      const slides = d.slides ?? [];
+      const at = pickSlide.current;
+      editDraft({ data: { ...d, slides: at < slides.length ? slides.map((x, j) => (j === at ? { ...x, media_id: mediaId } : x)) : [...slides, { media_id: mediaId }].slice(0, BANNER_SLIDES_MAX) } });
     }
     if (pickFor === 'icon') {
       const curDraft = draftRef.current;
@@ -1705,7 +1717,7 @@ export default function LinkPageEditor({
                     </span>
                   </button>
                   <span className="flex max-sm:hidden">
-                    <Switch on={b.visible} onChange={() => void toggle(b)} label={b.visible ? `Hide ${blockName(b)}` : `Show ${blockName(b)}`} disabled={busy} />
+                    <Switch phone="green" on={b.visible} onChange={() => void toggle(b)} label={b.visible ? `Hide ${blockName(b)}` : `Show ${blockName(b)}`} disabled={busy} />
                   </span>
                   <Kebab
                     label={`More for ${blockName(b)}`}
@@ -1736,11 +1748,11 @@ export default function LinkPageEditor({
 
       <div className="mt-6 space-y-3 border-t border-line/70 pt-5">
         <SettingRow title="Latest posts" hint="Your newest posts, updated as you publish">
-          <Switch on={page.show_latest_posts} onChange={(on) => void savePage({ show_latest_posts: on })} label="Show my latest posts" />
+          <Switch phone="green" on={page.show_latest_posts} onChange={(on) => void savePage({ show_latest_posts: on })} label="Show my latest posts" />
         </SettingRow>
         <SettingRow title="Sosial footer" hint={canHideBranding ? '“Made with Sosial” at the bottom' : 'Paid plans can hide it'}>
           {canHideBranding ? (
-            <Switch on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show the Made with Sosial footer" />
+            <Switch phone="green" on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show the Made with Sosial footer" />
           ) : (
             <Link href="/billing" className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-paper">Upgrade</Link>
           )}
@@ -1780,7 +1792,7 @@ export default function LinkPageEditor({
                 </div>
               );
             })(),
-            document.body,
+            document.querySelector('[data-theme-root]') ?? document.body,
           )
         : null}
     </>
@@ -1818,11 +1830,11 @@ export default function LinkPageEditor({
       )}
       <div className="mt-6 space-y-3 border-t border-line/70 pt-5">
         <SettingRow title="Profile above the form" hint="Your picture, name and bio (edit them in Header)">
-          <Switch on={!!prof.formHeader} onChange={(on) => setProfile({ formHeader: on ? true : undefined })} label="Show my profile above the form" />
+          <Switch phone="green" on={!!prof.formHeader} onChange={(on) => setProfile({ formHeader: on ? true : undefined })} label="Show my profile above the form" />
         </SettingRow>
         <SettingRow title="Sosial footer" hint={canHideBranding ? '“Made with Sosial” at the bottom' : 'Paid plans can hide it'}>
           {canHideBranding ? (
-            <Switch on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show the Made with Sosial footer" />
+            <Switch phone="green" on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show the Made with Sosial footer" />
           ) : (
             <Link href="/billing" className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-paper">Upgrade</Link>
           )}
@@ -1857,7 +1869,7 @@ export default function LinkPageEditor({
           aside={
             b ? (
               <>
-                <Switch on={b.visible} onChange={() => void toggle(b)} label={b.visible ? 'Hide it' : 'Show it'} disabled={busy} />
+                <Switch phone="green" on={b.visible} onChange={() => void toggle(b)} label={b.visible ? 'Hide it' : 'Show it'} disabled={busy} />
                 <Kebab
                   label="More"
                   items={[
@@ -1879,7 +1891,7 @@ export default function LinkPageEditor({
         </div>
         {shownTab === 'details' ? (
           <>
-            <Fields edit={draft} set={editDraft} images={images} onPhoto={() => void openPicker('block')} onPhoto2={() => void openPicker('block2')} onItemPhoto={(i) => { pickItem.current = i; void openPicker('item'); }} onQuestionMedia={(i) => { pickQuestion.current = i; void openPicker('question'); }} onSave={() => void saveDraft()} />
+            <Fields edit={draft} set={editDraft} images={images} onPhoto={() => void openPicker('block')} onPhoto2={() => void openPicker('block2')} onItemPhoto={(i) => { pickItem.current = i; void openPicker('item'); }} onSlidePhoto={(i) => { pickSlide.current = i; void openPicker('slide'); }} onQuestionMedia={(i) => { pickQuestion.current = i; void openPicker('question'); }} onSave={() => void saveDraft()} />
             {blockGrid.mode === 'grid' && blockSpot(draft) === 'links' ? (
               <BlockSize
                 layout={draft.layout ?? {}}
@@ -1944,7 +1956,7 @@ export default function LinkPageEditor({
         ) : b && !b.visible ? (
           <p className="mt-1 text-xs text-faint">Hidden: visitors don’t see it.</p>
         ) : null}
-        {pickFor === 'block' || pickFor === 'block2' || pickFor === 'item' || pickFor === 'question' ? <div className="mt-5">{pickerCard}</div> : null}
+        {pickFor === 'block' || pickFor === 'block2' || pickFor === 'item' || pickFor === 'slide' || pickFor === 'question' ? <div className="mt-5">{pickerCard}</div> : null}
       </section>
     );
   })() : null;
@@ -2070,7 +2082,7 @@ export default function LinkPageEditor({
           <button type="button" onClick={() => void openPicker('avatar')} className="btn btn-bolt btn-sm">{page.avatar_media_id ? 'Change' : 'Add image'}</button>
           {page.avatar_media_id ? <button type="button" onClick={() => void savePage({ avatar_media_id: null })} className="btn btn-ghost btn-sm">Remove</button> : null}
         </div>
-        <Switch on={prof.avatar !== 'hide'} onChange={(on) => setProfile({ avatar: on ? undefined : 'hide' })} label="Show the profile image" />
+        <Switch phone="green" on={prof.avatar !== 'hide'} onChange={(on) => setProfile({ avatar: on ? undefined : 'hide' })} label="Show the profile image" />
       </div>
       {pickFor === 'avatar' || pickFor === 'cover' ? <div className="mt-4">{pickerCard}</div> : null}
 
@@ -2336,7 +2348,7 @@ export default function LinkPageEditor({
                   title="Move with the phone"
                   hint={BG_MOTION_HINT[resolved.bgKind] ?? 'The background shifts as visitors tilt their phone (or move the mouse).'}
                 >
-                  <Switch on={resolved.bgMotion} label="Move with the phone" onChange={() => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: resolved.bgColor2.slice(0, 7), ...asciiInk, ...(resolved.bgImageId ? { media_id: resolved.bgImageId } : {}), motion: !resolved.bgMotion } })} />
+                  <Switch phone="green" on={resolved.bgMotion} label="Move with the phone" onChange={() => setLook({ bg: { kind: resolved.bgKind, color: resolved.bgColor, color2: resolved.bgColor2.slice(0, 7), ...asciiInk, ...(resolved.bgImageId ? { media_id: resolved.bgImageId } : {}), motion: !resolved.bgMotion } })} />
                 </SettingRow>
               </div>
             ) : null}
@@ -2473,7 +2485,7 @@ export default function LinkPageEditor({
             </div>
             <GroupLabel>Title</GroupLabel>
             <SettingRow title="Its own font" hint="Your name in a different font from the rest">
-              <Switch on={!!look.title?.font} label="Give the title its own font" onChange={(on) => setLook({ title: on ? { ...look.title, font: resolved.font === 'DM Serif Display' ? 'Syne' : 'DM Serif Display' } : look.title?.color ? { color: look.title.color } : undefined })} />
+              <Switch phone="green" on={!!look.title?.font} label="Give the title its own font" onChange={(on) => setLook({ title: on ? { ...look.title, font: resolved.font === 'DM Serif Display' ? 'Syne' : 'DM Serif Display' } : look.title?.color ? { color: look.title.color } : undefined })} />
             </SettingRow>
             {look.title?.font ? <div className="mt-3"><FontPicker id="lp-title-font" value={resolved.titleFont} onChange={(f) => setLook({ title: { ...look.title, font: f } })} /></div> : null}
             <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -2601,7 +2613,7 @@ export default function LinkPageEditor({
             <PanelHead onBack={back} title="Footer" />
             <SettingRow title="Made with Sosial" hint="The ⚡ logo top left and the line at the bottom of your page">
               {canHideBranding ? (
-                <Switch on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show Made with Sosial" />
+                <Switch phone="green" on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show Made with Sosial" />
               ) : (
                 <Link href="/billing" className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-paper">Upgrade</Link>
               )}
@@ -2688,15 +2700,15 @@ export default function LinkPageEditor({
       <div className="space-y-3">
         {formPage ? null : (
         <SettingRow title="Show my latest posts" hint="Updates by itself as you publish">
-          <Switch on={page.show_latest_posts} onChange={(on) => void savePage({ show_latest_posts: on })} label="Show my latest posts" />
+          <Switch phone="green" on={page.show_latest_posts} onChange={(on) => void savePage({ show_latest_posts: on })} label="Show my latest posts" />
         </SettingRow>
         )}
         <SettingRow title="Page is public" hint="Off: visitors see “not found”">
-          <Switch on={page.published} onChange={(on) => void savePage({ published: on })} label="Page is public" />
+          <Switch phone="green" on={page.published} onChange={(on) => void savePage({ published: on })} label="Page is public" />
         </SettingRow>
         <SettingRow title="Made with Sosial" hint={canHideBranding ? 'The footer and the ⚡ corner logo' : 'Paid plans can hide it'}>
           {canHideBranding ? (
-            <Switch on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show Made with Sosial" />
+            <Switch phone="green" on={page.show_branding} onChange={(on) => void savePage({ show_branding: on })} label="Show Made with Sosial" />
           ) : (
             <Link href="/billing" className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-paper">Upgrade</Link>
           )}
@@ -2757,7 +2769,7 @@ export default function LinkPageEditor({
                   <span className="block truncate text-xs text-faint">{s.data?.email ?? s.url?.replace(/^https?:\/\/(www\.)?/, '') ?? 'Social icon'}</span>
                 </span>
               </button>
-              <Switch on={s.visible} onChange={() => void toggle(s)} label={s.visible ? `Hide ${name}` : `Show ${name}`} disabled={busy} />
+              <Switch phone="green" on={s.visible} onChange={() => void toggle(s)} label={s.visible ? `Hide ${name}` : `Show ${name}`} disabled={busy} />
               <Kebab
                 label={`More for ${name}`}
                 items={[
@@ -2798,7 +2810,7 @@ export default function LinkPageEditor({
                   <span className="w-8 shrink-0" />
                 </div>
               </div>,
-              document.body,
+              document.querySelector('[data-theme-root]') ?? document.body,
             );
           })()
         : null}
@@ -2870,7 +2882,7 @@ export default function LinkPageEditor({
             {pageLayout.tabs ? 'On. Visitors see Links and Shop under your bio.' : 'Off. Products show with your normal links.'}
           </span>
         </span>
-        <Switch on={pageLayout.tabs} onChange={setShopMode} label="Shop page" />
+        <Switch phone="green" on={pageLayout.tabs} onChange={setShopMode} label="Shop page" />
       </div>
 
       {!pageLayout.tabs ? (
@@ -3037,7 +3049,7 @@ export default function LinkPageEditor({
   );
 
   return (
-    <div className="mt-4 pb-24 lg:-mb-14 lg:flex lg:h-[calc(100dvh-7.25rem)] lg:min-h-[38rem] lg:flex-col lg:pb-3">
+    <div className="mt-4 pb-24 lg:mt-0 lg:-mb-12 lg:flex lg:h-[calc(100dvh-1.5rem)] lg:min-h-[38rem] lg:flex-col lg:pb-3">
       {/* Every font, loaded once and in place: a hoisted (precedence) stylesheet
           would suspend the page on each new font and remount the editor. */}
       {FONTS.map((f) => fontHref(f)).filter((h): h is string => !!h).map((h) => (
@@ -3060,9 +3072,9 @@ export default function LinkPageEditor({
                 onClick={() => goView(r.id)}
                 aria-current={on ? 'page' : undefined}
                 title={r.label}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition xl:px-3 ${on ? 'bg-ink text-card shadow-[0_6px_16px_-6px_rgba(0,0,0,0.5)]' : 'text-soft hover:bg-surface hover:text-ink'}`}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition ${on ? 'bg-ink text-card' : 'text-soft hover:bg-surface hover:text-ink'}`}
               >
-                <r.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <r.icon className="h-4 w-4 shrink-0 xl:hidden" aria-hidden="true" />
                 <span className="max-xl:sr-only">{r.label}</span>
               </button>
             );
@@ -3817,7 +3829,7 @@ function ButtonStyleFields({
             {icon?.kind === 'brand' || icon?.kind === 'auto' ? (
               <div className="space-y-1.5">
                 <p className="text-xs font-semibold text-ink">Logo colour</p>
-                <div role="radiogroup" aria-label="Logo colour" className="grid grid-cols-4 gap-1.5 rounded-xl bg-surface p-1">
+                <div role="radiogroup" aria-label="Logo colour" className="grid grid-cols-4 gap-1.5 rounded-full bg-surface p-1">
                   {([
                     ['page', 'Page'],
                     ['black', 'Black'],
@@ -3832,7 +3844,7 @@ function ButtonStyleFields({
                         role="radio"
                         aria-checked={on}
                         onClick={() => onChange({ brand: tone === 'page' ? undefined : tone })}
-                        className={`h-8 rounded-lg text-xs font-semibold transition ${on ? 'bg-ink text-card shadow-sm' : 'text-soft hover:bg-card hover:text-ink'}`}
+                        className={`h-8 rounded-full text-xs font-semibold transition ${on ? 'bg-ink text-card shadow-sm' : 'text-soft hover:bg-card hover:text-ink'}`}
                       >
                         {label}
                       </button>
@@ -4156,7 +4168,7 @@ function ProfileHeaderFields({
               role="radio"
               aria-checked={header === o.value}
               onClick={() => onChange({ header: o.value === 'side' ? 'side' : undefined })}
-              className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${header === o.value ? 'bg-ink text-card' : 'bg-surface text-soft hover:text-ink'}`}
+              className={`rounded-full px-3 py-2 text-xs font-semibold transition ${header === o.value ? 'bg-ink text-card' : 'bg-surface text-soft hover:text-ink'}`}
             >
               {o.label}
             </button>
@@ -4200,7 +4212,7 @@ function ShopLock({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>,
-    document.body,
+    document.querySelector('[data-theme-root]') ?? document.body,
   );
 }
 
@@ -4366,10 +4378,10 @@ function QrCard({
           </div>
         ) : null}
         <SettingRow title="Colour the code too" hint="The dots take that colour, darkened where needed so phones still scan it.">
-          <Switch on={!!look.dots} onChange={(on) => setLook({ dots: on ? true : undefined })} label="Colour the code too" />
+          <Switch phone="green" on={!!look.dots} onChange={(on) => setLook({ dots: on ? true : undefined })} label="Colour the code too" />
         </SettingRow>
         <SettingRow title="Logo in the middle" hint="The link's icon in the centre of the code.">
-          <Switch on={!!look.logo} onChange={(on) => setLook({ logo: on ? true : undefined })} label="Logo in the middle of the code" />
+          <Switch phone="green" on={!!look.logo} onChange={(on) => setLook({ logo: on ? true : undefined })} label="Logo in the middle of the code" />
         </SettingRow>
         <div>
           <p className="mb-1.5 text-xs font-bold text-soft">Link name and address</p>
@@ -4444,16 +4456,7 @@ function BadgeCard({
             A blue check on your profile picture. Visitors who tap it see which accounts Sosial checked. Only accounts Sosial has checked count, so it can’t be bought or faked.
           </span>
         </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
-          aria-labelledby="lp-badge-label"
-          onClick={() => onToggle(!on)}
-          className={`relative h-6 w-10 shrink-0 rounded-full transition ${on ? 'bg-[#2E9E5B]' : 'bg-line'}`}
-        >
-          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
-        </button>
+        <Switch phone="green" on={on} onChange={onToggle} labelledBy="lp-badge-label" />
       </div>
 
       <div className="mt-4 rounded-2xl bg-surface p-3 text-sm">
@@ -4662,7 +4665,7 @@ function AnalyticsPanel({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const clickable = blocks.filter((b) => BLOCKS[b.kind]?.clicks);
-  const itemTitles = (b: LinkBlock): string[] => (b.kind === 'dropdown' ? (b.data?.links ?? []).map((l) => l.title) : b.kind === 'collection' ? (b.data?.items ?? []).map((it) => it.title) : []);
+  const itemTitles = (b: LinkBlock): string[] => (b.kind === 'dropdown' ? (b.data?.links ?? []).map((l) => l.title) : b.kind === 'collection' ? (b.data?.items ?? []).map((it) => it.title) : bannerSlides(b).map((sl, i) => sl.title || `Slide ${i + 1}`));
   return (
     <div className="space-y-5">
       {full ? (

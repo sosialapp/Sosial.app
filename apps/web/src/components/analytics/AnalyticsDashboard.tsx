@@ -1,5 +1,7 @@
 'use client';
 
+import { useT } from '@/lib/i18n/client';
+import { navMessages } from '@/lib/i18n/nav';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import SafeImg from '@/components/SafeImg';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
@@ -186,6 +188,7 @@ export default function AnalyticsDashboard({
   nativePosts?: NativePostRow[];
 }) {
   const t = useMessages();
+  const nav = useT(navMessages);
   const locale = useLocale();
   const now = Date.now();
   const [preset, setPreset] = useState<RangePreset>(locked ? 'last7' : 'last30');
@@ -799,12 +802,15 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
   const pipeTotal = Math.max(1, drafts + queued + sent.length + failed);
 
   return (
-    <div className="w-full pt-3 sm:px-2 sm:pt-4">
+    <div className="w-full pt-3 sm:px-2 sm:pt-4 lg:px-0 lg:pt-8">
       {/* Header: title + the range in words, export on the right. */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 lg:items-center">
         <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{t('anH1')}</h1>
-          <p className="mt-0.5 text-sm text-muted">
+          <h1 className="page-title font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
+            <span className="lg:hidden">{t('anH1')}</span>
+            <span className="hidden lg:inline">{nav('analytics')}</span>
+          </h1>
+          <p className="mt-0.5 text-sm text-muted lg:hidden">
             {range.label}
             {chanSel.length ? ` · ${chanSelLabels().join(', ')}` : ''}
           </p>
@@ -863,7 +869,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
       </div>
 
       {/* Controls: range switch, then the channel filter as one swipeable row. */}
-      <div className="mt-4 flex flex-col gap-2.5 lg:flex-row lg:items-center" data-tour="analytics-range">
+      <div className="mt-4 flex flex-col gap-2.5 lg:mt-6 lg:flex-row lg:flex-wrap lg:items-center" data-tour="analytics-range">
         {/* Free plan: the last 7 days only (p324). */}
         {locked ? <PaidToolNote text="flRange" className="shrink-0" /> : (
         <Popover open={calOpen} onOpenChange={setCalOpen}>
@@ -920,8 +926,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           </PopoverContent>
         </Popover>
         )}
-        <span className="hidden h-6 w-px bg-line lg:block" aria-hidden="true" />
-        <div className="no-scrollbar -mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1" role="group" aria-label={t('anFilterChan')}>
+        <div className="no-scrollbar -mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1 lg:order-1 lg:mx-0 lg:basis-full lg:flex-wrap lg:px-0" role="group" aria-label={t('anFilterChan')}>
           <button
             type="button"
             aria-pressed={chanSel.length === 0}

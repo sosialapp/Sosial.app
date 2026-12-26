@@ -47,7 +47,7 @@ export async function POST(req: Request) {
     await finish({ status: 'failed', error: r.error });
     return bad(r.status === 502 ? 'Zap could not draft that right now. Try again in a minute.' : r.error, r.status);
   }
-  const { cards, question, dropped } = r;
+  const { cards, ids, question, dropped } = r;
   await finish({ status: 'done', cost_micros: r.costMicros, summary: { cards: cards.length, dropped, question } });
-  return Response.json({ cards, question, dropped });
+  return Response.json({ cards, ids, question, dropped });
 }

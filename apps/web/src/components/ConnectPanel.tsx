@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { navMessages } from '@/lib/i18n/nav';
+import { Fragment, useEffect, useState } from 'react';
 import IntegrationsTab from '@/components/IntegrationsTab';
 import { useRouter } from 'next/navigation';
 import { announceChannelsChanged } from '@/components/ChannelWatch';
@@ -41,12 +42,12 @@ export interface GmbPickLocation {
   title: string;
 }
 
-export type ProviderId = OAuthProvider | 'bluesky' | 'telegram' | 'discord' | 'wordpress' | 'devto' | 'hashnode' | 'ghost' | 'vk';
+export type ProviderId = OAuthProvider | 'bluesky' | 'telegram' | 'discord' | 'wordpress' | 'devto' | 'hashnode' | 'ghost' | 'vk' | 'substack';
 
 // TikTok and TikTok Business are separate tiles here: an instance may have only one of the two apps set up.
-export const ORDER: ProviderId[] = [...OAUTH_PROVIDERS.map((p) => p.id), 'bluesky', 'telegram', 'discord', 'wordpress', 'devto', 'hashnode', 'ghost', 'vk'];
+export const ORDER: ProviderId[] = [...OAUTH_PROVIDERS.map((p) => p.id), 'bluesky', 'telegram', 'discord', 'substack', 'wordpress', 'devto', 'hashnode', 'ghost', 'vk'];
 
-export const MANUAL: Partial<Record<ProviderId, boolean>> = { bluesky: true, mastodon: true, telegram: true, discord: true, wordpress: true, devto: true, hashnode: true, ghost: true, vk: true };
+export const MANUAL: Partial<Record<ProviderId, boolean>> = { bluesky: true, mastodon: true, telegram: true, discord: true, wordpress: true, devto: true, hashnode: true, ghost: true, vk: true, substack: true };
 
 /** Listed but not connectable yet, shows a Soon tag instead of Connect.
  *  gmb: allowlist pending. (LinkedIn is live: Community Management API.) */
@@ -61,6 +62,7 @@ export function providerLabel(p: ProviderId): string {
   if (p === 'hashnode') return 'Hashnode';
   if (p === 'ghost') return 'Ghost';
   if (p === 'vk') return 'VK';
+  if (p === 'substack') return 'Substack';
   if (p === 'gmb') return 'Google Business';
   return oauthLabel(p);
 }
@@ -112,6 +114,8 @@ export default function ConnectPanel({
     active_cap?: number | null;
     active_used?: number;
     switch_enabled?: boolean;
+    /** Channels paused because the plan allows fewer. */
+    plan_paused?: number;
   } | null;
   workspaceId: string;
   channels: ConnectedChannel[];
@@ -201,6 +205,7 @@ export default function ConnectPanel({
   const [ghKey, setGhKey] = useState('');
   const [vkCommunity, setVkCommunity] = useState('');
   const [vkKey, setVkKey] = useState('');
+  const [ssName, setSsName] = useState('');
   const [dcToken, setDcToken] = useState('');
   const [dcGuilds, setDcGuilds] = useState<{ id: string; name: string }[]>([]);
   const [dcGuild, setDcGuild] = useState('');
@@ -245,6 +250,7 @@ export default function ConnectPanel({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const t = useMessages();
+  const tn = useT(navMessages);
   const tp = useT(channelPostMessages);
   const [picking, setPicking] = useState<string | null>(null);
   /** Facebook manual fallback: Page not returned by /me/accounts. */
@@ -645,6 +651,33 @@ export default function ConnectPanel({
     }
   }
 
+  async function connectSubstack() {
+    setErr(null);
+    if (!canManage) {
+      setErr(t('cnErrManage'));
+      return;
+    }
+    if (!ssName.trim()) {
+      setErr(t('cnSsPh'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await fetch('/api/oauth/substack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: ssName.trim() }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!j.ok) throw new Error(j.error ?? t('cnSsFail'));
+      window.location.href = '/channels?connected=substack';
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : t('cnSsFail'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function connectGhost() {    setErr(null);
     if (!canManage) {
       setErr(t('cnErrManage'));
@@ -846,6 +879,7 @@ export default function ConnectPanel({
       if (p === 'hashnode') return t('cnSubHn');
       if (p === 'ghost') return t('cnSubGhost');
       if (p === 'vk') return t('cnSubVk');
+      if (p === 'substack') return t('cnSubSubstack');
       if (p === 'gmb') return t('cnSubGmb');
       if (p === 'tiktok_business') return t('cnSubTikTokBusiness');
       return t('cnSubTap');
@@ -880,6 +914,8 @@ export default function ConnectPanel({
                   ? 'Ghost'
                   : status.already === 'vk'
                     ? 'VK'
+                    : status.already === 'substack'
+                      ? 'Substack'
                     : status.already
                       ? oauthLabel(status.already)
                       : '';
@@ -900,6 +936,8 @@ export default function ConnectPanel({
                   ? 'Ghost'
                   : status.connected === 'vk'
                     ? 'VK'
+                    : status.connected === 'substack'
+                      ? 'Substack'
                     : status.connected
                       ? oauthLabel(status.connected)
                       : '';
@@ -937,7 +975,7 @@ export default function ConnectPanel({
   );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 lg:space-y-4">
       {status.connected ? (
         <p className="rounded-xl bg-[#EDF3EC] px-3.5 py-2.5 text-xs font-bold text-[#346538] dark:bg-[#1c2b21] dark:text-[#8fd0a0]">
           {fill(t('cnConnectedOk'), { label: connectedLabel })}
@@ -976,6 +1014,13 @@ export default function ConnectPanel({
         }))}
       />
 
+      {channelPool?.plan_paused ? (
+        <div role="status" className="rounded-2xl border border-[#E9C766] bg-[#FDF3D7] px-4 py-3 text-sm text-[#6b4b00] dark:border-[#5a4a1c] dark:bg-[#2b2417] dark:text-[#f0c766]">
+          {fill(t('cnPlanPaused'), { cap: channelPool.active_cap ?? 0, n: channelPool.plan_paused })}{' '}
+          <a href="/billing" className="font-bold underline">{t('blUpgradeWord')}</a>
+        </div>
+      ) : null}
+
       {channelPool ? (
         <div className="space-y-0.5">
           <p className="text-xs font-semibold text-muted">
@@ -1002,7 +1047,7 @@ export default function ConnectPanel({
         <IntegrationsTab />
       ) : (
       <>
-      <div className="mb-3 flex gap-2">
+      <div className="mb-3 flex gap-2 lg:mb-0">
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -1057,19 +1102,21 @@ export default function ConnectPanel({
       {syncedNote ? (
         <p className="mb-3 rounded-xl bg-paper-dim px-3.5 py-2 text-xs font-bold text-muted">{syncedNote}</p>
       ) : null}
-      {/* Web: bento tiles, left to right, at most 3 across (mobile keeps its
-          list). A tile opens downward inside its own column, so its accounts
+      {/* Web: tiles, left to right, two across: working accounts first, then
+          what can still be added (mobile keeps its list). A tile opens downward inside its own column, so its accounts
           read as a short card instead of a page-wide strip; items-start keeps
           the tiles beside it their own height. */}
-      <section aria-label={t('cnTabChannels')} className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <section aria-label={t('cnTabChannels')} className="grid items-start gap-3 sm:grid-cols-2">
         {visible.length === 0 ? (
           <p className="col-span-full rounded-2xl border border-line bg-card px-4 py-6 text-center text-sm text-muted">
             {fill(t('cnNoMatch'), { q: query.trim() })}
           </p>
         ) : null}
-        {visible.map((p) => {
+        {visible.map((p, i) => {
           const list = byProvider(p);
           const hasAny = list.length > 0;
+          // Computers name the two halves; `ordered` already puts connected networks first.
+          const starts = i === 0 || hasAny !== byProvider(visible[i - 1]).length > 0;
           const hasProblem =
             list.some((c) => isDead(c) || commentsBlocked(c.metadata));
           const expanded = open === p;
@@ -1123,14 +1170,19 @@ export default function ConnectPanel({
           };
 
           return (
+            <Fragment key={p}>
+            {starts ? (
+              <h2 className={`col-span-full hidden text-sm font-medium lg:block ${i ? 'mt-6' : 'mt-2'}`}>
+                {tn(hasAny ? 'connected' : 'addChannel')}
+              </h2>
+            ) : null}
             <div
-              key={p}
               className={`overflow-hidden rounded-2xl border bg-card transition ${
                 expanded
                   ? 'border-ink/25 shadow-sm'
                   : hasAny
-                    ? 'border-line hover:-translate-y-0.5 hover:border-ink/20 hover:shadow-sm'
-                    : 'border-dashed border-line hover:-translate-y-0.5 hover:border-ink/20 hover:shadow-sm'
+                    ? 'border-line max-lg:hover:-translate-y-0.5 max-lg:hover:border-ink/20 max-lg:hover:shadow-sm'
+                    : 'border-dashed border-line lg:!border-transparent max-lg:hover:-translate-y-0.5 max-lg:hover:border-ink/20 max-lg:hover:shadow-sm'
               }`}
             >
               <button
@@ -1177,7 +1229,9 @@ export default function ConnectPanel({
                 <div className="space-y-2 px-4 pb-4">
                   {list.map((c) => (
                     <div key={c.id} className="rounded-xl bg-surface/60 px-2.5 py-2">
-                      <div className="flex items-center gap-2.5">
+                      {/* Computers: one line, with the actions level with the
+                          name. Phones: the actions sit on their own line. */}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 lg:min-h-9 lg:flex-nowrap">
                         <ChannelAvatar
                           provider={c.provider}
                           avatar={channelAvatar(c.metadata)}
@@ -1198,13 +1252,12 @@ export default function ConnectPanel({
                             {t('cnInactive')}
                           </span>
                         ) : (
-                          <StatusMark status={c.status} />
+                          <span className={canManage && channelPool?.switch_enabled ? 'contents lg:hidden' : 'contents'}>
+                            <StatusMark status={c.status} />
+                          </span>
                         )}
-                      </div>
-                      {/* Own line under the account: in a third-width tile
-                          the buttons would squeeze the name to nothing. */}
                       {canManage || (c.status === 'connected' && POSTS_PROVIDERS.has(c.provider)) ? (
-                        <div className="mt-1 flex items-center justify-end gap-2 pl-[40px]">
+                        <div className="flex w-full items-center justify-end gap-2 pl-[40px] lg:w-auto lg:shrink-0 lg:gap-1.5 lg:pl-0">
                           {c.status === 'connected' && POSTS_PROVIDERS.has(c.provider) ? (
                             <a
                               href={`/channels/posts?channel=${encodeURIComponent(c.id)}`}
@@ -1238,6 +1291,7 @@ export default function ConnectPanel({
                           ) : null}
                         </div>
                       ) : null}
+                      </div>
                       {isDead(c) ? (
                         <p className="mt-1 truncate pl-[40px] pr-2 text-[11px] text-[#8a6100] dark:text-[#e6a417]" title={c.last_error ?? undefined}>
                           {c.last_error ?? t('cnSessionExpired')}
@@ -1433,6 +1487,33 @@ export default function ConnectPanel({
                       ) : null}
                       <button type="button" onClick={connectGhost} disabled={busy} className="btn btn-primary w-full !py-2 !text-xs">
                         {busy ? t('cnCheckingSite') : hasAny ? t('cnAddSite') : t('cnConnectGhost')}
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {p === 'substack' ? (
+                    <div className="space-y-2 rounded-xl border border-line bg-paper p-3">
+                      <p className="text-[11px] leading-relaxed text-muted">{t('cnSsNote')}</p>
+                      <input
+                        value={ssName}
+                        onChange={(e) => setSsName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !busy) void connectSubstack();
+                        }}
+                        placeholder={t('cnSsPh')}
+                        aria-label={t('cnSsPh')}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        className="field !text-xs"
+                      />
+                      {err ? (
+                        <p className="rounded-xl bg-[#FDEBEC] px-3 py-2 text-[11px] font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]">
+                          {err}
+                        </p>
+                      ) : null}
+                      <button type="button" onClick={connectSubstack} disabled={busy} className="btn btn-primary w-full !py-2 !text-xs">
+                        {busy ? t('cnConnecting') : t('cnSsConnect')}
                       </button>
                     </div>
                   ) : null}
@@ -1819,6 +1900,7 @@ export default function ConnectPanel({
                 </div>
               ) : null}
             </div>
+            </Fragment>
           );
         })}
       </section>

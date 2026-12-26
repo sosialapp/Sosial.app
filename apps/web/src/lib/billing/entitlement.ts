@@ -12,8 +12,9 @@ import type { BillingInterval, PlanKey } from './plans';
  * limit triggers) exactly - CHANGE TOGETHER.
  *
  * Cancellation keeps the paid plan until currentPeriodEnd (cancel_at_period_end);
- * after the period ends the entitlement falls back to Free. Past-due keeps a
- * grace period on the current plan until the period ends. Ultimate lifetime
+ * after the period ends the entitlement falls back to Free. A failed Stripe
+ * payment (past_due) keeps the plan for 3 days: stripeSync stores that cutoff
+ * as the period end (see pastDue.ts). Ultimate lifetime
  * (status 'lifetime') never expires and has no period end.
  */
 

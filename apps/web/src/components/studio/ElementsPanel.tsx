@@ -403,8 +403,8 @@ export default function ElementsPanel({
           <div className="flex flex-wrap gap-1">
             <IconBtn label="Bring forward" onClick={() => setEls((xs) => reorderEls(xs, sel, 'forward'))}><ArrowUp className="h-3.5 w-3.5" /></IconBtn>
             <IconBtn label="Send backward" onClick={() => setEls((xs) => reorderEls(xs, sel, 'backward'))}><ArrowDown className="h-3.5 w-3.5" /></IconBtn>
-            <button type="button" onClick={() => setEls((xs) => reorderEls(xs, sel, 'front'))} className="rounded-lg border border-line bg-card px-2.5 text-[11px] font-bold text-soft hover:bg-paper">To front</button>
-            <button type="button" onClick={() => setEls((xs) => reorderEls(xs, sel, 'back'))} className="rounded-lg border border-line bg-card px-2.5 text-[11px] font-bold text-soft hover:bg-paper">To back</button>
+            <button type="button" onClick={() => setEls((xs) => reorderEls(xs, sel, 'front'))} className="rounded-full border border-line bg-card px-2.5 text-[11px] font-bold text-soft hover:bg-paper">To front</button>
+            <button type="button" onClick={() => setEls((xs) => reorderEls(xs, sel, 'back'))} className="rounded-full border border-line bg-card px-2.5 text-[11px] font-bold text-soft hover:bg-paper">To back</button>
             <span className="flex-1" />
             {units.length > 1 ? (
               <button type="button" onClick={() => setEls((xs) => groupEls(xs, sel))} className="btn btn-ghost !px-2.5 !py-1 !text-[11px]"><Group className="h-3.5 w-3.5" /> Group</button>
@@ -503,7 +503,7 @@ function LayerBtn({ label, onClick, on, disabled, children }: { label: string; o
       aria-pressed={on}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className={`flex h-6 w-6 items-center justify-center rounded-md transition disabled:opacity-25 ${on ? 'text-ink' : 'text-faint hover:text-ink'}`}
+      className={`flex h-6 w-6 items-center justify-center rounded-full transition disabled:opacity-25 ${on ? 'text-ink' : 'text-faint hover:text-ink'}`}
     >
       {children}
     </button>

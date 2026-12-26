@@ -14,26 +14,6 @@ import { detectLink, LINK_BLOCK_LIMIT } from '@/lib/linkPage';
  * the "Added" toast. Sosial's own surfaces and the bolt yellow throughout.
  */
 
-/** An on/off switch (role=switch), green when on. */
-export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={(e) => {
-        e.stopPropagation();
-        onChange(!on);
-      }}
-      className={`relative h-6 w-10 shrink-0 rounded-full transition disabled:opacity-40 ${on ? 'bg-[#2E9E5B]' : 'bg-line'}`}
-    >
-      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
-    </button>
-  );
-}
-
 /** The top of a panel: a back arrow when it's a drill-in, its title, and actions on the right. */
 export function PanelHead({ title, onBack, aside, sub }: { title: ReactNode; onBack?: () => void; aside?: ReactNode; sub?: ReactNode }) {
   return (

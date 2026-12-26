@@ -5,6 +5,58 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
+## v2026.12.27
+
+After updating, run `selfhost/setup.sh`, then `docker compose up -d --build`.
+There are 6 new database migrations and two new edge functions
+(`connect-substack` and `post-ready-email`).
+
+### Please read first
+
+- **The app looks different on computers.** The menu is now on the left. Fold
+  it with the button at the bottom to get the small icon bar back.
+- **Only if you sell plans (`SOSIAL_SELF_HOSTED=0`):** when an owner has more
+  channels than the plan allows for over an hour, the newest ones are paused.
+  Nothing is deleted, and the owner can choose which ones stay on. After a
+  failed payment the plan stays for 3 days, then the workspace moves to Free
+  until the invoice is paid.
+
+### New
+
+- **A new look on computers.** A left menu, calmer pages, round buttons and
+  dark mode everywhere. The sign-in page is dark by default, with a switch.
+- **Quick find.** Press Ctrl K (Cmd K on a Mac) to jump to a page or open a post.
+- **Substack, one tap.** Substack has no posting API. At post time Sosial
+  reminds you and opens Substack with your text filled in. You press Post, then
+  tap "I posted it". People without the phone app get the reminder by email.
+- **Simpler Auto-replies and Zap.** A rule is now a short flow you can read:
+  when this happens, do that. Tell Zap what you want and it builds the flow for
+  you to check and turn on (needs an AI key).
+- **Answer comments on chosen posts only.** Pick up to 50 posts for a rule, or
+  leave it on every post.
+- **35 ready-made captions** in Templates and next to the composer, in English
+  and Malay.
+- **Sliding banners** on profile links: several pictures visitors swipe
+  through, each with its own words and link.
+
+### Improved
+
+- **Hold to delete.** Big deletes no longer ask you to type a name. Press and
+  hold the button instead.
+- **Plan cards** are easier to compare (only with paid plans on). Solo now
+  connects 10 channels, was 6.
+
+- **Posts on a paused channel** wait up to 6 hours for it to come back, then
+  fail where you can see it. Old posts never go out all at once.
+
+### REST API
+
+- Channels list `one_tap: true` for Substack: a person finishes these posts.
+
+### Database
+
+- p346 to p351. No new settings are needed.
+
 ## v2026.12.25
 
 After updating, run `selfhost/setup.sh`, then `docker compose up -d --build`.

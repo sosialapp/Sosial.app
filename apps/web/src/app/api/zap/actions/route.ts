@@ -1,8 +1,10 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { requireAutomationAdmin, requireAutomationMember } from '@/lib/automations';
-import { validateRuleInput, type RuleInput } from '@/lib/autoReply';
+import { RULE_COLUMNS, validateRuleInput, type AutoReplyRule, type RuleInput } from '@/lib/autoReply';
 import { zapEnabled } from '@/lib/zap/access';
+import { zapChatCaller } from '@/lib/zap/chatServer';
 import { FEED_KINDS, ZAP_ACTION_COLUMNS, friendlyError, type ZapActionRow } from '@/lib/zap/feed';
 
 export const dynamic = 'force-dynamic';
@@ -31,20 +33,34 @@ export async function GET() {
 /**
  * POST one decision:
  *   { id, do: "approve" | "dismiss" | "undo", text?, when?, captions? }
+ *   { id, do: "approve", rule?, live? }  a rule card: rule = as edited on
+ *                            screen, live = switched on now instead of a test
  *   { do: "approve_all" }    every waiting reply and DM, and posts still ahead
  *   { do: "pause", paused }  Pause All
  *   { id, do: "deal", on, amount?, currency? }  mark a conversation as a deal (p303)
  * Everything but saving a rule runs as the signed-in person through the p300
  * RPCs, which check owner/admin and the Zap beta themselves.
+ * The phone app calls this to save a rule card, with its session token
+ * (Authorization: Bearer) and workspace_id, like the Zap chat.
  */
 export async function POST(req: Request) {
-  const caller = await requireAutomationAdmin();
-  if ('error' in caller) return caller.error;
-  const { ctx } = caller;
-  const ws = ctx.workspace.id;
+  const phone = req.headers.has('authorization');
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  let ws: string;
+  let userId: string;
+  let sb: SupabaseClient;
+  if (phone) {
+    const caller = await zapChatCaller(req, typeof body?.workspace_id === 'string' ? body.workspace_id : null);
+    if ('error' in caller) return caller.error;
+    ({ ws, userId, sb } = caller);
+  } else {
+    const caller = await requireAutomationAdmin();
+    if ('error' in caller) return caller.error;
+    ws = caller.ctx.workspace.id;
+    userId = caller.ctx.user.id;
+    sb = await createClient();
+  }
   if (!body) return bad('Body must be JSON.');
-  const sb = await createClient();
 
   if (body.do === 'approve_all') {
     const { data, error } = await sb.rpc('zap_approve_all', { p_workspace_id: ws });
@@ -82,7 +98,10 @@ export async function POST(req: Request) {
   const action = row as unknown as ZapActionRow | null;
   if (!action) return bad('Not found. Refresh the page.', 404);
 
-  if (action.kind === 'rule' && choice === 'approve') return saveRule(action, ws, ctx.user.id);
+  if (action.kind === 'rule' && choice === 'approve') {
+    const edited = body.rule && typeof body.rule === 'object' && !Array.isArray(body.rule) ? (body.rule as RuleInput) : null;
+    return saveRule(sb, action, ws, userId, edited, body.live === true);
+  }
 
   let when: string | null = null;
   if (typeof body.when === 'string' && body.when) {
@@ -109,11 +128,14 @@ export async function POST(req: Request) {
   return Response.json(data);
 }
 
-/** A rule card: saved like a rule made by hand (checked again, dry run first). */
-async function saveRule(action: ZapActionRow, ws: string, userId: string): Promise<Response> {
+/**
+ * A rule card: saved like a rule made by hand (checked again). A test (dry
+ * run) unless the person looked at it, tried it and pressed Turn on.
+ */
+async function saveRule(sb: SupabaseClient, action: ZapActionRow, ws: string, userId: string, edited: RuleInput | null, live: boolean): Promise<Response> {
   if (action.status !== 'proposed') return bad(`This is already ${action.status}.`, 409);
-  if (!(await zapEnabled(await createClient(), ws))) return bad('Zap is not on for this workspace or its plan.', 403);
-  const parsed = validateRuleInput((action.payload?.rule ?? {}) as RuleInput);
+  if (!(await zapEnabled(sb, ws))) return bad('Zap is not on for this workspace or its plan.', 403);
+  const parsed = validateRuleInput(edited ?? ((action.payload?.rule ?? {}) as RuleInput));
   if (!parsed.ok) return bad(parsed.error);
   const admin = supabaseAdmin();
   if (parsed.value.channel_id) {
@@ -130,18 +152,19 @@ async function saveRule(action: ZapActionRow, ws: string, userId: string): Promi
     .select('id')
     .maybeSingle();
   if (!claimed) return bad('Someone else already handled this.', 409);
-  const { data: rule, error } = await admin
+  const { data, error } = await admin
     .from('auto_reply_rules')
-    .insert({ ...parsed.value, dry_run: true, workspace_id: ws, created_by: userId })
-    .select('id')
+    .insert({ ...parsed.value, enabled: true, dry_run: !live, workspace_id: ws, created_by: userId })
+    .select(RULE_COLUMNS)
     .single();
-  if (error || !rule) {
+  if (error || !data) {
     await admin.from('zap_actions').update({ status: 'proposed', decided_by: null, decided_at: null }).eq('id', action.id);
     return bad('Could not save the rule. Try again.', 500);
   }
+  const rule = data as unknown as AutoReplyRule;
   await admin
     .from('zap_actions')
     .update({ status: 'done', done_at: now, result: { ...(action.result ?? {}), rule_id: rule.id } })
     .eq('id', action.id);
-  return Response.json({ ok: true, status: 'done', rule_id: rule.id });
+  return Response.json({ ok: true, status: 'done', rule_id: rule.id, rule });
 }

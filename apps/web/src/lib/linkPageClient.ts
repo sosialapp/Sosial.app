@@ -1,6 +1,6 @@
 import { emptyForm, fieldsProblem, gateProblem } from './linkForms';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BLOCKS, cleanBlockData, type BlockFields, type BlockRow } from './linkBlocks';
+import { BLOCKS, cleanBlockData, slidesProblem, type BlockFields, type BlockRow } from './linkBlocks';
 import { cleanBlockLayout, type BlockLayout } from './linkLayout';
 import { alignAndMotion, cleanBlockStyle, isAlignable, isStylable, motionOnly, type BlockStyle } from './linkBlockStyle';
 import { isShortSoundcloud } from './linkUrls';
@@ -127,6 +127,11 @@ export function cleanBlock(d: BlockDraft): { row: Record<string, unknown> } | { 
   // A half-written question is pointed out rather than dropped without a word.
   if (d.kind === 'form') {
     const p = fieldsProblem(d.data?.fields) ?? gateProblem(d.data);
+    if (p) return { error: p };
+  }
+  // So is a slide's link that isn't one.
+  if (d.kind === 'banner') {
+    const p = slidesProblem(d.data);
     if (p) return { error: p };
   }
   const problem = def.check?.(fields, data);

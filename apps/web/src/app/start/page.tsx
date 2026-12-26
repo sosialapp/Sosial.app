@@ -41,7 +41,7 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
   const copy = Object.fromEntries(keys.map((k) => [k, t(k)])) as Record<(typeof keys)[number], string>;
 
   return (
-    <ThemeScope>
+    <ThemeScope site>
       <main className="min-h-screen bg-bone px-4 py-10 text-ink sm:py-14">
         <div className="mx-auto w-full max-w-4xl">
           <div className="mb-8 flex items-center justify-center gap-2.5">

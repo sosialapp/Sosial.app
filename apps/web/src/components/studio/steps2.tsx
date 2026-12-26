@@ -51,7 +51,7 @@ function RowBtn({ label, onClick, danger, title, children }: { label: string; on
       aria-label={label}
       title={title}
       onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-[10px] text-sm font-bold ${
+      className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${
         danger ? 'bg-[#FDEBEC] text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]' : 'bg-paper'
       }`}
     >
@@ -474,7 +474,7 @@ export function ContentStep({
               key={c.id}
               type="button"
               onClick={() => patchPage({ cardStyle: c.id })}
-              className={`min-w-[30%] flex-1 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+              className={`min-w-[30%] flex-1 rounded-full px-3 py-2.5 text-xs font-bold transition ${
                 (page.cardStyle ?? 'minimal') === c.id ? 'bg-ink text-white dark:bg-white dark:text-black' : 'bg-card text-muted hover:bg-paper'
               }`}
             >
@@ -793,7 +793,7 @@ export function ContentStep({
                             type="button"
                             aria-label={`Remove line ${li + 1}`}
                             onClick={() => update(b.id, { items: (b.items ?? []).filter((_, k) => k !== li) })}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#FDEBEC] text-sm font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#FDEBEC] text-sm font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]"
                           >
                             ✕
                           </button>
@@ -1195,16 +1195,16 @@ export function PagesStep({
                   {i + 1} · {p.title.text.trim() || 'Untitled page'}
                 </span>
               </button>
-              <button type="button" aria-label="Move up" onClick={() => onMove(-1)} className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper text-xs font-bold">↑</button>
-              <button type="button" aria-label="Move down" onClick={() => onMove(1)} className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper text-xs font-bold">↓</button>
-              <button type="button" onClick={onDuplicate} className="rounded-lg bg-paper px-2 py-1.5 text-xs font-bold">
+              <button type="button" aria-label="Move up" onClick={() => onMove(-1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-paper text-xs font-bold">↑</button>
+              <button type="button" aria-label="Move down" onClick={() => onMove(1)} className="flex h-7 w-7 items-center justify-center rounded-full bg-paper text-xs font-bold">↓</button>
+              <button type="button" onClick={onDuplicate} className="rounded-full bg-paper px-2 py-1.5 text-xs font-bold">
                 Duplicate
               </button>
               {project.pages.length > 1 ? (
                 <button
                   type="button"
                   onClick={onDelete}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FDEBEC] text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FDEBEC] text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]"
                   aria-label={`Delete page ${i + 1}`}
                 >
                   ✕

@@ -55,7 +55,7 @@ export default function LinkTools({ workspaceId, siteUrl, onQr, onForm, onInsigh
             disabled={!t.onClick}
             aria-expanded={t.id === 'short' ? open : undefined}
             title={!t.onClick ? 'Make a page first' : undefined}
-            className={`flex aspect-square flex-col justify-between rounded-3xl p-4 text-left transition hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-40 ${t.on ? 'bg-accent-soft ring-2 ring-bolt' : 'bg-card hover:shadow-[0_2px_14px_rgba(28,26,20,0.1)]'}`}
+            className={`flex aspect-square flex-col justify-between rounded-3xl p-4 text-left transition hover:-translate-y-0.5 lg:aspect-auto lg:min-h-28 lg:gap-3 lg:hover:translate-y-0 disabled:pointer-events-none disabled:opacity-40 ${t.on ? 'bg-accent-soft ring-2 ring-bolt' : 'bg-card hover:shadow-[0_2px_14px_rgba(28,26,20,0.1)]'}`}
           >
             <span className={`grid h-11 w-11 place-items-center rounded-2xl ${t.on ? 'bg-ink text-card' : 'bg-surface text-ink'}`}>
               <t.icon className="h-5 w-5" aria-hidden="true" />

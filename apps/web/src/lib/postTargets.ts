@@ -5,6 +5,7 @@ import type { PostTargetRow, TargetStatus } from './types';
 const TARGET_PRIORITY: TargetStatus[] = [
   'sent',
   'publishing',
+  'ready',
   'queued',
   'needs_approval',
   'pending',

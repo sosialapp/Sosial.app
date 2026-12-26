@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import {
   FREE_AUTO_REPLY,
+  RULE_COLUMNS,
   validateRuleInput,
   type AutoReplyRule,
   type RuleInput,
@@ -14,11 +15,6 @@ import {
 } from '@/lib/automations';
 
 export const dynamic = 'force-dynamic';
-
-const RULE_COLUMNS =
-  'id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,' +
-  'reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,' +
-  'first_reply_only,comment_action,dm_text,dm_delay_seconds,dm_variants,reply_variants,escalate_keywords,priority,created_at,updated_at';
 
 const REPLY_PROVIDERS = [
   'facebook', 'instagram', 'threads', 'mastodon', 'bluesky', 'youtube', 'linkedin',

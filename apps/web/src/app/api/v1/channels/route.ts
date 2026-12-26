@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { PROVIDER_META, isPublishableProvider } from '@/lib/providers';
+import { isOneTap } from '@/lib/substack';
 import { channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { fetchLiveChannels } from '@/lib/posts';
 import { canPostPhotos } from '@/lib/ttPhotoLogin';
@@ -53,6 +54,8 @@ export async function GET(req: Request) {
             // TikTok photo posts need the account's second (regular) TikTok
             // approval; videos post without it.
             ...(c.provider === 'tiktok_business' ? { photos_ready: canPostPhotos(c, live) } : {}),
+            // The person finishes these posts with one tap; nothing goes out alone.
+            ...(isOneTap(c.provider) ? { one_tap: true } : {}),
           };
         }),
       });

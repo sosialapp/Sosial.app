@@ -120,11 +120,11 @@ export default function LinkPagesDashboard({ workspaceId, pages: initial, stats,
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 sm:px-6 sm:pt-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 sm:px-6 sm:pt-6 lg:mx-0 lg:max-w-none lg:px-0 lg:pt-8">
+      <div className="flex flex-wrap items-end justify-between gap-3 lg:items-center">
         <div>
-          <p className="eyebrow">Link in bio</p>
-          <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Your link pages</h1>
+          <p className="eyebrow lg:hidden">Link in bio</p>
+          <h1 className="page-title mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Your link pages</h1>
         </div>
         <button
           type="button"

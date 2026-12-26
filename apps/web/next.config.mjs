@@ -76,7 +76,13 @@ const CSP = [
 ].join('; ');
 
 const nextConfig = {
+  // Title, description and share tags go in <head> for every visitor. Next
+  // would stream them to the end of the page, where crawlers that do not run
+  // scripts (GPTBot, ClaudeBot, PerplexityBot) miss them.
+  htmlLimitedBots: /.*/,
   reactStrictMode: true,
+  // Dev only: the badge's default corner covers the menu's fold button.
+  devIndicators: { position: 'bottom-right' },
   // Self-hosted (Docker) output: .next/standalone ships the server plus only
   // the traced node_modules, so the runtime image needs no `npm install`.
   // Vercel ignores this setting.
@@ -118,7 +124,7 @@ const nextConfig = {
       {
         // /public images (brand marks, bolt). Not content-hashed, so a day
         // fresh plus a week of background revalidation rather than immutable.
-        source: '/:all*(svg|png|jpg|jpeg|webp|ico)',
+        source: '/:all*(svg|png|jpg|jpeg|webp|avif|ico)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
       },
     ];

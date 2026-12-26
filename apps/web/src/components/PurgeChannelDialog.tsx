@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from '@/components/icons';
+import HoldButton from '@/components/HoldButton';
 import { createClient } from '@/lib/supabase/client';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
@@ -11,9 +12,8 @@ import { fill } from '@/lib/i18n/locales';
  * "Delete data" confirmation for the channels page. A disconnect only revokes
  * the account; this is the opt-in path that makes Sosial forget it entirely
  * (remove-channel-token with mode:'purge'). It dry-runs first so the warning
- * shows the exact rows that will go, and requires typing the account name --
- * the typed handle is re-checked server-side by nothing more than the owner
- * gate, so it exists to slow the human down, not to protect the row.
+ * shows the exact rows that will go, and the button has to be held: that slows
+ * the human down, the owner check on the server is what protects the row.
  */
 type Counts = {
   targets: number;
@@ -54,7 +54,6 @@ export default function PurgeChannelDialog({
   const [mounted, setMounted] = useState(false);
   const [counts, setCounts] = useState<Counts | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -106,7 +105,7 @@ export default function PurgeChannelDialog({
     };
   }, [workspaceId, provider, externalId, t]);
 
-  const ready = !!counts && !busy && typed.trim() === label.trim();
+  const ready = !!counts && !busy;
 
   const purge = async () => {
     if (!ready) return;
@@ -189,21 +188,6 @@ export default function PurgeChannelDialog({
             {t('wcPurgeKeeps')}
           </p>
 
-          <label className="block">
-            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-faint">
-              {fill(t('wcPurgeTypeLabel'), { name: label })}
-            </span>
-            <input
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={label}
-              spellCheck={false}
-              autoComplete="off"
-              className="field"
-              aria-label={fill(t('wcPurgeTypeLabel'), { name: label })}
-            />
-          </label>
-
           {err ? (
             <p className="rounded-xl bg-[#FDEBEC] px-3.5 py-2.5 text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]">
               {err}
@@ -215,14 +199,16 @@ export default function PurgeChannelDialog({
           <button type="button" onClick={onClose} disabled={busy} className="btn btn-ghost !py-2 !text-xs">
             {t('cancel')}
           </button>
-          <button
-            type="button"
-            onClick={purge}
-            disabled={!ready}
-            className="btn !py-2 !text-xs bg-[#9F2F2D] text-white hover:bg-[#8a2020]"
-          >
-            {busy ? t('wcPurgeWorking') : t('wcPurgeConfirm')}
-          </button>
+          <HoldButton
+            label={t('wcPurgeConfirm')}
+            holding={t('asDelHolding')}
+            busyLabel={t('wcPurgeWorking')}
+            ask={t('wcPurgeTitle')}
+            busy={busy}
+            disabled={!counts}
+            onDone={() => void purge()}
+            className="!py-2 !text-xs"
+          />
         </div>
       </div>
     </div>,

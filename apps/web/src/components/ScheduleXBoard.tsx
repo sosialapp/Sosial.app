@@ -3,6 +3,7 @@
 // The calendar: week and day are the hour-slot board (components/calendar),
 // month is a ruled wall calendar, plus year, list and the channels board.
 // Everything here is drawn by the app itself, no calendar library.
+import { navMessages } from '@/lib/i18n/nav';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { TouchEvent as ReactTouchEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,7 +12,7 @@ import Link from 'next/link';
 import SafeImg from '@/components/SafeImg';
 import StatusIcon from '@/components/StatusIcon';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
-import { ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Send } from '@/components/icons';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Send, SlidersHorizontal } from '@/components/icons';
 import SlotBoard from '@/components/calendar/SlotBoard';
 import { byHour, composeHref, createAtFor, hourLabel } from '@/lib/calendarSlots';
 import type { ConnectedChannel, MediaAssetRow, PostWithTargets } from '@/lib/types';
@@ -22,6 +23,8 @@ import { moveTargetChannel, publishPostNow, rescheduleChannels, reschedulePost }
 import { checkCompatibility } from '@/lib/compat';
 import { chainPartsByChain, isChainHead, threadCount } from '@/lib/chains';
 import { primaryTarget } from '@/lib/postTargets';
+import { readyTarget } from '@/lib/substack';
+import OneTapDialog, { oneTapOf, startOneTap, type OneTap } from '@/components/OneTapPost';
 import { queueTooSoon } from '@/lib/queue';
 import {
   addDays,
@@ -33,7 +36,7 @@ import {
 } from '@/lib/format';
 import { POST_STATUS_META, providerMeta } from '@/lib/providers';
 import { imageThumb, THUMB_WIDTHS } from '@/lib/media';
-import { useLocale, useMessages } from '@/lib/i18n/client';
+import { useLocale, useMessages, useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -68,6 +71,7 @@ const EVENT_ACCENT: Record<string, string> = {
   ghost: 'var(--color-ink)',
   vk: '#0077FF',
   gmb: '#4285F4',
+  substack: '#FF6719',
 };
 const accentOf = (provider: string | undefined): string =>
   (provider && EVENT_ACCENT[provider]) || 'var(--color-ink)';
@@ -94,6 +98,7 @@ const CARD_FILL: Record<string, string> = {
   ghost: '#15171A',
   vk: '#0077FF',
   gmb: '#4285F4',
+  substack: '#E4550D',
 };
 const fillOf = (provider: string | undefined): string => (provider && CARD_FILL[provider]) || '#141414';
 
@@ -132,6 +137,7 @@ function statusCalendar(status: string): string {
   if (status === 'sent') return 'sent';
   if (status === 'failed') return 'failed';
   if (status === 'draft') return 'draft';
+  if (status === 'approval') return 'approval';
   return 'queued';
 }
 
@@ -195,6 +201,8 @@ function TimeEditor({
     Object.fromEntries(targets.map((t) => [t.channel_id, partsOf(t.scheduled_at)])),
   );
   const perChannel = targets.length > 1;
+  // Everything else went out; only the person's own tap is missing.
+  const onlyMyTap = targets.length === 0 && !!readyTarget(post.post_targets);
 
   const applyAll = (h: number, m: number) => onSave(isoAt(dayLabel, h, m));
 
@@ -278,7 +286,7 @@ function TimeEditor({
       )}
 
       <div className="mt-3 flex items-center gap-2 border-t border-line-soft pt-2.5">
-        {post.status !== 'sent' && post.status !== 'partial' ? (
+        {post.status !== 'sent' && post.status !== 'partial' && !onlyMyTap ? (
           <Button variant="outline" className="!h-9 !px-3.5 !py-0 !text-xs" onClick={onPublish} disabled={busy}>
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {t('cpPostNow')}
@@ -311,6 +319,7 @@ export default function ScheduleXBoard({
   variant?: 'page' | 'mini';
 }) {
   const t = useMessages();
+  const tn = useT(navMessages);
   const locale = useLocale();
   const router = useRouter();
   const [view, setView] = useState<BoardView>(initialView);
@@ -322,6 +331,8 @@ export default function ScheduleXBoard({
     return new Date();
   });
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  /** The post being finished on its network with one tap (Substack). */
+  const [oneTap, setOneTap] = useState<OneTap | null>(null);
   const [selectedKey, setSelectedKey] = useState(() => dayKey(new Date()));
   const [err, setErr] = useState<string | null>(null);
   /** Null = all. Set = only these channel ids / statuses. */
@@ -586,6 +597,8 @@ export default function ScheduleXBoard({
     window.history.replaceState(null, '', `${path}?d=${d}`);
   };
 
+  /** On the switch; the rest wait in the filter menu. */
+  const MAIN_VIEWS: BoardView[] = ['day', 'week', 'month', 'list'];
   const VIEW_TABS: { id: BoardView; key: string }[] = [
     { id: 'day', key: 'calDay' },
     { id: 'week', key: 'calWeek' },
@@ -717,34 +730,11 @@ export default function ScheduleXBoard({
 
   /* ----------------------- shared bits for new surfaces ----------------------- */
 
-  /** Next few posts still to go out, soonest first (sidebar + empty states). */
-  const upcoming = useMemo(() => {
-    const now = Date.now();
-    const out: PostWithTargets[] = [];
-    for (const items of byDay.values()) {
-      for (const p of items) {
-        if (p.status === 'sent' || !p.scheduled_at) continue;
-        if (new Date(p.scheduled_at).getTime() < now) continue;
-        out.push(p);
-      }
-    }
-    return out.sort((a, b) => (a.scheduled_at ?? '').localeCompare(b.scheduled_at ?? '')).slice(0, 6);
-  }, [byDay]);
-
   /** Monday of the anchor's week and its seven days. */
   const weekDays = useMemo(() => {
     const mon = addDays(anchor, -((anchor.getDay() + 6) % 7));
     return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
   }, [anchor]);
-
-  /** Status mix for the viewed week, sidebar summary. */
-  const weekMix = useMemo(() => {
-    const mix = { draft: 0, queued: 0, sent: 0, failed: 0 };
-    for (const d of weekDays) {
-      for (const p of byDay.get(dayKey(d)) ?? []) mix[statusCalendar(p.status) as keyof typeof mix] += 1;
-    }
-    return mix;
-  }, [weekDays, byDay]);
 
   const openPost = (p: PostWithTargets) => {
     if (p.scheduled_at) setSelectedKey(dayKey(new Date(p.scheduled_at)));
@@ -804,50 +794,6 @@ export default function ScheduleXBoard({
     void retime(id, isoAt(key, h, m));
   };
 
-  /** Small month grid: dots for busy days, click to jump there. */
-  const miniMonth = (base: Date, onPick: (d: Date) => void, activeKey: string) => (
-    <div className="grid grid-cols-7 gap-y-0.5 text-center">
-      {Array.from({ length: 7 }, (_, wi) => (
-        <span key={wi} className="pb-1 text-[10px] font-medium text-faint">
-          {new Date(2023, 0, 2 + wi).toLocaleDateString(locale, { weekday: 'narrow' })}
-        </span>
-      ))}
-      {monthMatrix(base)
-        .flat()
-        .map((d) => {
-          const k = dayKey(d);
-          const inMonth = d.getMonth() === base.getMonth();
-          const n = (byDay.get(k) ?? []).length;
-          const isT = k === todayKey;
-          const on = k === activeKey;
-          return (
-            <button
-              key={k}
-              type="button"
-              onClick={() => onPick(d)}
-              aria-label={d.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric' })}
-              aria-pressed={on}
-              className={`mx-auto flex h-9 w-9 flex-col items-center justify-center rounded-full text-xs tabular-nums transition ${
-                on
-                  ? 'bg-ink font-bold text-bone'
-                  : isT
-                    ? 'bg-accent font-bold text-on-accent'
-                    : inMonth
-                      ? 'text-soft hover:bg-surface'
-                      : 'text-faint/50 hover:bg-surface'
-              }`}
-            >
-              {d.getDate()}
-              <span
-                className={`mt-0.5 h-1 w-1 rounded-full ${n ? (on ? 'bg-accent' : isT ? 'bg-on-accent' : 'bg-bolt-deep') : 'bg-transparent'}`}
-                aria-hidden="true"
-              />
-            </button>
-          );
-        })}
-    </div>
-  );
-
   /** Compact post card used by the phone agenda, sidebar and dashboard week. */
   const postChip = (p: PostWithTargets, opts: { compact?: boolean; draggable?: boolean } = {}) => {
     const t0 = primaryTarget(p);
@@ -897,6 +843,18 @@ export default function ScheduleXBoard({
       </button>
     );
   };
+
+  const oneTapDialog = oneTap ? (
+    <OneTapDialog
+      post={oneTap}
+      onClose={() => setOneTap(null)}
+      onSettled={() => {
+        setOneTap(null);
+        setSelectedPostId(null);
+        startTransition(() => router.refresh());
+      }}
+    />
+  ) : null;
 
   /** Post details: centered dialog on desktop, bottom sheet on a phone. */
   const detailsPortal =
@@ -975,7 +933,7 @@ export default function ScheduleXBoard({
                       <p className="truncate text-sm font-bold text-ink" title={who.map((w) => w.name).join(', ')}>{names}</p>
                       <p className="truncate text-xs text-muted">{at ? formatDateTime(at) : t('noTextMedia')}</p>
                     </div>
-                    <Badge className={`${st.className} shrink-0`}>{st.label}</Badge>
+                    <Badge className={`${st.className} shrink-0`}>{readyTarget(p.post_targets) ? t('stReady') : st.label}</Badge>
                   </div>
                   {p.title && p.body && p.title.trim() !== p.body.trim() ? (
                     <p className="shrink-0 text-[15px] font-extrabold leading-snug text-ink">{p.title}</p>
@@ -1017,6 +975,19 @@ export default function ScheduleXBoard({
                   ) : null}
                 </div>
               );
+            })()}
+            {(() => {
+              const o = oneTapOf(selectedPost, avatarOf);
+              return o ? (
+                <button
+                  type="button"
+                  onClick={() => setOneTap(startOneTap(o))}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-sm font-bold text-on-accent transition hover:opacity-90"
+                >
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                  {fill(t('otPostOn'), { n: providerMeta(o.provider).label })}
+                </button>
+              ) : null;
             })()}
             {selectedPost.status === 'sent' ? null : (
               <TimeEditor
@@ -1065,14 +1036,14 @@ export default function ScheduleXBoard({
   const monthGrid = (compact: boolean) => {
     const cells = monthMatrix(anchor).flat();
     return (
-      <div className="overflow-hidden rounded-[22px] border border-line bg-card">
-        <div className="grid grid-cols-7 border-b border-line bg-card">
+      <div className="cal-lines overflow-hidden rounded-[22px] border border-line bg-card lg:rounded-[var(--radius-card)] lg:border-0">
+        <div className="grid grid-cols-7 border-b border-line-soft">
           {Array.from({ length: 7 }, (_, wi) => {
             const d = new Date(2023, 0, 2 + wi); // 2023-01-02 is a Monday
             return (
               <span
                 key={wi}
-                className={`py-2.5 text-[10px] font-bold tracking-[0.14em] uppercase ${wi >= 5 ? 'text-faint' : 'text-muted'} ${compact ? 'text-center' : 'px-2.5 text-left'}`}
+                className={`py-2.5 text-[10px] font-bold tracking-[0.14em] uppercase lg:text-xs lg:font-normal lg:tracking-normal lg:text-muted lg:normal-case ${wi >= 5 ? 'text-faint' : 'text-muted'} ${compact ? 'text-center' : 'px-2.5 text-left lg:px-3'}`}
               >
                 {d.toLocaleDateString(locale, { weekday: compact ? 'narrow' : 'short' })}
               </span>
@@ -1085,14 +1056,13 @@ export default function ScheduleXBoard({
             const inMonth = d.getMonth() === anchor.getMonth();
             const items = byDay.get(k) ?? [];
             const isT = k === todayKey;
-            const weekend = i % 7 >= 5;
             const edges = `${i % 7 === 6 ? '' : 'border-r'} ${i >= cells.length - 7 ? '' : 'border-b'} border-line-soft`;
             const past = k < todayKey;
             const createAt = createAtDay(k);
             const dateNum = (
               <span
-                className={`grid h-6 min-w-6 place-items-center rounded-[8px] px-1 text-xs font-extrabold tabular-nums ${
-                  isT ? 'bg-bolt text-on-accent' : inMonth && !past ? 'text-ink' : 'text-faint'
+                className={`grid h-6 min-w-6 place-items-center rounded-[8px] px-1 text-xs tabular-nums ${
+                  isT ? 'bg-bolt font-medium text-on-accent' : inMonth && !past ? 'text-ink' : 'text-faint'
                 }`}
               >
                 {d.getDate()}
@@ -1109,7 +1079,7 @@ export default function ScheduleXBoard({
                   aria-pressed={on}
                   aria-label={`${d.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric' })}${items.length ? `, ${fill(t('calNPosts'), { n: items.length })}` : ''}`}
                   className={`relative flex h-14 flex-col items-center gap-1 pt-1 transition ${edges} ${
-                    on ? 'bg-accent-soft' : weekend || !inMonth ? 'bg-surface/40' : ''
+                    on ? 'bg-accent-soft' : i % 7 >= 5 || !inMonth ? 'bg-surface/40' : ''
                   } ${inMonth ? '' : 'opacity-50'}`}
                 >
                   {on ? <span className="absolute inset-0 ring-2 ring-inset ring-ink" aria-hidden="true" /> : null}
@@ -1149,15 +1119,13 @@ export default function ScheduleXBoard({
                   const id = e.dataTransfer.getData('text/sosial-post');
                   if (id) moveToDay(id, k);
                 }}
-                className={`group/day flex min-h-[128px] min-w-0 flex-col gap-1 p-1.5 transition data-[over]:shadow-[inset_0_0_0_2px_var(--color-bolt-deep)] ${edges} ${
-                  past || !inMonth ? 'cal-slot-past' : isT ? 'bg-accent-soft/40' : weekend ? 'bg-surface/30' : ''
+                className={`group/day flex min-h-[128px] lg:min-h-[clamp(112px,14.6vh,168px)] min-w-0 flex-col gap-1 p-1.5 transition data-[over]:shadow-[inset_0_0_0_2px_var(--color-bolt-deep)] ${edges} ${
+                  !inMonth ? 'cal-slot-past' : past ? 'cal-slot-past lg:!bg-transparent' : isT ? 'max-lg:bg-accent-soft/40' : d.getDay() % 6 === 0 ? 'max-lg:bg-surface/30' : ''
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className={inMonth ? '' : 'opacity-60'}>{dateNum}</span>
-                  {items.length ? (
-                    <span className="text-[10px] font-bold text-faint tabular-nums">{items.length}</span>
-                  ) : null}
+                  {items.length ? <span className="text-[10px] font-bold text-faint tabular-nums lg:hidden">{items.length}</span> : null}
                 </div>
                 {items.slice(0, 3).map((p) => {
                   const canDrag = p.status !== 'sent' && p.status !== 'partial';
@@ -1171,18 +1139,21 @@ export default function ScheduleXBoard({
                         e.dataTransfer.effectAllowed = 'move';
                       }}
                       onClick={() => openPost(p)}
-                      title={snippet(p)}
+                      title={`${formatTime(p.scheduled_at)} · ${snippet(p)}`}
                       data-st={statusCalendar(p.status)}
-                      className={`sx-pill cal-ticket flex h-[24px] w-full min-w-0 items-center gap-1.5 rounded-[8px] border px-1 text-left ${
+                      className={`sx-pill cal-ticket flex h-[24px] w-full min-w-0 items-center gap-1.5 rounded-[8px] border px-1 text-left lg:h-[26px] lg:px-1.5 ${
                         canDrag ? 'cursor-grab active:cursor-grabbing' : ''
                       } ${inMonth ? '' : 'opacity-60'}`}
                     >
                       <ChannelAvatarStack accounts={accountsOf(p)} size={15} max={2} ring="card" />
-                      <span className="sx-pill-sub shrink-0 text-[10px] font-bold tabular-nums">
-                        {formatTime(p.scheduled_at)}
-                      </span>
-                      <span className="sx-pill-text min-w-0 flex-1 truncate text-[11px] font-semibold">{snippet(p)}</span>
-                      <StatusIcon status={p.status} className="h-3 w-3 shrink-0" />
+                      <span className="sx-pill-sub shrink-0 text-[10px] font-bold tabular-nums lg:hidden">{formatTime(p.scheduled_at)}</span>
+                      <span className="sx-pill-text min-w-0 flex-1 truncate text-[11px] font-semibold lg:text-[11.5px]">{snippet(p)}</span>
+                      <StatusIcon status={p.status} className="h-3 w-3 shrink-0 lg:hidden" />
+                      {p.status === 'failed' || p.status === 'partial' || p.status === 'approval' ? (
+                        <StatusIcon status={p.status} className="hidden h-3.5 w-3.5 shrink-0 lg:block" />
+                      ) : (
+                        <span className="sx-pill-sub hidden shrink-0 text-[10.5px] tabular-nums 2xl:block">{formatTime(p.scheduled_at)}</span>
+                      )}
                     </button>
                   );
                 })}
@@ -1343,7 +1314,7 @@ export default function ScheduleXBoard({
         {agendaCreateAt ? (
           <Link
             href={composeHref(agendaCreateAt)}
-            className="cal-slot-add mt-3 flex h-12 items-center justify-center gap-1.5 rounded-[16px] text-sm font-bold text-ink transition active:scale-[0.99]"
+            className="cal-slot-add mt-3 flex h-12 items-center justify-center gap-1.5 rounded-full text-sm font-bold text-ink transition active:scale-[0.99]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             {fill(t('calPlanAt'), { time: formatTime(agendaCreateAt) })}
@@ -1521,7 +1492,7 @@ export default function ScheduleXBoard({
               </div>
             );
           })(),
-          document.body,
+          document.querySelector('[data-theme-root]') ?? document.body,
         )
       : null;
 
@@ -1550,13 +1521,13 @@ export default function ScheduleXBoard({
           setSelectedKey(key);
           setSelectedPostId(p.id);
         }}
-        className={`group block w-full rounded-[14px] p-[5px] text-left text-white shadow-[0_6px_18px_-10px_rgba(0,0,0,0.45)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_28px_-14px_rgba(0,0,0,0.55)] ${
+        className={`group block w-full rounded-[14px] p-[5px] text-left text-white shadow-[0_6px_18px_-10px_rgba(0,0,0,0.45)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_28px_-14px_rgba(0,0,0,0.55)] lg:rounded-[10px] lg:!bg-surface lg:!bg-none lg:text-ink lg:shadow-none lg:hover:translate-y-0 lg:hover:!bg-line-soft lg:hover:shadow-none ${
           selectedPostId === p.id ? 'ring-2 ring-accent ring-offset-2 ring-offset-card' : ''
         } ${movable ? 'cursor-grab active:cursor-grabbing' : ''} ${boardDrag?.post.id === p.id && boardDrag.from === channelId ? 'opacity-40' : ''}`}
         style={{ background: fillOf(provider) }}
       >
         {src ? (
-          <span className="relative block overflow-hidden rounded-[10px] bg-black/25">
+          <span className="relative block overflow-hidden rounded-[10px] bg-black/25 text-white lg:rounded-[7px]">
             {/* The whole picture, never cropped: the card takes the media's own
                 shape (known width/height reserve the space, so nothing jumps),
                 and very tall media is capped and shown in full inside the frame. */}
@@ -1582,7 +1553,7 @@ export default function ScheduleXBoard({
         ) : null}
         <span
           className={`block px-1.5 pt-1.5 pb-1 text-[11.5px] leading-snug font-medium ${
-            src ? 'truncate' : 'line-clamp-5 min-h-[3.5rem]'
+            src ? 'truncate' : 'line-clamp-5 min-h-[3.5rem] lg:line-clamp-3 lg:min-h-0'
           }`}
         >
           {text || ' '}
@@ -1612,7 +1583,7 @@ export default function ScheduleXBoard({
               <header className="flex items-center gap-2 rounded-t-2xl border-b border-line bg-card px-3 py-2.5">
                 <ChannelAvatar provider={c.provider} avatar={avatarOf(c.id)} size={24} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12px] font-bold tracking-wide uppercase">{name}</span>
+                  <span className="block truncate text-[12px] font-bold tracking-wide uppercase lg:text-[13px] lg:tracking-normal lg:normal-case">{name}</span>
                   {handle ? <span className="block truncate text-[11px] text-muted">{handle}</span> : null}
                 </span>
                 <span className="rounded-full bg-paper-dim px-2 py-0.5 text-[10px] font-bold tabular-nums text-soft">{count}</span>
@@ -1656,8 +1627,8 @@ export default function ScheduleXBoard({
                       }`}
                     >
                       <p
-                        className={`mb-1.5 px-0.5 text-[10px] font-extrabold tracking-[0.12em] uppercase ${
-                          day.key === todayKey ? 'text-bolt-deep' : 'text-faint'
+                        className={`mb-1.5 px-0.5 text-[10px] font-extrabold tracking-[0.12em] uppercase lg:text-xs lg:tracking-normal lg:normal-case ${
+                          day.key === todayKey ? 'text-bolt-deep lg:text-ink' : 'text-faint'
                         }`}
                       >
                         {day.key === todayKey
@@ -1668,7 +1639,7 @@ export default function ScheduleXBoard({
                         {day.items.map((p) => (
                           <div key={`${p.id}-${c.id}`}>
                             <p className="mb-1 flex items-center gap-1.5 px-0.5 text-[11px] font-bold tabular-nums">
-                              <BrandIcon provider={c.provider as BrandProvider} className="h-3.5 w-3.5" />
+                              <BrandIcon provider={c.provider as BrandProvider} className="h-3.5 w-3.5 lg:hidden" />
                               {formatTime(p.scheduled_at)}
                               <StatusIcon status={p.status} className="h-3 w-3" />
                               {partCount(p) > 1 ? (
@@ -1732,316 +1703,281 @@ export default function ScheduleXBoard({
         {err && !moveDraft ? <p className="mt-2 rounded-xl bg-[#FDEBEC] px-3 py-2 text-xs font-bold text-[#9F2F2D]">{err}</p> : null}
         {moveSheet}
         {detailsPortal}
+        {oneTapDialog}
       </div>
     );
   }
 
-  /* -------------------------------- sidebar --------------------------------- */
-
-  /** The viewed week's shape: one bar per day, stacked by status, height by
-   *  how many posts that day has. Only statuses that occur get a legend entry. */
-  const weekLoad = (() => {
-    const ORDER = [
-      { k: 'failed', label: 'stFailed', color: '#E5484D' },
-      { k: 'draft', label: 'stDraft', color: '#9A958B' },
-      { k: 'sent', label: 'stSent', color: '#12914A' },
-      { k: 'queued', label: 'stQueued', color: '#E0901B' },
-    ] as const;
-    const days = weekDays.map((d) => {
-      const k = dayKey(d);
-      const mix = { draft: 0, queued: 0, sent: 0, failed: 0 };
-      for (const p of byDay.get(k) ?? []) mix[statusCalendar(p.status) as keyof typeof mix] += 1;
-      return { d, k, mix, total: mix.draft + mix.queued + mix.sent + mix.failed };
-    });
-    const total = days.reduce((n, x) => n + x.total, 0);
-    // A quiet week shouldn't look full: scale against at least three posts.
-    const scale = Math.max(3, ...days.map((x) => x.total));
-    const BAR = 56;
-    return (
-      <div className="rounded-2xl border border-line bg-card p-3.5">
-        <div className="mb-3 flex items-baseline justify-between gap-2 px-1">
-          <p className="font-display text-sm font-bold tracking-tight">{t('calThisWeekLoad')}</p>
-          {total ? (
-            <span className="text-xs font-medium text-muted tabular-nums">
-              {total === 1 ? t('calOnePost') : fill(t('calNPosts'), { n: total })}
-            </span>
-          ) : null}
-        </div>
-        <div className="grid grid-cols-7 gap-1.5 px-1">
-          {days.map(({ d, k, mix, total: n }) => {
-            const isToday = k === todayKey;
-            return (
-              <Link
-                key={k}
-                href={`/calendar-day?d=${k}`}
-                title={`${d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'short' })}${n ? ` · ${n === 1 ? t('calOnePost') : fill(t('calNPosts'), { n })}` : ''}`}
-                className="group flex flex-col items-center gap-1.5 rounded-lg py-1 transition hover:bg-paper-dim/60"
-              >
-                <span className="flex w-full flex-col-reverse items-center justify-start" style={{ height: BAR }}>
-                  {n ? (
-                    ORDER.filter((s) => mix[s.k] > 0)
-                      .reverse()
-                      .map((s, i, arr) => (
-                        <span
-                          key={s.k}
-                          className={`block w-3.5 ${i === arr.length - 1 ? 'rounded-t-[5px]' : ''} ${i === 0 ? 'rounded-b-[5px]' : ''}`}
-                          style={{ height: Math.max(6, (mix[s.k] / scale) * BAR), background: s.color }}
-                        />
-                      ))
-                  ) : (
-                    <span className="block h-1 w-1 rounded-full bg-line" aria-hidden="true" />
-                  )}
-                </span>
-                <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
-                    isToday ? 'bg-bolt text-on-accent' : 'text-faint group-hover:text-ink'
-                  }`}
-                >
-                  {d.toLocaleDateString(locale, { weekday: 'narrow' })}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-        {total ? (
-          <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-line px-1 pt-2.5 text-xs text-muted">
-            {ORDER.slice()
-              .reverse()
-              .filter((s) => weekMix[s.k] > 0)
-              .map((s) => (
-                <span key={s.k} className={`inline-flex items-center gap-1.5 ${s.k === 'failed' ? 'font-bold text-[#C2363B]' : ''}`}>
-                  <span className="h-2 w-2 rounded-full" style={{ background: s.color }} aria-hidden="true" />
-                  <span className="font-bold text-ink tabular-nums">{weekMix[s.k]}</span>
-                  {t(s.label)}
-                </span>
-              ))}
-          </p>
-        ) : (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-line px-1 pt-2.5">
-            <p className="text-xs text-muted">{t('calNothingWeek')}</p>
-            {dayKey(weekDays[6]) >= todayKey ? (
-              <Link href="/post" className="btn btn-ghost btn-sm shrink-0 !px-2.5 !py-1 !text-xs">
-                <Plus className="h-3 w-3" aria-hidden="true" />
-                {t('calAddPost')}
-              </Link>
-            ) : null}
-          </div>
-        )}
-      </div>
-    );
-  })();
-
-  const sidebar = (
-    <aside className="hidden w-[300px] shrink-0 space-y-4 xl:block">
-      <div className="rounded-2xl border border-line bg-card p-3.5">
-        <p className="mb-2 px-1 font-display text-sm font-bold tracking-tight">
-          {anchor.toLocaleDateString(locale, { month: 'long', year: 'numeric' })}
-        </p>
-        {miniMonth(
-          anchor,
-          (d) => {
-            setAnchor(d);
-            setSelectedKey(dayKey(d));
-          },
-          dayKey(anchor),
-        )}
-      </div>
-      {weekLoad}
-      <div className="rounded-2xl border border-line bg-card p-3.5">
-        <p className="mb-2.5 px-1 font-display text-sm font-bold tracking-tight">{t('calUpNext')}</p>
-        {upcoming.length ? (
-          <div className="space-y-1.5">
-            {upcoming.map((p) => (
-              <div key={p.id}>
-                <p className="mb-0.5 px-1 text-[10px] font-bold uppercase tracking-wide text-faint">
-                  {p.scheduled_at
-                    ? dayLabelFor(new Date(p.scheduled_at), dayKey(new Date(p.scheduled_at)))
-                    : ''}
-                </p>
-                {postChip(p, { compact: true })}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="px-1 text-xs leading-relaxed text-muted">{t('calNothingUpcoming')}</p>
-        )}
-      </div>
-    </aside>
-  );
-
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-1 pt-4 pb-3 sm:px-2">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-[28px]">
-            {title}
-          </h1>
-          <p className="cal-count mt-0.5">
-            {t(VIEW_TABS.find((v) => v.id === view)?.key ?? 'calMonth')}
-            {rangeLabel ? ` · ${rangeLabel}` : ''}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-full border border-line bg-card p-0.5">
-            <button
-              type="button"
-              onClick={stepPrev}
-              aria-label={t('calPrev')}
-              className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-surface hover:text-ink"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={stepToday}
-              title={t('calJumpToday')}
-              className="min-w-[4.75rem] rounded-full px-2.5 py-1.5 text-center text-xs font-bold text-ink transition hover:bg-surface"
-            >
-              {pill}
-            </button>
-            <button
-              type="button"
-              onClick={stepNext}
-              aria-label={t('calNext')}
-              className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-surface hover:text-ink"
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
+    <div>
+      {/* Phones and tablets: title and arrows, then the views and filters. */}
+      <div className="lg:hidden">
+        <header className="flex flex-wrap items-center justify-between gap-3 px-1 pt-4 pb-3 sm:px-2">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-[28px]">
+              {title}
+            </h1>
+            <p className="cal-count mt-0.5">
+              {t(VIEW_TABS.find((v) => v.id === view)?.key ?? 'calMonth')}
+              {rangeLabel ? ` · ${rangeLabel}` : ''}
+            </p>
           </div>
-          <Link href="/post" className="btn btn-bolt btn-sm !h-9" aria-label={t('cNewPost')}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{t('cNewPost')}</span>
-          </Link>
-        </div>
-      </header>
-
-      {/* View tabs swipe sideways on a phone; filters and count follow. */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-1 pb-3 sm:px-2">
-        <div className="w-full sm:w-auto">
-          <SegmentedPills
-            ariaLabel={t('calMonth')}
-            role="tablist"
-            variant="paper"
-            value={view}
-            onChange={goView}
-            className="flex-wrap rounded-2xl sm:flex-nowrap sm:rounded-full"
-            trackClassName="w-full sm:w-max"
-            buttonClassName="font-medium"
-            options={VIEW_TABS.map((tb) => ({ value: tb.id, label: t(tb.key) }))}
-          />
-        </div>
-        <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
-        {/* Channel rail: every connected account as an avatar. Tap one to
-            see only it, tap more to add them, tap All to bring back the lot. */}
-        {shownChannels.length > 1 ? (
-          <div
-            role="group"
-            aria-label={t('cChannels')}
-            className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => setChanPick(null)}
-              aria-pressed={!chanFilter}
-              className={`h-8 shrink-0 rounded-full px-3 text-xs font-bold transition ${
-                chanFilter ? 'text-muted hover:bg-surface hover:text-ink' : 'bg-ink text-bone'
-              }`}
-            >
-              {t('calAllShort')}
-            </button>
-            {shownChannels.map((c) => {
-              const net = providerMeta(c.provider).label;
-              const own = c.display_name?.trim();
-              const label = own && own !== net ? `${net} · ${own}` : net;
-              const on = !!chanFilter && chanFilter.includes(c.id);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  title={label}
-                  aria-label={label}
-                  aria-pressed={on}
-                  onClick={() => pickChan(c.id)}
-                  className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-full transition ${
-                    on
-                      ? 'ring-2 ring-bolt-deep ring-offset-2 ring-offset-paper'
-                      : chanFilter
-                        ? 'opacity-40 grayscale hover:opacity-80 hover:grayscale-0'
-                        : 'hover:-translate-y-0.5'
-                  }`}
-                >
-                  <ChannelAvatar provider={c.provider} avatar={channelAvatar(c.metadata)} size={28} />
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                statusFilter
-                  ? 'border-transparent bg-accent-soft text-ink'
-                  : 'border-line text-soft hover:bg-paper-dim'
-              }`}
-            >
-              {t('calStatus')}{statusFilter ? ` · ${statusFilter.length}` : ''}
-              <ChevronDown className="h-3 w-3 opacity-60" aria-hidden="true" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="!w-56 !p-2">
-            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1">
-              <span className="text-[11px] font-medium text-muted">{t('calAllStatuses')}</span>
-              {/* Always shown so it's where you look for it; inert until
-                  something is unticked. */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-full border border-line bg-card p-0.5">
               <button
                 type="button"
-                onClick={() => setStatusFilter(null)}
-                disabled={!statusFilter}
-                className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-ink transition hover:bg-paper-dim disabled:cursor-default disabled:text-faint disabled:hover:bg-transparent"
+                onClick={stepPrev}
+                aria-label={t('calPrev')}
+                className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-surface hover:text-ink"
               >
-                {t('calResetAll')}
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={stepToday}
+                title={t('calJumpToday')}
+                className="min-w-[4.75rem] rounded-full px-2.5 py-1.5 text-center text-xs font-bold text-ink transition hover:bg-surface"
+              >
+                {pill}
+              </button>
+              <button
+                type="button"
+                onClick={stepNext}
+                aria-label={t('calNext')}
+                className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-surface hover:text-ink"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
-            {STATUS_OPTIONS.map((s) => {
-              const meta = statusMetaOf(s as PostWithTargets['status'], t);
-              const checked = !statusFilter || statusFilter.includes(s);
-              return (
-                <label
-                  key={s}
-                  className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 transition hover:bg-paper-dim"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleStatus(s)}
-                    className="h-3.5 w-3.5 shrink-0"
-                  />
-                  <StatusIcon status={s} className="h-3.5 w-3.5" />
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{meta.label}</span>
-                </label>
-              );
-            })}
-          </PopoverContent>
-        </Popover>
+            <Link href="/post" className="btn btn-bolt btn-sm !h-9" aria-label={t('cNewPost')}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t('cNewPost')}</span>
+            </Link>
+          </div>
+        </header>
 
-        {chanFilter || statusFilter ? (
-          <button
-            type="button"
-            onClick={() => {
-              setChanPick(null);
-              setStatusFilter(null);
-            }}
-            className="text-xs font-medium text-muted underline-offset-2 transition hover:text-ink hover:underline"
-          >
-            {t('cpClear')}
-          </button>
-        ) : null}
-        <span className="flex-1" />
-        <span className="cal-count">{fill(t('calShown'), { n: shownCount })}</span>
+        {/* View tabs swipe sideways on a phone; filters and count follow. */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-1 pb-3 sm:px-2">
+          <div className="w-full sm:w-auto">
+            <SegmentedPills
+              ariaLabel={t('calMonth')}
+              role="tablist"
+              variant="paper"
+              value={view}
+              onChange={goView}
+              className="flex-wrap rounded-2xl sm:flex-nowrap sm:rounded-full"
+              trackClassName="w-full sm:w-max"
+              buttonClassName="font-medium"
+              options={VIEW_TABS.map((tb) => ({ value: tb.id, label: t(tb.key) }))}
+            />
+          </div>
+          <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+          {/* Channel rail: every connected account as an avatar. Tap one to
+              see only it, tap more to add them, tap All to bring back the lot. */}
+          {shownChannels.length > 1 ? (
+            <div
+              role="group"
+              aria-label={t('cChannels')}
+              className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setChanPick(null)}
+                aria-pressed={!chanFilter}
+                className={`h-8 shrink-0 rounded-full px-3 text-xs font-bold transition ${
+                  chanFilter ? 'text-muted hover:bg-surface hover:text-ink' : 'bg-ink text-bone'
+                }`}
+              >
+                {t('calAllShort')}
+              </button>
+              {shownChannels.map((c) => {
+                const net = providerMeta(c.provider).label;
+                const own = c.display_name?.trim();
+                const label = own && own !== net ? `${net} · ${own}` : net;
+                const on = !!chanFilter && chanFilter.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={on}
+                    onClick={() => pickChan(c.id)}
+                    className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-full transition ${
+                      on
+                        ? 'ring-2 ring-bolt-deep ring-offset-2 ring-offset-paper'
+                        : chanFilter
+                          ? 'opacity-40 grayscale hover:opacity-80 hover:grayscale-0'
+                          : 'hover:-translate-y-0.5'
+                    }`}
+                  >
+                    <ChannelAvatar provider={c.provider} avatar={channelAvatar(c.metadata)} size={28} />
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  statusFilter
+                    ? 'border-transparent bg-accent-soft text-ink'
+                    : 'border-line text-soft hover:bg-paper-dim'
+                }`}
+              >
+                {t('calStatus')}{statusFilter ? ` · ${statusFilter.length}` : ''}
+                <ChevronDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="!w-56 !p-2">
+              <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1">
+                <span className="text-[11px] font-medium text-muted">{t('calAllStatuses')}</span>
+                {/* Always shown so it's where you look for it; inert until
+                    something is unticked. */}
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter(null)}
+                  disabled={!statusFilter}
+                  className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-ink transition hover:bg-paper-dim disabled:cursor-default disabled:text-faint disabled:hover:bg-transparent"
+                >
+                  {t('calResetAll')}
+                </button>
+              </div>
+              {STATUS_OPTIONS.map((s) => {
+                const meta = statusMetaOf(s as PostWithTargets['status'], t);
+                const checked = !statusFilter || statusFilter.includes(s);
+                return (
+                  <label
+                    key={s}
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 transition hover:bg-paper-dim"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleStatus(s)}
+                      className="h-3.5 w-3.5 shrink-0"
+                    />
+                    <StatusIcon status={s} className="h-3.5 w-3.5" />
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium">{meta.label}</span>
+                  </label>
+                );
+              })}
+            </PopoverContent>
+          </Popover>
+
+          {chanFilter || statusFilter ? (
+            <button
+              type="button"
+              onClick={() => {
+                setChanPick(null);
+                setStatusFilter(null);
+              }}
+              className="text-xs font-medium text-muted underline-offset-2 transition hover:text-ink hover:underline"
+            >
+              {t('cpClear')}
+            </button>
+          ) : null}
+          <span className="flex-1" />
+          <span className="cal-count">{fill(t('calShown'), { n: shownCount })}</span>
+        </div>
       </div>
+      {/* Computers, one row: when you are, then what you see. */}
+      <header className="hidden flex-wrap items-center gap-x-2 gap-y-3 pt-8 pb-4 lg:flex">
+        <h1 className="mr-1 text-[22px] leading-tight font-medium tracking-[-0.02em] first-letter:uppercase">
+          {title}
+          {rangeLabel && view !== 'month' && view !== 'year' ? (
+            <span className="ml-2 hidden text-sm font-normal tracking-normal text-muted xl:inline">{rangeLabel}</span>
+          ) : null}
+        </h1>
+        <div className="flex items-center">
+          <button type="button" onClick={stepPrev} aria-label={t('calPrev')} className="icon-btn">
+            <ChevronLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={stepNext} aria-label={t('calNext')} className="icon-btn">
+            <ChevronRight className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={stepToday} title={t('calJumpToday')} className="btn btn-ghost btn-sm ml-1">
+            {tn('today')}
+          </button>
+        </div>
+        <span className="hidden flex-1 sm:block" />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <SegmentedPills
+            ariaLabel={t('dockCalendar')}
+            role="tablist"
+            value={view}
+            onChange={goView}
+            className="min-w-0 flex-1 sm:flex-none"
+            buttonClassName="flex-1 sm:flex-none"
+            options={VIEW_TABS.filter((tb) => MAIN_VIEWS.includes(tb.id) || tb.id === view).map((tb) => ({ value: tb.id, label: t(tb.key) }))}
+          />
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('filters')}
+                title={t('filters')}
+                className="icon-btn relative !bg-surface !text-ink"
+              >
+                <SlidersHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
+                {chanFilter || statusFilter ? (
+                  <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] leading-none text-on-accent">
+                    {(chanFilter?.length ?? 0) + (statusFilter?.length ?? 0)}
+                  </span>
+                ) : null}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" sideOffset={8} className="max-h-[min(34rem,75vh)] w-72 overflow-y-auto !p-1.5">
+              <div className="flex items-center justify-between px-3 pt-1.5 pb-1 text-xs text-muted">
+                <span>{fill(t('calShown'), { n: shownCount })}</span>
+                {chanFilter || statusFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChanPick(null);
+                      setStatusFilter(null);
+                    }}
+                    className="font-medium text-ink hover:underline"
+                  >
+                    {t('cpClear')}
+                  </button>
+                ) : null}
+              </div>
+              {shownChannels.length > 1
+                ? shownChannels.map((ch) => {
+                    const net = providerMeta(ch.provider).label;
+                    const own = ch.display_name?.trim();
+                    return (
+                      <label key={ch.id} className="menu-row cursor-pointer">
+                        <ChannelAvatar provider={ch.provider} avatar={channelAvatar(ch.metadata)} size={22} />
+                        <span className="min-w-0 flex-1 truncate">{own && own !== net ? own : net}</span>
+                        <input type="checkbox" checked={!!chanFilter?.includes(ch.id)} onChange={() => pickChan(ch.id)} className="h-4 w-4 shrink-0" />
+                      </label>
+                    );
+                  })
+                : null}
+              <p className="px-3 pt-3 pb-1 text-xs text-muted">{t('calStatus')}</p>
+              {STATUS_OPTIONS.map((s) => (
+                <label key={s} className="menu-row cursor-pointer">
+                  <StatusIcon status={s} className="h-4 w-4" />
+                  <span className="min-w-0 flex-1 truncate">{statusMetaOf(s as PostWithTargets['status'], t).label}</span>
+                  <input type="checkbox" checked={!statusFilter || statusFilter.includes(s)} onChange={() => toggleStatus(s)} className="h-4 w-4 shrink-0" />
+                </label>
+              ))}
+              <p className="px-3 pt-3 pb-1 text-xs text-muted">{tn('otherViews')}</p>
+              {VIEW_TABS.filter((tb) => !MAIN_VIEWS.includes(tb.id)).map((tb) => (
+                <button key={tb.id} type="button" onClick={() => goView(tb.id)} className="menu-row w-full text-left">
+                  <span className="min-w-0 flex-1">{t(tb.key)}</span>
+                  {view === tb.id ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+        </div>
+      </header>
 
       {err && (
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
@@ -2059,8 +1995,7 @@ export default function ScheduleXBoard({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 gap-5 px-1 pt-4 pb-6 sm:px-2">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 px-1 pt-4 pb-6 sm:px-2 lg:p-0">
         {view === 'year' ? (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -2236,10 +2171,9 @@ export default function ScheduleXBoard({
           </p>
         ) : null}
       </div>
-      {mounted && view !== 'channels' ? sidebar : null}
-      </div>
 
       {detailsPortal}
+      {oneTapDialog}
     </div>
   );
 }

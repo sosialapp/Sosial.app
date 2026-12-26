@@ -153,28 +153,28 @@ export default function WorkspaceSwitcher({
   };
 
   return (
-    <div ref={box} className="relative shrink-0">
+    <div ref={box} className="relative shrink-0 lg:min-w-0 lg:flex-1">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Current team ${current.name}, open team switcher`}
-        className="flex h-9 max-w-[190px] shrink-0 items-center gap-1.5 rounded-full border border-line bg-card py-1 pl-1.5 pr-2 transition hover:shadow-[0_2px_8px_rgba(28,26,20,0.12)]"
+        className="app-top-btn flex h-9 max-w-[190px] lg:max-w-full shrink-0 items-center gap-1.5 rounded-full border border-line bg-card py-1 pl-1.5 pr-2 transition hover:shadow-[0_2px_8px_rgba(28,26,20,0.12)]"
       >
         <TeamDot path={current.avatar_url} name={current.name} size={24} />
-        <span className="min-w-0 flex-1 truncate text-sm font-bold">
+        <span className="side-text min-w-0 flex-1 truncate text-sm font-bold">
           {busy && pending ? pending : current.name}
         </span>
         <ChevronDown
           aria-hidden="true"
-          className={`h-3.5 w-3.5 shrink-0 text-faint transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          className={`side-text h-3.5 w-3.5 shrink-0 text-faint transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
         />
       </button>
       {open ? (
         <ul
           role="listbox"
-          className="absolute top-full right-0 z-50 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
+          className="app-top-pop absolute top-full right-0 z-50 lg:right-auto lg:left-0 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
         >
           {workspaces.map((w) => (
             <li key={w.id}>
@@ -218,7 +218,7 @@ export default function WorkspaceSwitcher({
                       type="button"
                       onClick={() => void create()}
                       disabled={busy || !name.trim()}
-                      className="flex-1 rounded-lg bg-ink px-2 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
+                      className="flex-1 rounded-full bg-ink px-2 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
                     >
                       {busy ? 'Creating...' : 'Create'}
                     </button>
@@ -228,7 +228,7 @@ export default function WorkspaceSwitcher({
                         setCreating(false);
                         setErr(null);
                       }}
-                      className="rounded-lg bg-paper px-2 py-1.5 text-xs font-bold text-muted"
+                      className="rounded-full bg-paper px-2 py-1.5 text-xs font-bold text-muted"
                     >
                       Cancel
                     </button>

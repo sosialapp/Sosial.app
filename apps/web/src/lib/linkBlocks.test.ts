@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab, cleanBlockData, cleanMapGo, clickTarget, countdownText, inkOn, mapGoLook, slideRepeats, type LinkBlockKind } from './linkBlocks';
+import { BANNER_SLIDES_MAX, BLOCK_KINDS, BLOCKS, blockSpot, blockSummary, blockTab, cleanBlockData, cleanMapGo, clickTarget, countdownText, inkOn, mapGoLook, slideRepeats, type LinkBlockKind } from './linkBlocks';
 import { cleanBlock } from './linkPageClient';
 import type { LinkBlock } from './linkPage';
 
@@ -148,6 +148,27 @@ describe('block registry', () => {
     expect(cleanBlock({ kind: 'banner', title: 'Sale', media_id: pic, data: { look: 'text' } })).toMatchObject({ row: { media_id: null } });
     expect(cleanBlock({ kind: 'banner', title: 'Sale', url: 'shop.example', data: {} })).toMatchObject({ row: { url: 'https://shop.example/' } });
     expect(cleanBlock({ kind: 'banner', title: 'Sale', url: 'javascript:alert(1)', data: {} })).toEqual({ error: 'Add a link that starts with https://, or leave it empty.' });
+  });
+
+  it('a sliding banner keeps its pictures, each with its own words and tracked link', () => {
+    const a = '12121212-1212-4212-8212-121212121212';
+    const b = '13131313-1313-4313-8313-131313131313';
+    const slides = [{ media_id: a, title: ' Sale ', url: 'shop.example', junk: 1 }, { media_id: 'nope', title: 'No picture' }, { media_id: b }];
+    const data = { look: 'slides' as const, slides: [{ media_id: a, title: 'Sale', url: 'https://shop.example/' }, { media_id: b }], auto: true as const, pin: 'top' as const };
+    expect(cleanBlockData('banner', { look: 'slides', slides, auto: true, pin: 'top', ends: '2028-06-01T10:00:00Z', slide: true })).toEqual(data);
+    expect(cleanBlockData('banner', { look: 'slides', slides: Array.from({ length: 30 }, () => ({ media_id: a })) }).slides).toHaveLength(BANNER_SLIDES_MAX);
+    // Its words, link and picture live on the slides, not the block.
+    expect(cleanBlock({ kind: 'banner', title: 'Old', url: 'https://old.example', media_id: a, data })).toMatchObject({ row: { title: '', url: null, media_id: null, data } });
+    expect(cleanBlock({ kind: 'banner', title: 'Old', data: { look: 'slides', slides: [] } })).toEqual({ error: 'Add at least one picture to slide.' });
+    expect(cleanBlock({ kind: 'banner', title: '', data: { look: 'slides', slides: [{ media_id: a }, { media_id: b, url: 'javascript:alert(1)' }] } })).toEqual({ error: 'Slide 2: add a link that starts with https://, or leave it empty.' });
+    // A click names its slide; a slide without a link goes nowhere.
+    const saved = block('banner', { url: 'https://old.example', data });
+    expect(clickTarget(saved, 0)).toBe('https://shop.example/');
+    expect(clickTarget(saved, 1)).toBeUndefined();
+    expect(clickTarget(saved)).toBeUndefined();
+    expect(blockSummary(saved)).toBe('2 slides · pinned to the top');
+    // A picture or a strip keeps no slides.
+    expect(cleanBlockData('banner', { look: 'image', slides, auto: true })).toEqual({ look: 'image' });
   });
 
   it('keeps a video clip’s shape and loop, and needs the clip', () => {

@@ -46,6 +46,7 @@ import { minQueueTime, queueTooSoon } from '@/lib/queue';
 import { createClient } from '@/lib/supabase/client';
 import type { ConnectedChannel, WorkspaceInfo } from '@/lib/types';
 import { useMessages, useT } from '@/lib/i18n/client';
+import { isOneTap } from '@/lib/substack';
 import { videoEditorMessages } from '@/lib/i18n/videoEditor';
 import { fill } from '@/lib/i18n/locales';
 
@@ -1082,7 +1083,7 @@ export default function CreatePost({
                           ? 'cursor-not-allowed border-line bg-bone text-faint opacity-50'
                           : on
                             ? 'border-ink bg-paper text-ink'
-                            : 'border-line bg-paper text-faint opacity-60 hover:opacity-100'
+                            : 'border-line bg-paper text-faint opacity-60 hover:opacity-100 lg:text-muted lg:opacity-100'
                       }`}
                     >
                       <ChannelAvatar provider={c.provider} avatar={channelAvatar(c.metadata)} size={30} />
@@ -1317,6 +1318,11 @@ export default function CreatePost({
                   </button>
                 </div>
               ) : null}
+              {!err && chosenProviders.some(isOneTap) ? (
+                <p className="mb-2 px-1 text-xs text-muted">
+                  {fill(t('otHint'), { n: chosenProviders.filter(isOneTap).map((p) => providerMeta(p).label).join(', ') })}
+                </p>
+              ) : null}
               {sizeWarnings.length > 0 && !err ? (
                 <div className="mb-2 flex items-start gap-2 rounded-xl bg-[#FDF6E7] px-3 py-2 dark:bg-[#2b2417]" role="status">
                   <p className="min-w-0 flex-1 whitespace-pre-line text-xs font-bold text-amber-700 dark:text-amber-300">
@@ -1365,7 +1371,7 @@ export default function CreatePost({
                         type="button"
                         ref={coverBtnRef}
                         onClick={() => setCoverOpen(true)}
-                        className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-accent-ink transition hover:opacity-80"
+                        className="flex items-center gap-1 rounded-full px-2 py-1 text-xs font-bold text-accent-ink transition hover:opacity-80"
                       >
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         {t('cpAddCover')}

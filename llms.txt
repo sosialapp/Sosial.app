@@ -5,7 +5,7 @@
 Key facts:
 
 - License: AGPL-3.0-only. Every feature is unlocked when self-hosted: no plans, channel limits or seat limits.
-- Networks: Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK, Google Business.
+- Networks: Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK, Google Business. Substack is one-tap: Sosial reminds the user at post time and opens Substack with the text filled in, because Substack has no posting API.
 - Inbox: comments from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube; DMs from Facebook, Instagram, X, Bluesky and Mastodon.
 - AI: bring your own key for OpenAI, Anthropic, Gemini or OpenRouter, or a local model through Ollama, LM Studio or vLLM. Keys are encrypted in Supabase Vault.
 - MCP endpoint: `https://your-domain.com/api/mcp` (Streamable HTTP). OAuth for Claude and ChatGPT connectors, scoped workspace API keys for other clients. 20+ tools for posts, scheduling, channels, media, comments, content bank, Studio designs and teams.

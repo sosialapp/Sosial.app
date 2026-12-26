@@ -6,6 +6,9 @@ import { PROVIDER_META, providerMeta } from '@/lib/providers';
 import { ArrowUpRight, Check, Send, X } from '@/components/icons';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import type { TargetStatus } from '@/lib/types';
+import OneTapDialog, { oneTapOf, startOneTap, type OneTap } from '@/components/OneTapPost';
+import { useMessages } from '@/lib/i18n/client';
+import { fill } from '@/lib/i18n/locales';
 
 /**
  * Post status popup (mobile parity): watches post_targets for the freshly
@@ -55,8 +58,13 @@ export default function PublishMonitor({
       status: TargetStatus;
       error: string | null;
       url: string | null;
+      /** Waits for the person to post it with one tap (Substack). */
+      tap: OneTap | null;
     }[]
   >([]);
+  const t = useMessages();
+  const [oneTap, setOneTap] = useState<OneTap | null>(null);
+  const [reload, setReload] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   // The dialog opens early in "saving" state (postIds=[]) and receives the
   // real ids a beat later WITHOUT remounting, so the poller must restart
@@ -72,21 +80,25 @@ export default function PublishMonitor({
       return () => clearTimeout(t);
     }
     if (!postIds.length) return; // Still saving, nothing to watch yet.
-    setRows([]);
+    if (!reload) setRows([]);
     const sb = createClient();
     let alive = true;
     let timer: ReturnType<typeof setInterval> | null = null;
     async function poll() {
       const { data, error } = await sb
         .from('post_targets')
-        .select('channel_id,provider,status,last_error,remote_url')
+        .select('id,post_id,channel_id,provider,status,caption,last_error,remote_url,posts(body,post_media(media_id))')
         .in('post_id', postIds);
       if (!alive) return;
       if (error) {
         setNote(error.message);
         return;
       }
-      const list = (data ?? []) as {
+      const list = (data ?? []) as unknown as {
+        id: string;
+        post_id: string;
+        caption: string | null;
+        posts: { body: string | null; post_media: unknown[] | null } | null;
         channel_id: string | null;
         provider: string;
         status: TargetStatus;
@@ -104,6 +116,7 @@ export default function PublishMonitor({
           status: t.status,
           error: t.last_error,
           url: t.remote_url,
+          tap: oneTapOf({ id: t.post_id, ...t.posts, post_targets: [{ ...t, channel_id: t.channel_id ?? '' }] }),
         })),
       );
       // Stop polling the moment everything settled: the outcome is final and
@@ -122,12 +135,13 @@ export default function PublishMonitor({
       if (timer) clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, mode]);
+  }, [idsKey, mode, reload]);
 
   const pending = rows.filter((r) => ['pending', 'queued', 'publishing'].includes(r.status)).length;
   const sent = rows.filter((r) => r.status === 'sent').length;
   const failed = rows.filter((r) => r.status === 'failed').length;
   const skipped = rows.filter((r) => r.status === 'skipped').length;
+  const mine = rows.filter((r) => r.status === 'ready').length;
   const settled = rows.length > 0 && pending === 0;
   // A teammate's post goes to Approvals instead of out (p343).
   const waiting = scheduled ? approval : settled && rows.some((r) => r.status === 'needs_approval');
@@ -149,6 +163,8 @@ export default function PublishMonitor({
         : 'Uploading…'
       : status === 'sent'
         ? 'Posted'
+        : status === 'ready'
+          ? t('stReady')
         : status === 'failed'
           ? error || 'Failed'
           : status === 'skipped'
@@ -171,6 +187,7 @@ export default function PublishMonitor({
           status: r.status as TargetStatus | null,
           error: r.error,
           url: r.url,
+          tap: r.tap ? { ...r.tap, avatar: ch?.avatar } : null,
         };
       })
     : channels.map((c) => ({
@@ -181,6 +198,7 @@ export default function PublishMonitor({
         status: null as TargetStatus | null,
         error: null as string | null,
         url: null as string | null,
+        tap: null as OneTap | null,
       }));
   const count = rows.length || channels.length;
 
@@ -194,6 +212,8 @@ export default function PublishMonitor({
       ? count
         ? `Posting to ${count} channel${count === 1 ? '' : 's'}`
         : 'Posting…'
+      : mine > 0
+        ? t('otLast')
       : failed > 0
         ? `Posted, ${failed} failed`
         : skipped > 0
@@ -266,7 +286,16 @@ export default function PublishMonitor({
                       {providerMeta(r.provider).label} · {statusText(r.status, r.error)}
                     </span>
                   </span>
-                  {r.status === 'sent' && r.url ? (
+                  {r.tap ? (
+                    <button
+                      type="button"
+                      onClick={() => setOneTap(startOneTap(r.tap!))}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-on-accent transition hover:opacity-90"
+                    >
+                      {fill(t('otPostOn'), { n: providerMeta(r.provider).label })}
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : r.status === 'sent' && r.url ? (
                     <a
                       href={r.url}
                       target="_blank"
@@ -306,6 +335,16 @@ export default function PublishMonitor({
           </button>
         </div>
       </div>
+      {oneTap ? (
+        <OneTapDialog
+          post={oneTap}
+          onClose={() => setOneTap(null)}
+          onSettled={() => {
+            setOneTap(null);
+            setReload((n) => n + 1);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

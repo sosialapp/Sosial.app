@@ -460,7 +460,7 @@ export default function Composer({
                         title={t('cMoveUp')}
                         onClick={() => moveSeg(s.key, -1)}
                         disabled={i === 0}
-                        className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
+                        className="rounded-full px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
                       >
                         ↑
                       </button>
@@ -469,7 +469,7 @@ export default function Composer({
                         title={t('cMoveDown')}
                         onClick={() => moveSeg(s.key, 1)}
                         disabled={i === segments.length - 1}
-                        className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
+                        className="rounded-full px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
                       >
                         ↓
                       </button>
@@ -478,7 +478,7 @@ export default function Composer({
                         title={t('cRemovePart')}
                         onClick={() => removeSeg(s.key)}
                         disabled={segments.length <= 1}
-                        className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
+                        className="rounded-full px-2 py-1 text-sm text-muted hover:bg-paper disabled:opacity-30"
                       >
                         ×
                       </button>

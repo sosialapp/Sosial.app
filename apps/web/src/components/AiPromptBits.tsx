@@ -8,24 +8,6 @@ import { Check, ChevronDown } from '@/components/icons';
  * small option chips with their own popover, menu rows and a toggle.
  */
 
-/** iOS-style toggle, yellow when on. */
-export function Switch({ on, onToggle, label }: { on: boolean; onToggle: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onToggle}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'}`}
-    >
-      <span
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? 'left-[1.375rem]' : 'left-0.5'}`}
-      />
-    </button>
-  );
-}
-
 /** Small inline option chip with its own popover. */
 export function Chip({
   label,

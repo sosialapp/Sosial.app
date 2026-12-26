@@ -29,7 +29,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const PROVIDERS = new Set([
   "facebook", "instagram", "threads", "tiktok", "tiktok_business", "x",
   "bluesky", "linkedin", "mastodon", "pinterest", "youtube",
-  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb",
+  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack",
 ]);
 
 // Browser preflight must pass before supabase-js can POST at all.

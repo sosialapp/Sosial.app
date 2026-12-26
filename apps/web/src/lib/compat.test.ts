@@ -22,6 +22,7 @@ describe('compat profiles', () => {
       'linkedin',
       'mastodon',
       'pinterest',
+      'substack',
       'telegram',
       'threads',
       'tiktok',

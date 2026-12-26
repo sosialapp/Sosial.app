@@ -609,7 +609,7 @@ export default function StudioEditor({
           type="button"
           onClick={requestClose}
           aria-label="Back to templates"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-soft transition hover:text-ink"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:text-ink"
         >
           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -625,7 +625,7 @@ export default function StudioEditor({
           disabled={!past.length}
           aria-label="Undo"
           title="Undo (Ctrl+Z)"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-soft transition hover:text-ink disabled:opacity-30"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:text-ink disabled:opacity-30"
         >
           <Undo2 className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -635,7 +635,7 @@ export default function StudioEditor({
           disabled={!future.length}
           aria-label="Redo"
           title="Redo (Ctrl+Shift+Z)"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-soft transition hover:text-ink disabled:opacity-30"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:text-ink disabled:opacity-30"
         >
           <Redo2 className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -682,7 +682,7 @@ export default function StudioEditor({
               onClick={duplicatePage}
               aria-label="Duplicate page"
               title="Duplicate page"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-card text-soft transition hover:text-ink"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-card text-soft transition hover:text-ink"
             >
               <Copy className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -692,7 +692,7 @@ export default function StudioEditor({
                 onClick={deletePage}
                 aria-label="Delete page"
                 title="Delete page"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#F0D9DA] bg-card text-[#9F2F2D] transition hover:bg-[#FDEBEC] dark:border-[#5b2a2a] dark:text-[#f2a8a8] dark:hover:bg-[#2c1b1b]"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[#F0D9DA] bg-card text-[#9F2F2D] transition hover:bg-[#FDEBEC] dark:border-[#5b2a2a] dark:text-[#f2a8a8] dark:hover:bg-[#2c1b1b]"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -819,7 +819,7 @@ export default function StudioEditor({
               type="button"
               onClick={doDownloadPage}
               disabled={busy}
-              className="flex items-center gap-1.5 rounded-xl border border-line bg-card px-3.5 py-1.5 text-xs font-bold transition hover:bg-bone disabled:opacity-50 dark:hover:bg-white/5"
+              className="flex items-center gap-1.5 rounded-full border border-line bg-card px-3.5 py-1.5 text-xs font-bold transition hover:bg-bone disabled:opacity-50 dark:hover:bg-white/5"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               {exporting === 'page' ? busyLabel : 'Download page'}

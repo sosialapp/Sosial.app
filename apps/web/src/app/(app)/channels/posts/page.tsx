@@ -1,3 +1,4 @@
+import PageHeader from '@/components/ui/page-header';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from '@/components/icons';
@@ -21,7 +22,8 @@ export default async function ChannelPostsPage({ searchParams }: { searchParams:
   const m = channelPostMessages[locale] ?? channelPostMessages.en;
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col lg:block">
+      <PageHeader title={m.title}>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
         <div className="flex items-center gap-3">
           <Link href="/channels" aria-label="Channels" className="rounded-full p-1.5 text-muted transition hover:bg-paper-dim hover:text-ink">
@@ -34,7 +36,8 @@ export default async function ChannelPostsPage({ searchParams }: { searchParams:
         </div>
         <p className="max-w-md text-xs text-muted">{m.subtitle}</p>
       </header>
-      <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-6">
+      </PageHeader>
+      <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-6 lg:mx-0 lg:max-w-none lg:p-0">
         <ChannelPostsView
           channels={channels}
           initialChannelId={params.channel ?? null}

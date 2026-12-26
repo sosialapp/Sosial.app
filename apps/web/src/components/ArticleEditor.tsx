@@ -48,7 +48,7 @@ function TBtn({
       title={title}
       aria-label={title}
       aria-pressed={active}
-      className={`flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-bold transition ${
+      className={`flex h-8 min-w-8 items-center justify-center gap-1 rounded-full px-1.5 text-xs font-bold transition ${
         active ? 'bg-ink text-paper' : 'text-muted hover:bg-paper-dim hover:text-ink'
       }`}
     >

@@ -43,6 +43,7 @@ export const CATALOG: CatalogItem[] = [
   { id: 'faq', label: 'FAQ', desc: 'Answer the questions people always ask', cats: ['suggested', 'basics', 'contact'], kind: 'faq', tint: '#E3F6EC' },
   { id: 'flip', label: 'Flip card', desc: 'A card that turns over: a picture, then the story', cats: ['basics'], kind: 'flip', tint: '#FCE7EE' },
   { id: 'banner', label: 'Banner', desc: 'A strip with words, a countdown or a picture', cats: ['suggested', 'basics', 'shop'], kind: 'banner', tint: '#FFE9B3' },
+  { id: 'slides', label: 'Sliding banner', desc: 'Pictures visitors swipe through, each with its own words and link', cats: ['suggested', 'basics', 'shop', 'media'], kind: 'banner', init: { data: { look: 'slides', slides: [], auto: true, pin: 'top' } }, tint: '#FFE9B3' },
   { id: 'countdown', label: 'Countdown', desc: 'A timer to a launch, a sale or a live, in six styles', cats: ['suggested', 'basics', 'shop'], kind: 'countdown', tint: '#FFE1DA' },
   { id: 'image', label: 'Photo', desc: 'A picture from your device, with a caption and optional link', cats: ['suggested', 'basics', 'media'], kind: 'image', tint: '#F6E3C5' },
 

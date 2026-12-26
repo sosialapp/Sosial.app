@@ -173,7 +173,7 @@ export async function unschedulePostAction(
     .from('post_targets')
     .update({ status: 'pending', scheduled_at: null })
     .eq('post_id', postId)
-    .in('status', ['queued']);
+    .in('status', ['queued', 'ready']);
   return okR({ post_id: postId, status: 'draft' });
 }
 

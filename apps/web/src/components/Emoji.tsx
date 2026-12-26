@@ -114,7 +114,7 @@ export function EmojiButton({
         title="Insert emoji"
         className={
           className ??
-          'flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-paper-dim hover:text-ink'
+          'flex h-7 w-7 items-center justify-center rounded-full text-muted transition hover:bg-paper-dim hover:text-ink'
         }
       >
         <Smile className="h-4 w-4" aria-hidden="true" />
@@ -148,7 +148,7 @@ export function EmojiButton({
                 }}
               />
             </div>,
-            document.body,
+            document.querySelector('[data-theme-root]') ?? document.body,
           )
         : null}
     </>

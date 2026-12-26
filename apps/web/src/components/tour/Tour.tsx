@@ -34,6 +34,11 @@ function rectOf(el: Element): Rect {
   return { top: r.top, left: r.left, width: r.width, height: r.height };
 }
 
+/** The target as shown: a page may carry one copy for phones and one for computers. */
+function findTarget(name: string): Element | undefined {
+  return [...document.querySelectorAll(`[data-tour="${name}"]`)].find((el) => el.getClientRects().length > 0);
+}
+
 export default function Tour({ newUser = false, returning = false }: { newUser?: boolean; returning?: boolean }) {
   const pathname = usePathname();
   const t = useMessages();
@@ -65,7 +70,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
   );
 
   const begin = useCallback((id: TourId) => {
-    const present = TOURS[id].filter((s) => document.querySelector(`[data-tour="${s.target}"]`));
+    const present = TOURS[id].filter((s) => findTarget(s.target));
     if (!present.length) return false;
     setSteps(present);
     setIndex(0);
@@ -133,7 +138,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
   // Follow the target: scroll it into view, then track it while open.
   useEffect(() => {
     if (!step) return;
-    const el = document.querySelector(`[data-tour="${step.target}"]`);
+    const el = findTarget(step.target);
     if (!el) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
@@ -227,7 +232,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
           <button
             type="button"
             onClick={() => finish(true)}
-            className="rounded-lg px-2 py-1.5 text-[13px] font-semibold text-muted transition hover:text-ink"
+            className="rounded-full px-2 py-1.5 text-[13px] font-semibold text-muted transition hover:text-ink"
           >
             {t('tourSkip')}
           </button>
@@ -236,7 +241,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
             <button
               type="button"
               onClick={() => setIndex((i) => Math.max(0, i - 1))}
-              className="rounded-lg border border-line px-2.5 py-1.5 text-[13px] font-semibold text-soft transition hover:bg-bone"
+              className="rounded-full border border-line px-2.5 py-1.5 text-[13px] font-semibold text-soft transition hover:bg-bone"
             >
               {t('tourBack')}
             </button>
@@ -245,7 +250,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
             type="button"
             autoFocus
             onClick={() => (last ? finish(true) : setIndex((i) => i + 1))}
-            className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-bold text-[#0b1220] transition hover:bg-accent-bright"
+            className="rounded-full bg-accent px-3 py-1.5 text-[13px] font-bold text-[#0b1220] transition hover:bg-accent-bright"
           >
             {last ? t('tourDone') : t('tourNext')}
           </button>

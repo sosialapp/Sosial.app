@@ -25,9 +25,13 @@ export function channelInfo(ch: AutoReplyChannel): RuleChannelInfo {
   };
 }
 
+/** Which posts the owner meant: every post, the newest one, or ones they pick on screen. */
+export type CardPosts = 'all' | 'latest' | 'choose';
+
 export interface RuleCard {
   channel_label: string;
   rule: RuleValues;
+  posts: CardPosts;
 }
 
 /** At most this many cards from one request. */
@@ -123,7 +127,8 @@ export function readRuleCards(
         dropped.push(`${where}: ${problem}`);
         continue;
       }
-      cards.push({ channel_label: ch.label, rule: v });
+      const posts: CardPosts = scope === 'comments' && (d.posts === 'latest' || d.posts === 'choose') ? d.posts : 'all';
+      cards.push({ channel_label: ch.label, rule: v, posts });
     }
   }
   return { cards, question, dropped };

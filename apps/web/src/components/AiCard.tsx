@@ -1,5 +1,6 @@
 'use client';
 
+import { Switch } from '@/components/ui/switch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarClock, Globe, Loader2, RefreshCw, SlidersHorizontal, WandSparkles } from '@/components/icons';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
@@ -10,7 +11,7 @@ import { providerMeta } from '@/lib/providers';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
-import { Chip, MenuRow, Switch, useMenuDismiss } from '@/components/AiPromptBits';
+import { Chip, MenuRow, useMenuDismiss } from '@/components/AiPromptBits';
 import { PaidToolNote, useFreePlan } from '@/components/FreePlanLimits';
 import AiUsageMeter, { notifyAiUsed } from '@/components/AiUsageMeter';
 import { addAiHistory, agoLabel, loadAiHistory, removeAiHistory, type AiHistoryEntry } from '@/lib/aiHistory';
@@ -572,7 +573,7 @@ export default function AiCard({
                       <button
                         type="button"
                         onClick={() => void persistVoice()}
-                        className="shrink-0 rounded-lg bg-ink px-2.5 py-1.5 text-xs font-bold text-paper"
+                        className="shrink-0 rounded-full bg-ink px-2.5 py-1.5 text-xs font-bold text-paper"
                       >
                         {voiceId && !voiceName ? t('aiToneSave') : t('aiToneSaveAs')}
                       </button>
@@ -609,7 +610,7 @@ export default function AiCard({
                 </label>
                 <div className="flex items-center gap-2">
                   <span className="flex-1 text-sm font-semibold">{t('aiHashtags')}</span>
-                  <Switch on={hashtags} onToggle={() => setHashtags((v) => !v)} label={t('aiHashtags')} />
+                  <Switch on={hashtags} onChange={() => setHashtags((v) => !v)} label={t('aiHashtags')} />
                 </div>
                 <div>
                   <p className="text-sm font-semibold">{t('aiEmoji')}</p>
@@ -625,7 +626,7 @@ export default function AiCard({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="flex-1 text-sm font-semibold">{t('aiCta')}</span>
-                  <Switch on={cta} onToggle={() => setCta((v) => !v)} label={t('aiCta')} />
+                  <Switch on={cta} onChange={() => setCta((v) => !v)} label={t('aiCta')} />
                 </div>
                 <AiBankPicker choice={bankChoice} onChange={setBankChoice} />
               </div>

@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { announceChannelsChanged } from '@/components/ChannelWatch';
 import { createClient } from '@/lib/supabase/client';
 import { useMessages } from '@/lib/i18n/client';
+import { MoreHorizontal } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import PurgeChannelDialog from './PurgeChannelDialog';
 
 /**
@@ -31,6 +33,7 @@ export default function DisconnectChannel({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [purgeOpen, setPurgeOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const remove = async () => {
     if (!confirm(t('wcDisconnectQ'))) {
@@ -67,11 +70,33 @@ export default function DisconnectChannel({
           {err}
         </span>
       ) : null}
+      {/* Computers: both live behind the three dots, so the row stays one line. */}
+      <span className="hidden lg:block">
+      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <PopoverTrigger asChild>
+          <button type="button" className="icon-btn" disabled={busy} aria-label={`${t('wcDisconnect')}, ${t('wcDeleteData')}: ${label}`}>
+            {busy ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+            ) : (
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="menu w-52 border-0 p-1.5">
+          <button type="button" className="menu-row w-full text-left" onClick={() => { setMenuOpen(false); void remove(); }}>
+            {t('wcDisconnect')}
+          </button>
+          <button type="button" className="menu-row w-full text-left !text-[#9F2F2D] dark:!text-[#f2a8a8]" onClick={() => { setMenuOpen(false); setPurgeOpen(true); }}>
+            {t('wcDeleteData')}
+          </button>
+        </PopoverContent>
+      </Popover>
+      </span>
       <button
         type="button"
         onClick={() => setPurgeOpen(true)}
         disabled={busy}
-        className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold text-[#9F2F2D] transition hover:bg-[#FDEBEC] disabled:opacity-50 dark:text-[#f2a8a8] dark:hover:bg-[#2c1b1b]"
+        className="shrink-0 lg:hidden rounded-full px-2.5 py-1 text-xs font-bold text-[#9F2F2D] transition hover:bg-[#FDEBEC] disabled:opacity-50 dark:text-[#f2a8a8] dark:hover:bg-[#2c1b1b]"
       >
         {t('wcDeleteData')}
       </button>
@@ -79,7 +104,7 @@ export default function DisconnectChannel({
         type="button"
         onClick={remove}
         disabled={busy}
-        className="shrink-0 rounded-full border border-line px-3 py-1 text-xs font-bold text-muted transition hover:border-[#9F2F2D] hover:text-[#9F2F2D] disabled:opacity-50 dark:hover:border-[#f2a8a8] dark:hover:text-[#f2a8a8]"
+        className="shrink-0 lg:hidden rounded-full border border-line px-3 py-1 text-xs font-bold text-muted transition hover:border-[#9F2F2D] hover:text-[#9F2F2D] disabled:opacity-50 dark:hover:border-[#f2a8a8] dark:hover:text-[#f2a8a8]"
       >
         {busy ? t('wcDisconnecting') : t('wcDisconnect')}
       </button>

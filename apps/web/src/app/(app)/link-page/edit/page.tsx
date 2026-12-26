@@ -32,7 +32,7 @@ export default async function LinkPageEditRoute({ searchParams }: { searchParams
   const page = pages.find((p) => p.id === asked) ?? pages[0];
   const blocks: LinkBlock[] = page ? await listBlocks(sb, ctx.workspace.id, page.id).catch(() => []) : [];
   return (
-    <div className="w-full pt-4 sm:px-6 sm:pt-6">
+    <div className="w-full pt-4 sm:px-6 sm:pt-6 lg:px-0">
       {/* On a computer the editor fills the screen, so the heading is for screen readers only there. */}
       <p className="eyebrow lg:hidden">Link in bio</p>
       <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl lg:sr-only">Link page</h1>

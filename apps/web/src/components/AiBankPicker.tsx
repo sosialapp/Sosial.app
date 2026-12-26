@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Switch } from '@/components/AiPromptBits';
+import { Switch } from '@/components/ui/switch';
 import { readBankChoice, writeBankChoice, type Bank, type BankChoice } from '@/lib/contentBank';
 import { useMessages } from '@/lib/i18n/client';
 
@@ -53,7 +53,7 @@ export default function AiBankPicker({ choice, onChange }: { choice: BankChoice;
         <span className="flex-1 text-sm font-semibold">{t('bankUseSwitch')}</span>
         <Switch
           on={choice.on}
-          onToggle={() => onChange(choice.on ? { on: false } : { on: true, bankId: null })}
+          onChange={() => onChange(choice.on ? { on: false } : { on: true, bankId: null })}
           label={t('bankUseSwitch')}
         />
       </div>

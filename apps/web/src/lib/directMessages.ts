@@ -28,7 +28,7 @@ export const NO_START_DM: Record<string, string> = {
   tiktok: 'TikTok has no direct messages API.',
   tiktok_business: 'TikTok only lets you reply after the person messages you first.',
   pinterest: 'Pinterest has no direct messages API.',
-  x: 'X messages are off on this server (X_INBOX).',
+  x: 'X messages are not available in Sosial yet.',
 };
 
 /** What to write in the "To" field, per network. */

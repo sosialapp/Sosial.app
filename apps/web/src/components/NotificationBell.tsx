@@ -22,6 +22,7 @@ import {
   FileText,
   Megaphone,
   PenLine,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -79,6 +80,7 @@ const KIND_ICON: Record<string, typeof Bell> = {
   approval_approved: CheckCheck,
   approval_changes: PenLine,
   target_failed: AlertTriangle,
+  target_ready: Send,
   channel_expired: Unplug,
   update: Sparkles,
   policy: ShieldCheck,
@@ -375,7 +377,7 @@ export default function NotificationBell() {
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-haspopup="true"
         aria-expanded={open}
-        className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-paper text-soft transition hover:bg-bone"
+        className="app-top-btn relative flex h-9 w-9 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:bg-bone"
       >
         <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
         {unread > 0 ? (
@@ -389,7 +391,7 @@ export default function NotificationBell() {
         <div
           role="dialog"
           aria-label="Notifications"
-          className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
+          className="app-top-pop absolute right-0 top-full z-50 lg:right-auto lg:left-0 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3">
             <p className="text-sm font-extrabold">Notifications</p>
@@ -405,7 +407,7 @@ export default function NotificationBell() {
                   disabled={deleting === 'all'}
                   aria-label={confirmAll ? 'Confirm delete all notifications' : 'Delete all notifications'}
                   title="Delete all"
-                  className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition disabled:opacity-60 ${
+                  className={`flex items-center gap-1 rounded-full px-1.5 py-1 text-[11px] font-medium transition disabled:opacity-60 ${
                     confirmAll
                       ? 'bg-[#9F2F2D] text-white'
                       : 'text-muted hover:bg-surface hover:text-[#9F2F2D]'
@@ -475,7 +477,7 @@ export default function NotificationBell() {
                       disabled={deleting === `${n.source}-${n.id}`}
                       aria-label={`Delete ${n.title}`}
                       title="Delete"
-                      className="mt-0.5 shrink-0 rounded-md p-1 text-faint transition hover:bg-surface hover:text-[#9F2F2D] disabled:opacity-50"
+                      className="mt-0.5 shrink-0 rounded-full p-1 text-faint transition hover:bg-surface hover:text-[#9F2F2D] disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>

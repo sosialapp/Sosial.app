@@ -2,12 +2,14 @@ import { X_INBOX } from '@/lib/xInbox';
 import { redirect } from 'next/navigation';
 import AutomationsManager from '@/components/automations/AutomationsManager';
 import AiRepliesPanel from '@/components/automations/AiRepliesPanel';
+import ByWidth from '@/components/ByWidth';
+import AutoRepliesHome from '@/components/flow/AutoRepliesHome';
 import CommunitySections from '@/components/CommunitySections';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { getEffectiveLimits } from '@/lib/billing/effective';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 import { isAutomationAdmin } from '@/lib/automations';
-import type { AutoReplyChannel, AutoReplyEventRow, AutoReplyRule, AutoReplySettings } from '@/lib/autoReply';
+import { RULE_COLUMNS, type AutoReplyChannel, type AutoReplyEventRow, type AutoReplyRule, type AutoReplySettings } from '@/lib/autoReply';
 import {
   AI_DRAFT_COLUMNS,
   AI_SETTINGS_COLUMNS,
@@ -15,17 +17,13 @@ import {
   type AiReplyDraft,
   type AiReplySettings,
 } from '@/lib/aiReplies';
+import { draftIsOpen } from '@/lib/aiReplies';
 import { listDrafts } from '@/lib/aiRepliesServer';
 import { byoAiEnabled } from '@/lib/ai/providers';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
 export const metadata = { title: 'Automation' };
 export const dynamic = 'force-dynamic';
-
-const RULE_COLUMNS =
-  'id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,' +
-  'reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,' +
-  'first_reply_only,comment_action,dm_text,dm_delay_seconds,reply_variants,escalate_keywords,priority,created_at,updated_at';
 
 const EVENT_COLUMNS =
   'id,workspace_id,rule_id,channel_id,target_kind,target_id,conversation_id,external_post_id,' +
@@ -90,31 +88,59 @@ export default async function AutomationsPage() {
     dry_run: false,
   };
 
-  return (
+  const canEdit = isAutomationAdmin(ctx.workspace.role);
+  const rules = (rulesRes.data ?? []) as unknown as AutoReplyRule[];
+  const channels = (channelsRes.data ?? []) as unknown as AutoReplyChannel[];
+  const events = (eventsRes.data ?? []) as unknown as AutoReplyEventRow[];
+  const ai = (simple: boolean) => (
+    <AiRepliesPanel
+      simple={simple}
+      canEdit={canEdit}
+      ownKey={ownKey}
+      initialSettings={(aiSettingsRes.data as AiReplySettings | null) ?? defaultAiReplySettings(ctx.workspace.id)}
+      initialDrafts={aiDrafts}
+    />
+  );
+
+  const phone = (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <CommunitySections value="auto" />
       </div>
       <div className="pt-2">
-        <AiRepliesPanel
-          canEdit={isAutomationAdmin(ctx.workspace.role)}
-          ownKey={ownKey}
-          initialSettings={(aiSettingsRes.data as AiReplySettings | null) ?? defaultAiReplySettings(ctx.workspace.id)}
-          initialDrafts={aiDrafts}
-        />
+        {ai(false)}
       </div>
       <div className="pt-4">
         <AutomationsManager
           plan={ent.plan}
           autoReplyDailyCap={effective.limits.autoReplyDailyCap}
-          canEdit={isAutomationAdmin(ctx.workspace.role)}
+          canEdit={canEdit}
           initialSettings={settings}
-          initialRules={(rulesRes.data ?? []) as unknown as AutoReplyRule[]}
-          initialChannels={(channelsRes.data ?? []) as unknown as AutoReplyChannel[]}
-          initialEvents={(eventsRes.data ?? []) as unknown as AutoReplyEventRow[]}
+          initialRules={rules}
+          initialChannels={channels}
+          initialEvents={events}
         />
       </div>
     </div>
+  );
+
+  return (
+    <ByWidth
+      phone={phone}
+      wide={
+        <AutoRepliesHome
+          plan={ent.plan}
+          dailyCap={effective.limits.autoReplyDailyCap}
+          canEdit={canEdit}
+          initialSettings={settings}
+          initialRules={rules}
+          channels={channels}
+          initialEvents={events}
+          aiWaiting={aiDrafts.filter((d) => draftIsOpen(d.status)).length}
+          ai={ai(true)}
+        />
+      }
+    />
   );
 }
 

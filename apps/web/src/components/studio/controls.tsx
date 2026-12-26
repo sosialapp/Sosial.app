@@ -1,5 +1,6 @@
 'use client';
 
+import { Switch } from '@/components/ui/switch';
 import type { Placement } from '@/lib/studio/model';
 
 /** Small editor controls mirroring mobile ui.tsx (Seg, Stepper, Swatches, toggles). */
@@ -144,20 +145,7 @@ export function Swatches({
 }
 
 export function Toggle({ on, onPress, label }: { on: boolean; onPress: () => void; label?: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onPress}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition ${on ? 'bg-accent' : 'bg-surface'}`}
-    >
-      <span
-        className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`}
-      />
-    </button>
-  );
+  return <Switch phone="large" on={on} onChange={onPress} label={label} />;
 }
 
 export function SwitchRow({

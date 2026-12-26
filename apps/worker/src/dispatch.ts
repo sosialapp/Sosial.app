@@ -7,6 +7,7 @@
 import type { Job } from './db';
 import {
   getPublishBundle,
+  markTargetReady,
   markTargetSent,
   markTargetFailed,
   getInvite,
@@ -98,6 +99,9 @@ function targetMediaBundle(bundle: any): any {
   return { ...bundle, media };
 }
 
+/** Networks with no posting API: Sosial reminds, the person posts (p349). */
+const ONE_TAP_PROVIDERS = new Set(['substack']);
+
 async function handlePublishTarget(job: Job): Promise<void> {
   const targetId = String(job.payload?.post_target_id ?? '');
   if (!targetId) throw new Error(`job ${job.id}: missing post_target_id`);
@@ -137,17 +141,34 @@ async function handlePublishTarget(job: Job): Promise<void> {
   // if this channel's window is full, park the job (no attempt burned) until
   // the oldest send ages out, so the post is delayed, never lost or throttled.
   if (channelId) {
-    // Channel-switch beta: a parked account keeps its tokens but cannot post.
-    // Keep the target queued and revisit later instead of publishing to it.
+    // A paused account (over the plan's channel limit, or switched off) keeps
+    // its tokens but cannot post. Wait up to 6 hours for it to come back, then
+    // fail where the user sees it: weeks of old posts must never go out at
+    // once when the channel is switched on again.
     const chRows = await rest<{ status?: string }[]>(
       `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}&select=status`,
     ).catch(() => null);
     if (chRows?.[0]?.status === 'inactive') {
+      const due = await rest<{ scheduled_at: string | null; updated_at: string }[]>(
+        `/rest/v1/post_targets?id=eq.${encodeURIComponent(targetId)}&select=scheduled_at,updated_at`,
+      ).catch(() => null);
+      const dueAt = Date.parse(due?.[0]?.scheduled_at ?? due?.[0]?.updated_at ?? '');
+      if (dueAt < Date.now() - 6 * 60 * 60_000) {
+        info(`target ${targetId} failed, channel stayed inactive (job ${job.id})`);
+        await markTargetFailed(targetId, 'This channel is paused, so the post was not published. Turn the channel on in Channels, then retry.');
+        return;
+      }
       const runAt = new Date(Date.now() + 5 * 60_000).toISOString();
       info(`target ${targetId} deferred, channel is inactive (job ${job.id})`);
       await deferJob(job.id, runAt);
       return;
     }
+  }
+  // No posting API: the person posts it with one tap. Remind them and stop.
+  if (ONE_TAP_PROVIDERS.has(provider)) {
+    await markTargetReady(targetId);
+    info(`target ${targetId} ready, waiting for the person to post on ${provider} (job ${job.id})`);
+    return;
   }
   // A shop post parks between steps: it took its place in both windows on the
   // first run, and waiting for a new one could hold a half-done post for hours.
@@ -460,7 +481,7 @@ async function handlePushUser(job: Job): Promise<void> {
   const kind = String(job.payload?.kind ?? '') as ResultKind;
   const postId = job.payload?.post_id ? String(job.payload.post_id) : '';
   const noteId = job.payload?.notification_id ? String(job.payload.notification_id) : '';
-  if (!userId || !['target_sent', 'target_failed', 'channel_expired', 'channel_expiring', 'ticket_reply', 'zap_waiting', 'zap_report'].includes(kind)) {
+  if (!userId || !['target_sent', 'target_failed', 'target_ready', 'channel_expired', 'channel_expiring', 'ticket_reply', 'zap_waiting', 'zap_report'].includes(kind)) {
     throw new Error(`job ${job.id}: push_user needs user_id and a result kind`);
   }
   if (kind === 'target_sent') {
@@ -471,6 +492,13 @@ async function handlePushUser(job: Job): Promise<void> {
       debug(`push_user ${kind} skipped: post alerts are off (job ${job.id})`);
       return;
     }
+  }
+  // Already posted or skipped while the push waited: nothing left to remind.
+  if (kind === 'target_ready' && postId) {
+    const waiting = await rest<{ id: string }[]>(
+      `/rest/v1/post_targets?select=id&post_id=eq.${encodeURIComponent(postId)}&status=eq.ready&limit=1`,
+    );
+    if (!waiting?.length) return;
   }
   if (kind === 'zap_waiting') {
     // Zap approvals ride on the comment and message alerts setting.

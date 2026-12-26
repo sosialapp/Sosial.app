@@ -45,7 +45,7 @@ type DockItem = {
 };
 
 /** Unseen comments + messages (community_unseen); clears when a Community section is opened. */
-function useCommunityUnseen(workspaceId: string) {
+function useCommunityUnseen(workspaceId: string, on: boolean) {
   const [count, setCount] = useState(0);
   const fetchUnseen = useCallback(async () => {
     const { data, error } = await createClient().rpc('community_unseen', { p_workspace: workspaceId });
@@ -54,6 +54,7 @@ function useCommunityUnseen(workspaceId: string) {
     setCount(Number(j.comments ?? 0) + Number(j.messages ?? 0));
   }, [workspaceId]);
   useEffect(() => {
+    if (!on) return;
     void fetchUnseen();
     // A hidden tab (left open all day) doesn't poll; focus catches it up.
     const t = setInterval(() => {
@@ -67,7 +68,7 @@ function useCommunityUnseen(workspaceId: string) {
       window.removeEventListener('focus', onChange);
       window.removeEventListener('sosial:community-seen', onChange);
     };
-  }, [fetchUnseen]);
+  }, [fetchUnseen, on]);
   return count;
 }
 
@@ -105,14 +106,14 @@ function useZapWaiting(workspaceId: string, on: boolean) {
 const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-bank'];
 
 /**
- * Left rail nav: home, calendar, post, automation, the grid menu, community, analytics, profile.
+ * Phones and tablets (computers have Sidebar). Left rail nav: home, calendar, post, automation, the grid menu, community, analytics, profile.
  * Icons lift to the right on hover (discrete per-item mouseenter, no
  * cursor tracking). The grid menu (templates, ideas, import, content bank,
  * profile link) opens to the right of the rail. The mode follows the page
  * (lib/appMode): opening the link page is Profile link mode, and that rail's
  * Social media tile goes back to Home.
  */
-export default function Dock({ workspaceId, initialMode = 'social', zap = false, zapPreview = false }: {
+export default function Dock({ workspaceId, initialMode = 'social', zap = false, zapPreview = false, live = true }: {
   workspaceId: string;
   /** The last mode used (cookie), for pages both modes share. */
   initialMode?: AppMode;
@@ -120,10 +121,12 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
   zap?: boolean;
   /** The Zap preview (p304): the item shows, with no waiting badge. */
   zapPreview?: boolean;
+  /** On screen now, so its counts keep up. */
+  live?: boolean;
 }) {
   const t = useMessages();
-  const unseen = useCommunityUnseen(workspaceId);
-  const zapWaiting = useZapWaiting(workspaceId, zap);
+  const unseen = useCommunityUnseen(workspaceId, live);
+  const zapWaiting = useZapWaiting(workspaceId, zap && live);
   const pathname = usePathname();
   const search = useSearchParams();
   const { mode } = useAppMode(initialMode);
@@ -157,7 +160,7 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
     {
       href: '/community/automations',
       label: t('dockAuto'),
-      match: (p) => p.startsWith('/community/automations') || p.startsWith('/community/api') || p.startsWith('/community/payg'),
+      match: (p) => p.startsWith('/community/automations') || p.startsWith('/community/api'),
       tint: '#E6B422',
       icon: <Bot className="h-6 w-6" aria-hidden="true" />,
     },
@@ -181,7 +184,7 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
     {
       href: '/community',
       label: unseen > 0 ? `${t('dockCommunity')}, ${unseen} new` : t('dockCommunity'),
-      match: (p) => p === '/community' || (p.startsWith('/community/') && !p.startsWith('/community/automations') && !p.startsWith('/community/api') && !p.startsWith('/community/payg')),
+      match: (p) => p === '/community' || (p.startsWith('/community/') && !p.startsWith('/community/automations') && !p.startsWith('/community/api')),
       tint: '#3FB8C9',
       tour: 'community-badge',
       badge: unseen,
@@ -319,7 +322,7 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
   }, [pathname]);
 
   return (
-    <nav aria-label="Primary" className="pointer-events-none fixed inset-y-0 left-0 z-40 flex items-center pl-3">
+    <nav aria-label="Primary" className="pointer-events-none fixed inset-y-0 left-0 z-40 flex items-center pl-3 lg:hidden">
       {menuOpen ? (
         <button
           type="button"

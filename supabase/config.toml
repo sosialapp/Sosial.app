@@ -514,3 +514,10 @@ enabled = true
 # key, not a user JWT, so the gateway must not verify it; the function checks.
 verify_jwt = false
 entrypoint = "./functions/inbox-copilot/index.ts"
+
+[functions.post-ready-email]
+enabled = true
+# Called by the database (p349): the shared DORMANCY_TOKEN bearer is not a JWT,
+# so the gateway must not verify it; the function does its own check.
+verify_jwt = false
+entrypoint = "./functions/post-ready-email/index.ts"

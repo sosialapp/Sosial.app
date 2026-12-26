@@ -1,3 +1,6 @@
+import { getLocale } from '@/lib/i18n/server';
+import { navMessages } from '@/lib/i18n/nav';
+import PageHeader from '@/components/ui/page-header';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import AvatarSync from '@/components/AvatarSync';
@@ -22,6 +25,7 @@ export default async function ChannelsPage({
 }) {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
+  const locale = await getLocale();
   const sb = await createClient();
   const params = await searchParams;
   const channels = await fetchChannels(sb, ctx.workspace.id);
@@ -47,6 +51,7 @@ export default async function ChannelsPage({
     active_cap?: number | null;
     active_used?: number;
     switch_enabled?: boolean;
+    plan_paused?: number;
   } | null = null;
   try {
     const { data } = await sb.rpc('channel_pool', { p_workspace_id: ctx.workspace.id });
@@ -57,6 +62,7 @@ export default async function ChannelsPage({
         active_cap?: unknown;
         active_used?: unknown;
         switch_enabled?: unknown;
+        plan_paused?: unknown;
       };
       if (typeof p.used === 'number') {
         channelPool = {
@@ -65,6 +71,7 @@ export default async function ChannelsPage({
           active_cap: typeof p.active_cap === 'number' ? p.active_cap : null,
           active_used: typeof p.active_used === 'number' ? p.active_used : undefined,
           switch_enabled: p.switch_enabled === true,
+          plan_paused: typeof p.plan_paused === 'number' ? p.plan_paused : 0,
         };
       }
     }
@@ -128,16 +135,18 @@ export default async function ChannelsPage({
   ).length;
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col lg:block">
       <AvatarSync workspaceId={ctx.workspace.id} missing={missingAvatars} />
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
+      <PageHeader title={navMessages[locale].channels}>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
         <div>
           <p className="eyebrow">Channels</p>
           <h1 className="font-display text-xl font-extrabold tracking-tight">Connected accounts</h1>
         </div>
       </header>
+      </PageHeader>
 
-      <div className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6 sm:pt-6">
+      <div className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6 sm:pt-6 lg:mx-0 lg:max-w-none lg:p-0">
         <ConnectPanel
           workspaceId={ctx.workspace.id}
           channels={visibleChannels}
@@ -153,7 +162,7 @@ export default async function ChannelsPage({
         />
       </div>
 
-      <p className="mx-auto w-full max-w-5xl px-6 py-6 text-xs text-faint">
+      <p className="mx-auto w-full max-w-5xl px-6 py-6 text-xs text-faint lg:mx-0 lg:px-0 lg:pt-10">
         Owners and admins can disconnect an account here: disconnecting deletes its tokens from the
         vault and pauses anything scheduled for it, while Delete data also erases the history Sosial
         kept for it. Members see the accounts they are assigned on the Team page.

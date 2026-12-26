@@ -1,5 +1,6 @@
 'use client';
 
+import { SwitchMark } from '@/components/ui/switch';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { invokeStock } from '@/lib/cloudSources';
 import { TT_PRIVACY_LABELS } from '@/lib/providers';
@@ -454,12 +455,7 @@ function OptSwitch({
       onClick={onToggle}
       className="group flex min-h-8 items-center gap-2 text-left text-xs font-medium text-soft transition hover:text-ink disabled:cursor-not-allowed disabled:text-faint"
     >
-      <span
-        aria-hidden="true"
-        className={`relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'} group-disabled:opacity-50`}
-      >
-        <span className={`absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-all ${on ? 'left-[14px]' : 'left-[2px]'}`} />
-      </span>
+      <SwitchMark phone="tiny" on={on} />
       <span>{label}</span>
     </button>
   );

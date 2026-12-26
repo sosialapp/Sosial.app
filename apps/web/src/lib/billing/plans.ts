@@ -123,7 +123,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
     monthly: { price: 15 },
     annual: { price: 144 },
     limits: {
-      channels: 6,
+      channels: 10,
       scheduledPostsPerChannel: null,
       aiCredits: 500,
       users: 1,
@@ -134,7 +134,7 @@ export const PLANS: Record<PlanKey, PlanDef> = {
       whatsappNumbers: 1,
     },
     points: [
-      '6 connected channels',
+      '10 connected channels',
       'Unlimited posts, scheduled or published',
       '500 AI credits a month',
       'Media library and content organization',

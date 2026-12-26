@@ -7,7 +7,7 @@ export type HiveLogo = { d: string; w: number; h: number; x?: number; y?: number
 /** The big networks: they show up three times as often as anything else. */
 const MAIN: BrandProvider[] = ['facebook', 'instagram', 'tiktok', 'x', 'youtube', 'linkedin', 'threads', 'pinterest'];
 /** The rest of the channels Sosial posts to (no Reddit: Sosial doesn't post there). */
-const MORE: BrandProvider[] = ['bluesky', 'mastodon', 'telegram', 'discord', 'wordpress', 'vk'];
+const MORE: BrandProvider[] = ['bluesky', 'mastodon', 'telegram', 'discord', 'substack', 'wordpress', 'vk'];
 
 /**
  * Every mark the honeycombs carry, once each: the social channels Sosial

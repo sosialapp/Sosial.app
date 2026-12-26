@@ -539,6 +539,8 @@ export function GridPulse({
       attributes: true,
       attributeFilter: ["class", "style", "data-theme"],
     });
+    const themed = el.closest("[data-theme-root]");
+    if (themed) theme.observe(themed, { attributes: true, attributeFilter: ["class"] });
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     scheme.addEventListener("change", readTheme);
     measure();

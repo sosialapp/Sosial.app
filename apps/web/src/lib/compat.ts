@@ -215,6 +215,16 @@ export const CAPABILITIES: Record<string, CapabilityProfile> = {
     boardRequired: false, titleRequired: false,
     limits: { text: 1500 },
   },
+  substack: {
+    label: 'Substack',
+    // Notes. The person posts with one tap (lib/substack.ts): the text is
+    // filled in for them, photos or a video they add there. No thread.
+    supports: { text: true, image: true, video: true, carousel: true, document: false, poll: false, link: true },
+    thread: false, replyChain: false, article: false,
+    requiresMedia: false, requiresVideo: false,
+    boardRequired: false, titleRequired: false,
+    limits: { text: 5000, media: 6 },
+  },
 };
 
 export type CompatLevel = 'error' | 'warn';

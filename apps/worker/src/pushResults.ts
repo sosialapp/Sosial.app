@@ -5,7 +5,7 @@
  * (or failing) is one buzz, not seven.
  */
 
-export type ResultKind = 'target_sent' | 'target_failed' | 'channel_expired' | 'channel_expiring' | 'ticket_reply' | 'zap_waiting' | 'zap_report';
+export type ResultKind = 'target_sent' | 'target_failed' | 'target_ready' | 'channel_expired' | 'channel_expiring' | 'ticket_reply' | 'zap_waiting' | 'zap_report';
 
 export interface ResultNote {
   title: string;
@@ -41,6 +41,7 @@ export function composeResultPush(kind: ResultKind, notes: ResultNote[]): { titl
 export const PUSH_DELAY_SEC: Record<ResultKind, number> = {
   target_sent: 45,
   target_failed: 25,
+  target_ready: 0,
   channel_expired: 0,
   channel_expiring: 0,
   ticket_reply: 0,

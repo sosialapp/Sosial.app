@@ -263,6 +263,11 @@ export function markTargetSent(targetId: string, remoteId: string, remoteUrl: st
   });
 }
 
+/** One-tap channels: the time has come, the person posts it (p349). */
+export function markTargetReady(targetId: string): Promise<boolean> {
+  return callRpc<boolean>('mark_target_ready', { p_target: targetId });
+}
+
 export function markTargetFailed(targetId: string, err: string): Promise<void> {
   return callRpc<void>('mark_target_failed', { target_id: targetId, err });
 }

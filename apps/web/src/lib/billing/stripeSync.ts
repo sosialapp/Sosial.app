@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveFromPriceId, primaryPriceId, subscriptionPeriod, stripe } from '@/lib/billing/stripe';
 import { isPlanKey, isBillingInterval, type BillingInterval, type PlanKey } from '@/lib/billing/plans';
+import { graceEnd, openInvoices } from '@/lib/billing/pastDue';
 import { claimOwnerTrial } from '@/lib/billing/trial';
 
 /**
@@ -39,14 +40,21 @@ async function resolveWorkspaceId(
 }
 
 /** Upsert the subscription row from the live Stripe subscription object. */
-export async function syncSubscription(sub: Stripe.Subscription, fallbackWorkspaceId: string | null) {
+export async function syncSubscription(event: Stripe.Subscription, fallbackWorkspaceId: string | null) {
   const admin = supabaseAdmin();
+  // Past due shortens access, so never act on a late event: ask Stripe for the
+  // state now, in case the customer has paid since.
+  const sub = event.status === 'past_due' ? await stripe().subscriptions.retrieve(event.id) : event;
   const workspaceId = await resolveWorkspaceId(sub, fallbackWorkspaceId);
   if (!workspaceId) return; // not ours / unattributable, ignore
 
   const priceId = primaryPriceId(sub);
   const resolved = resolveFromPriceId(priceId);
   const period = subscriptionPeriod(sub);
+  // A failed payment keeps the plan for 3 days, not for the unpaid period. The
+  // cutoff goes in current_period_end, which every plan check already obeys
+  // (web, app and owner_plan() in the database).
+  if (sub.status === 'past_due') period.currentPeriodEnd = graceEnd(await openInvoices(sub.id), period);
 
   // Plan + interval come from the PRICE (Stripe data). Our own checkout
   // metadata is only a fallback for legacy/unknown prices, still

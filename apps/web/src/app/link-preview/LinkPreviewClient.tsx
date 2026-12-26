@@ -5,6 +5,7 @@ import LinkPageView from '@/components/LinkPageView';
 import { cleanProfile, isBigHeader } from '@/lib/linkProfile';
 import { resolveLook, type LinkBlock, type LinkPage } from '@/lib/linkPage';
 import { fieldMediaIds } from '@/lib/linkForms';
+import { bannerSlides } from '@/lib/linkBlocks';
 import type { Sticker } from '@/lib/linkStickers';
 
 type PreviewPage = Pick<LinkPage, 'handle' | 'title' | 'bio' | 'avatar_media_id' | 'theme' | 'appearance' | 'show_branding' | 'show_latest_posts' | 'layout' | 'profile'>;
@@ -66,6 +67,7 @@ function liveImages({ page, blocks, media }: Draft): Record<string, string> {
       if (b.media_id) set(b.media_id, big(b.media_id));
       if (b.media2_id) set(b.media2_id, big(b.media2_id));
     }
+    for (const sl of bannerSlides(b)) set(sl.media_id, big(sl.media_id));
     if (b.kind === 'video' && b.media_id) {
       set(`clip:${b.media_id}`, clips[b.media_id]);
       set(`poster:${b.media_id}`, images[b.media_id]);

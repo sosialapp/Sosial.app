@@ -1,7 +1,10 @@
 'use client';
 
+import { navMessages } from '@/lib/i18n/nav';
+import Pager from '@/components/ui/pager';
+import PageHeader from '@/components/ui/page-header';
 import React, { useEffect, useMemo, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Check,
   CircleAlert,
@@ -38,13 +41,15 @@ import {
 } from '@/lib/posts';
 import { POST_STATUS_META, providerMeta } from '@/lib/providers';
 import { requiresTitle } from '@/lib/compat';
+import { readyTarget } from '@/lib/substack';
 import { mediaThumbUrl, imageThumb, THUMB_WIDTHS } from '@/lib/media';
 import { formatDateTime } from '@/lib/format';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import SocialPost from '@/components/SocialPost';
 import { ShopPostSales } from '@/components/TikTokShopSales';
+import OneTapDialog, { oneTapOf, startOneTap, type OneTap } from '@/components/OneTapPost';
 import { ShopPostStats } from '@/components/TikTokShopSeller';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { CHANNEL_POST_COLUMNS, DELETE_PROVIDERS, deleteInApp, type ChannelPostRow } from '@/lib/channelPosts';
@@ -202,6 +207,7 @@ function statusContext(p: PostWithTargets, t: (k: string) => string) {
       return { icon: <CircleAlert />, text: label, tone: 'danger' as const };
     case 'queued':
     case 'publishing':
+      if (readyTarget(p.post_targets)) return { icon: <Send />, text: t('stReady'), tone: 'accent' as const };
       return {
         icon: <Clock3 />,
         text: p.scheduled_at ? `${label} · ${formatDateTime(p.scheduled_at)}` : label,
@@ -234,12 +240,12 @@ function CardAction({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold transition hover:bg-bone disabled:opacity-40 ${
+      className={`inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold transition hover:bg-bone disabled:opacity-40 group-[.is-row]/row:h-9 group-[.is-row]/row:w-9 group-[.is-row]/row:justify-center group-[.is-row]/row:rounded-full group-[.is-row]/row:!bg-transparent group-[.is-row]/row:p-0 group-[.is-row]/row:opacity-50 group-[.is-row]/row:hover:!bg-surface group-[.is-row]/row:hover:opacity-100 group-[.is-row]/row:focus-visible:opacity-100 ${
         danger ? 'text-[#9F2F2D] hover:border-[#9F2F2D]/40 dark:text-[#f2a8a8]' : 'text-soft hover:text-ink'
       }`}
     >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      {label}
+      <Icon className="h-3.5 w-3.5 group-[.is-row]/row:h-4 group-[.is-row]/row:w-4" aria-hidden="true" />
+      <span className="group-[.is-row]/row:sr-only">{label}</span>
     </button>
   );
 }
@@ -582,6 +588,17 @@ export default function PostList({
   const [direct, setDirect] = useState<ChannelPostRow[]>([]);
   const [delAsk, setDelAsk] = useState<DelAsk | null>(null);
   const [, startTransition] = useTransition();
+  /** The post being finished on its network with one tap (Substack). */
+  const [oneTap, setOneTap] = useState<OneTap | null>(null);
+
+  // ?ready=<target>: the reminder (bell, push, email) opens its own post.
+  const readyId = useSearchParams().get('ready');
+  useEffect(() => {
+    const hit = readyId && posts.map((p) => oneTapOf(p, (id) => avatars[id])).find((o) => o?.targetId === readyId);
+    if (hit) setOneTap(hit);
+    // Only when the link is followed, not on every refresh of the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyId]);
 
   /** Filtered to exactly one network: the status line links to the post
    *  there. With several networks (or none picked) there is no one right
@@ -772,6 +789,11 @@ export default function PostList({
         out.push({ key: `post:${p.id}`, parts: [p], date: dateOf(p) });
       }
     }
+    // Posts waiting for the person's own tap come first: they are due now.
+    if (tab === 'queue') {
+      const waits = (g: Group) => (g.parts.some((p) => readyTarget(p.post_targets)) ? 0 : 1);
+      out.sort((a, b) => waits(a) - waits(b));
+    }
     if (src === 'sosial' || directShown.length === 0) return out;
     for (const d of directShown) {
       const date = d.posted_at ?? '';
@@ -792,6 +814,7 @@ export default function PostList({
   useEffect(() => {
     setPage(1);
   }, [tab, sortNewest, perPage, posts.length, query, chanSel, monthSel, mediaSel, srcSel]);
+  const nav = useT(navMessages);
   const totalPages = Math.max(1, Math.ceil(groups.length / perPage));
   const safePage = Math.min(page, totalPages);
   const pageGroups = groups.slice((safePage - 1) * perPage, safePage * perPage);
@@ -850,8 +873,9 @@ export default function PostList({
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col lg:block lg:min-h-0">
       {!hideChrome && (
+      <PageHeader title={nav('posts')}>
       <header className="border-b border-line px-6 py-4">
         <p className="eyebrow">{t('qEyebrow')}</p>
         <h1 className="font-display text-xl font-extrabold tracking-tight">{t('qPosts')}</h1>
@@ -874,6 +898,7 @@ export default function PostList({
           })}
         </div>
       </header>
+      </PageHeader>
       )}
 
       {err && (
@@ -882,21 +907,63 @@ export default function PostList({
         </p>
       )}
 
-      <div className="flex-1 p-6 lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:items-start lg:gap-6">
+      {/* Computers: one row does it all. Status on the left, then search, filters and order. */}
+      <div className={`hidden items-center gap-2 lg:flex ${hideChrome ? 'mt-4' : ''}`}>
+        {hideChrome ? null : (
+          <SegmentedPills
+            ariaLabel={t('filters')}
+            value={tab}
+            onChange={setTab}
+            options={TABS.map((tb) => {
+              const count = posts.filter((p) => TAB_MATCH[tb.id](p.status)).length;
+              return {
+                value: tb.id,
+                label: (
+                  <>
+                    {t(TAB_KEY[tb.id])}
+                    {count > 0 ? <span className="opacity-60">{count}</span> : null}
+                  </>
+                ),
+              };
+            })}
+          />
+        )}
+        <span className="flex-1" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('searchPh')}
+          aria-label={t('searchPh')}
+          className="h-9 w-36 rounded-[10px] border border-line bg-card xl:w-56 px-3 text-[13px] text-ink placeholder:text-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        />
+        <button type="button" onClick={() => setFiltersOpen((v) => !v)} aria-expanded={filtersOpen} className="btn btn-ghost btn-sm !h-9 shrink-0 whitespace-nowrap">
+          {t('filters')}
+          {activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}
+        </button>
+        <button type="button" onClick={() => setSortNewest((v) => !v)} className="btn btn-ghost btn-sm !h-9 shrink-0 whitespace-nowrap">
+          {sortNewest ? t('newestFirst') : t('oldestFirst')}
+        </button>
+      </div>
+
+      <div className="flex-1 p-6 lg:relative lg:p-0 lg:pt-4">
+        {filtersOpen ? (
+          <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => setFiltersOpen(false)} className="fixed inset-0 z-20 hidden cursor-default lg:block" />
+        ) : null}
         {/* Filter panel: inline toggle on mobile, sticky sidebar on desktop. */}
         <div className="mb-4 lg:mb-0">
           <button
             type="button"
             onClick={() => setFiltersOpen((v) => !v)}
             aria-expanded={filtersOpen}
-            className="flex w-full items-center justify-between rounded-2xl border border-line bg-card px-4 py-2.5 text-xs font-bold text-soft transition hover:bg-paper lg:hidden"
+            className="flex w-full items-center justify-between rounded-full border border-line bg-card px-4 py-2.5 text-xs font-bold text-soft transition hover:bg-paper lg:hidden"
           >
             {t('filters')}{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}
             <span aria-hidden="true" className="text-muted">{filtersOpen ? '▴' : '▾'}</span>
           </button>
           <aside
             aria-label="Post filters"
-            className={`${filtersOpen ? 'mt-2 block' : 'hidden'} rounded-2xl border border-line bg-card p-4 lg:mt-0 lg:block lg:sticky lg:top-4`}
+            className={`${filtersOpen ? 'mt-2 block' : 'hidden'} rounded-2xl border border-line bg-card p-4 lg:absolute lg:top-1 lg:right-0 lg:z-30 lg:mt-0 lg:w-72 lg:shadow-[0_16px_40px_-16px_rgba(0,0,0,0.3)]`}
           >
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-extrabold uppercase tracking-wide text-muted">{t('filters')}</p>
@@ -911,7 +978,7 @@ export default function PostList({
               ) : null}
             </div>
 
-            <label className="mt-3 block">
+            <label className="mt-3 block lg:hidden">
               <span className="text-[11px] font-bold text-muted">{t('searchLbl')}</span>
               <input
                 type="search"
@@ -1000,7 +1067,7 @@ export default function PostList({
           </aside>
         </div>
         <div className="min-w-0 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 lg:hidden">
           <span className="text-xs text-muted">
             {groups.length === 0
               ? t('noPosts')
@@ -1031,14 +1098,15 @@ export default function PostList({
             {sortNewest ? t('newestFirst') : t('oldestFirst')}
           </button>
         </div>
-        {groups.length === 0 && <p className="text-sm text-muted">{t('nothingHere')}</p>}
+        {groups.length === 0 && <p className="text-sm text-muted lg:rounded-2xl lg:bg-card lg:py-16 lg:text-center">{t('nothingHere')}</p>}
+        <div className="space-y-4 empty:hidden lg:space-y-0 lg:divide-y lg:divide-[var(--line-soft-real)] lg:overflow-hidden lg:rounded-2xl lg:bg-card">
         {pageGroups.map((g) => {
           if (g.direct) {
             const d = g.direct;
             const net = providerMeta(d.provider).label;
             const author = authorOf(d.channel_id, d.provider);
             return (
-              <article key={g.key} className="rounded-3xl border border-line bg-card px-4 pt-3 pb-3.5 sm:px-5">
+              <article key={g.key} className="rounded-3xl border border-line bg-card px-4 pt-3 pb-3.5 sm:px-5 lg:rounded-none lg:bg-transparent lg:p-0">
                 <SocialPost
                   author={{ name: author.name, handle: author.handle, provider: d.provider, avatar: avatars[d.channel_id] }}
                   channels={[{ provider: d.provider, avatar: avatars[d.channel_id], label: net }]}
@@ -1049,6 +1117,7 @@ export default function PostList({
                     text: <NetLink href={d.url}>{fill(t('directOn'), { p: net })}</NetLink>,
                     tone: 'muted',
                   }}
+                  row={{ state: t(SOURCE_KEY.direct) }}
                   body={d.body ?? ''}
                   emptyLabel={t('noTextMedia')}
                   media={d.thumbnail ? [{ id: d.id, kind: 'image', src: d.thumbnail }] : []}
@@ -1103,9 +1172,10 @@ export default function PostList({
           const lead = targets[0];
           const author = lead ? authorOf(lead.channel_id, lead.provider) : { name: t('stDraft'), handle: null };
           const when = head.sent_at ?? head.scheduled_at;
+          const waitsForTap = g.parts.map((p) => oneTapOf(p, (id) => avatars[id])).find(Boolean) ?? null;
           return (
             <>
-              <article key={g.key} className="rounded-3xl border border-line bg-card px-4 pt-3 pb-3.5 sm:px-5">
+              <article key={g.key} className="rounded-3xl border border-line bg-card px-4 pt-3 pb-3.5 sm:px-5 lg:rounded-none lg:bg-transparent lg:p-0">
                 <SocialPost
                   author={{
                     name: author.name,
@@ -1121,6 +1191,7 @@ export default function PostList({
                   time={relTime(when, t('unscheduled'))}
                   timeTitle={when ? formatDateTime(when) : undefined}
                   context={withNetLink(statusContext(head, t), g.parts)}
+                  row={{ state: waitsForTap ? t('stReady') : meta.label, tone: statusContext(head, t).tone }}
                   badge={
                     <>
                       {isChain ? (
@@ -1167,6 +1238,16 @@ export default function PostList({
                   footer={
                     <>
                       <span className="flex-1" />
+                      {waitsForTap ? (
+                        <button
+                          type="button"
+                          onClick={() => setOneTap(startOneTap(waitsForTap))}
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-accent px-3.5 py-1.5 text-xs font-bold text-on-accent transition hover:opacity-90"
+                        >
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          {fill(t('otPostOn'), { n: providerMeta(waitsForTap.provider).label })}
+                        </button>
+                      ) : null}
                       {canApprove && inApproval && (
                         <>
                           <CardAction
@@ -1252,8 +1333,10 @@ export default function PostList({
           </>
           );
         })}
+        </div>
+        <Pager className="hidden lg:flex" page={safePage} pageSize={perPage} total={groups.length} onPage={setPage} />
         {totalPages > 1 ? (
-          <nav aria-label="Post pages" className="flex items-center justify-center gap-1.5 pt-2">
+          <nav aria-label="Post pages" className="flex lg:hidden items-center justify-center gap-1.5 pt-2">
             <button
               type="button"
               disabled={safePage <= 1}
@@ -1301,6 +1384,17 @@ export default function PostList({
         ) : null}
         </div>
       </div>
+
+      {oneTap ? (
+        <OneTapDialog
+          post={oneTap}
+          onClose={() => setOneTap(null)}
+          onSettled={() => {
+            setOneTap(null);
+            startTransition(() => router.refresh());
+          }}
+        />
+      ) : null}
 
       {delAsk ? (() => {
         // A direct post lives on one network only; a Sosial post may be live on several.

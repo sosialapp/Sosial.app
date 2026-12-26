@@ -176,6 +176,15 @@ export async function POST(req: Request) {
       const item = existing.items.data[0];
       if (!item) throw new Error('Subscription has no items.');
 
+      // Unpaid: switching now would credit time nobody paid for against the new
+      // plan. The open invoice has to be paid first, then the plan can change.
+      if (existing.status === 'past_due') {
+        return NextResponse.json(
+          { error: 'Your last payment failed. Pay the open invoice first, then change your plan.' },
+          { status: 409 },
+        );
+      }
+
       const trialing = existing.status === 'trialing';
 
       await s.subscriptions.update(existing.id, {

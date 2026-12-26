@@ -745,7 +745,7 @@ export default function CommentsFeed({
             <li className="p-3">
               <button
                 type="button"
-                className="w-full rounded-xl border border-line bg-card py-2 text-xs font-bold text-ink hover:bg-surface"
+                className="w-full rounded-full border border-line bg-card py-2 text-xs font-bold text-ink hover:bg-surface"
                 onClick={() => {
                   // Draw the next posts already loaded; past the end, fetch
                   // the next page of older comments (and their posts).
@@ -1075,15 +1075,15 @@ export default function CommentsFeed({
                 {dmErr ? <p className={`${errorBox} mt-2`}>{dmErr}</p> : null}
                 <div className="mt-3 flex items-center justify-end gap-2">
                   <span className="mr-auto text-[11px] tabular-nums text-muted">{dmText.length} / 2000</span>
-                  <button type="button" className="btn-ghost" disabled={dmBusy} onClick={() => setDmFor(null)}>Cancel</button>
-                  <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={dmBusy || !dmText.trim()} onClick={() => void sendDm()}>
+                  <button type="button" className="btn btn-ghost" disabled={dmBusy} onClick={() => setDmFor(null)}>Cancel</button>
+                  <button type="button" className="btn btn-bolt" disabled={dmBusy || !dmText.trim()} onClick={() => void sendDm()}>
                     {dmBusy ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
                     Send privately
                   </button>
                 </div>
               </div>
             </div>,
-            document.body,
+            document.querySelector('[data-theme-root]') ?? document.body,
           )
         : null}
     </div>

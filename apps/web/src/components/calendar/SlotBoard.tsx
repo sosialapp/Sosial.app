@@ -61,7 +61,7 @@ export type SlotBoardProps = {
 
 const canMove = (p: PostWithTargets) => p.status !== 'sent' && p.status !== 'partial';
 const stOf = (status: string) =>
-  status === 'sent' ? 'sent' : status === 'failed' ? 'failed' : status === 'draft' ? 'draft' : 'queued';
+  status === 'sent' ? 'sent' : status === 'failed' ? 'failed' : status === 'draft' || status === 'approval' ? status : 'queued';
 
 export default function SlotBoard(props: SlotBoardProps) {
   const { mode, days, dayKeyOf, todayKey, byDay, locale, onMove, onOpen, onPickDay } = props;
@@ -220,8 +220,8 @@ export default function SlotBoard(props: SlotBoardProps) {
           <>
             <span className="flex min-w-0 items-center gap-1">
               <ChannelAvatarStack accounts={accounts} size={15} max={3} ring="card" />
-              <span className="sx-pill-sub truncate text-[10px] font-bold tabular-nums">{formatTime(p.scheduled_at)}</span>
-              <StatusIcon status={p.status} className="ml-auto h-3 w-3 shrink-0" />
+              <span className="sx-pill-sub truncate text-[10px] font-bold tabular-nums lg:text-[10.5px]">{formatTime(p.scheduled_at)}</span>
+              <StatusIcon status={p.status} className={`ml-auto h-3 w-3 shrink-0 ${p.status === 'queued' || p.status === 'sent' ? 'lg:hidden' : 'lg:h-3.5 lg:w-3.5'}`} />
             </span>
             <span className="sx-pill-text line-clamp-2 text-[11.5px] leading-snug font-semibold break-words">
               {n > 1 ? `${fill(t('sxThreadN'), { n })} · ` : ''}
@@ -234,10 +234,10 @@ export default function SlotBoard(props: SlotBoardProps) {
   };
 
   return (
-    <div className="cal-sheet overflow-hidden rounded-[22px] border border-line bg-card">
+    <div className="cal-sheet cal-lines overflow-hidden rounded-[22px] border border-line bg-card lg:rounded-[var(--radius-card)]">
       <div
         ref={scroller}
-        className="relative max-h-[calc(100dvh-14.5rem)] min-h-[460px] overflow-auto overscroll-contain [scrollbar-width:thin]"
+        className="relative max-h-[calc(100dvh-14.5rem)] lg:max-h-[calc(100dvh-8.5rem)] min-h-[460px] overflow-auto overscroll-contain [scrollbar-width:thin]"
       >
         <div className="grid" style={{ gridTemplateColumns: cols, minWidth: gridMin }}>
           {/* Day heads, pinned while the hours scroll under them. */}
@@ -254,7 +254,7 @@ export default function SlotBoard(props: SlotBoardProps) {
             const gone = k < todayKey;
             const inner = (
               <>
-                <span className={`text-[10px] font-bold tracking-[0.14em] uppercase ${isT ? 'text-ink' : 'text-faint'}`}>
+                <span className={`text-[10px] font-bold tracking-[0.14em] uppercase lg:text-xs lg:font-normal lg:tracking-normal lg:normal-case ${isT ? 'text-ink' : 'text-faint lg:text-muted'}`}>
                   {d.toLocaleDateString(locale, { weekday: wide ? 'long' : 'short' })}
                 </span>
                 <span className="flex items-center gap-1.5">
@@ -266,7 +266,7 @@ export default function SlotBoard(props: SlotBoardProps) {
                     {d.getDate()}
                   </span>
                   {count ? (
-                    <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-bold text-soft tabular-nums">{count}</span>
+                    <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-bold text-soft tabular-nums lg:hidden">{count}</span>
                   ) : null}
                 </span>
               </>
@@ -339,7 +339,7 @@ export default function SlotBoard(props: SlotBoardProps) {
                       title={past && !items.length ? t('calPastSlot') : undefined}
                       className={`group/slot relative flex min-w-0 flex-col gap-1 border-b border-l border-line-soft p-1 ${
                         wide ? 'min-h-[68px] p-1.5' : 'min-h-[60px]'
-                      } ${past ? 'cal-slot-past' : isTodayCol ? 'bg-accent-soft/25' : ''} ${
+                      } ${past ? 'cal-slot-past lg:!bg-transparent' : isTodayCol ? 'bg-accent-soft/25 lg:bg-transparent' : ''} ${
                         dropping ? 'cal-slot-drop' : ''
                       }`}
                     >
@@ -383,7 +383,7 @@ export default function SlotBoard(props: SlotBoardProps) {
                           <Link
                             href={composeHref(createAt)}
                             aria-label={fill(t('calAddAt'), { time: hourLabel(h, locale) })}
-                            className="mt-auto flex h-6 items-center justify-center gap-1 rounded-lg border border-dashed border-line text-[10.5px] font-bold text-muted opacity-0 transition hover:border-ink/40 hover:text-ink focus-visible:opacity-100 group-hover/slot:opacity-100"
+                            className="mt-auto flex h-6 items-center justify-center gap-1 rounded-full border border-dashed border-line text-[10.5px] font-bold text-muted opacity-0 transition hover:border-ink/40 hover:text-ink focus-visible:opacity-100 group-hover/slot:opacity-100"
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
                           </Link>

@@ -1,3 +1,4 @@
+import PageHeader from '@/components/ui/page-header';
 import { redirect } from 'next/navigation';
 import AiProviderSection from '@/components/AiProviderSection';
 import ApiKeysManager from '@/components/ApiKeysManager';
@@ -83,11 +84,13 @@ export default async function TeamPage() {
     .sort((a, b) => (b.id === ctx.workspace.id ? 1 : 0) - (a.id === ctx.workspace.id ? 1 : 0));
 
   return (
-    <div className="mx-auto w-full max-w-5xl pt-3 pb-4 sm:pt-6">
+    <div className="mx-auto w-full max-w-5xl pt-3 pb-4 sm:pt-6 lg:mx-0 lg:p-0">
+      <PageHeader title={t('tmTeamH1')}>
       <header className="pb-6">
         <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-[28px]">{t('tmTeamH1')}</h1>
         <p className="mt-1 text-sm text-muted">{t('tmTeamSub')}</p>
       </header>
+      </PageHeader>
       <TeamManager
         workspaceId={ctx.workspace.id}
         workspaceName={ctx.workspace.name}

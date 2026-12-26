@@ -49,11 +49,19 @@ export interface AutoReplyRule {
   dm_variants?: string[];
   /** p262: up to 4 extra responses; the worker rotates them with reply_text. */
   reply_variants: string[];
+  /** p347: comments on these posts only (network post ids; empty: every post). */
+  only_posts?: string[];
   escalate_keywords: string[];
   priority: number;
   created_at?: string;
   updated_at?: string;
 }
+
+/** Every column a rule editor needs. Leaving one out here loses it on the next save. */
+export const RULE_COLUMNS =
+  'id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,' +
+  'reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,' +
+  'first_reply_only,comment_action,dm_text,dm_delay_seconds,dm_variants,reply_variants,only_posts,escalate_keywords,priority,created_at,updated_at';
 
 export interface AutoReplyEventRow {
   id: string;
@@ -246,6 +254,7 @@ export interface RuleInput {
   dm_delay_seconds?: unknown;
   dm_variants?: unknown;
   reply_variants?: unknown;
+  only_posts?: unknown;
   escalate_keywords?: unknown;
   priority?: unknown;
 }
@@ -330,6 +339,16 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
     .filter((r, i, all) => r && r !== reply_text && all.indexOf(r) === i)
     .slice(0, MAX_EXTRA_RESPONSES);
   if (reply_variants.some((r) => r.length > 5000)) return { ok: false, error: "Replies are limited to 5,000 characters." };
+  // p347: left out when the caller does not mention it, so an older screen
+  // saving a rule never widens it from chosen posts to every post.
+  const only_posts = Array.isArray(input.only_posts)
+    ? scope === 'messages' || !channel_id
+      ? []
+      : [...new Set(input.only_posts.map(text).filter((id) => id && id.length <= 300))]
+    : undefined;
+  if (only_posts && only_posts.length > MAX_CHOSEN_POSTS) {
+    return { ok: false, error: `Pick up to ${MAX_CHOSEN_POSTS} posts, or use every post.` };
+  }
   const delay_seconds = int(input.delay_seconds, 60, AUTO_REPLY_LIMITS.solo.minDelaySeconds, 3600);
   const dm_delay_seconds =
     comment_action === 'both'
@@ -361,6 +380,7 @@ export function validateRuleInput(input: RuleInput): RuleValidation {
       dm_delay_seconds,
       dm_variants,
       reply_variants,
+      ...(only_posts ? { only_posts } : {}),
       escalate_keywords,
       priority: int(input.priority, 0, -100, 100),
     },
@@ -387,6 +407,9 @@ export function autoReplyTier(plan: string | null | undefined): AutoReplyTier {
   // An unknown plan name gets the smallest paid limits.
   return Object.prototype.hasOwnProperty.call(AUTO_REPLY_LIMITS, plan) ? (plan as AutoReplyTier) : 'solo';
 }
+
+/** p347: posts one rule may be limited to (DB check has the same number). */
+export const MAX_CHOSEN_POSTS = 50;
 
 /** p262: responses a rule may rotate besides reply_text (5 in all). */
 export const MAX_EXTRA_RESPONSES = 4;

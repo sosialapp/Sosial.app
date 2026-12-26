@@ -158,6 +158,7 @@ export default function SocialPost({
   onOpen,
   emptyLabel = 'No text',
   channels,
+  row,
 }: {
   author: { name: string; handle?: string | null; provider: string; avatar?: string };
   /** Every account the post goes to. More than one: they sit side by side,
@@ -187,6 +188,8 @@ export default function SocialPost({
   clamp?: number;
   onOpen?: () => void;
   emptyLabel?: string;
+  /** On computers, one quiet line per post instead of the feed card: its state in words. */
+  row?: { state: string; tone?: 'muted' | 'danger' | 'accent' };
 }) {
   const [open, setOpen] = useState(false);
   const long = clamp > 0 && (body.length > clamp * 60 || body.split('\n').length > clamp);
@@ -203,8 +206,53 @@ export default function SocialPost({
       <ChannelAvatarStack accounts={channels} size={32} max={channels.length} />
     </span>
   ) : null;
+  const thumb = media[0];
+  const list = channels?.length ? channels : [author];
   return (
-    <div className="flex gap-3">
+    <>
+    {row ? (
+      <div className="group/row is-row hidden min-h-[68px] items-center gap-4 px-4 py-2.5 lg:flex">
+        <div
+          role={onOpen ? 'button' : undefined}
+          tabIndex={onOpen ? 0 : undefined}
+          onClick={onOpen}
+          onKeyDown={onOpen ? (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            onOpen();
+          } : undefined}
+          className={`flex min-w-0 flex-1 items-center gap-4 ${onOpen ? 'cursor-pointer' : ''}`}
+        >
+          <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-[10px] bg-surface text-faint">
+            {thumb && (thumb.kind === 'image' || thumb.poster) ? (
+              <SafeImg src={thumb.kind === 'image' ? thumb.src : thumb.poster!} alt="" loading="lazy" className="h-full w-full object-cover" />
+            ) : thumb ? (
+              <Play className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChannelAvatar provider={list[0].provider} avatar={list[0].avatar} size={26} />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm text-ink">{body || title || emptyLabel}</span>
+            <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted">
+              {multi ? <ChannelAvatarStack accounts={list} size={16} max={8} /> : null}
+              <span className="truncate">{multi ? channelTitle : author.name}</span>
+              {badge}
+            </span>
+          </span>
+        </div>
+        <span className="flex shrink-0 items-center">{footer}</span>
+        <span className="w-44 shrink-0 text-right">
+          <span className={`flex items-center justify-end gap-1.5 text-[13px] [&>svg]:h-3.5 [&>svg]:w-3.5 ${row.tone === 'danger' ? toneCls : 'text-ink'}`}>
+            {context?.icon}
+            {row.state}
+          </span>
+          {time ? <span className="mt-0.5 block truncate text-xs text-muted">{timeTitle ?? time}</span> : null}
+        </span>
+      </div>
+    ) : null}
+    {row && notes ? <div className="hidden space-y-1 px-4 pb-3 lg:block lg:pl-[76px]">{notes}</div> : null}
+    <div className={`flex gap-3 ${row ? 'lg:hidden' : ''}`}>
       {multi ? null : (
         <div className="flex flex-col items-center">
           {context ? <span className="h-5" aria-hidden="true" /> : null}
@@ -309,5 +357,6 @@ export default function SocialPost({
         {footer ? <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">{footer}</div> : null}
       </div>
     </div>
+    </>
   );
 }

@@ -18,7 +18,7 @@ import { logConnect } from "../_shared/connectLog.ts";
 const PROVIDERS = new Set([
   "facebook", "instagram", "threads", "tiktok", "tiktok_business", "x",
   "bluesky", "linkedin", "mastodon", "pinterest", "youtube",
-  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb",
+  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack",
 ]);
 
 function bad(msg: string, status = 400): Response {

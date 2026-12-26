@@ -34,7 +34,7 @@ test("everything from users and the AI is escaped", () => {
   assert.match(html, /Hi Ann&lt;, here is/);
   assert.match(html, /2 things are waiting for your OK/);
   assert.match(html, /Followers: 400 \(\+9 this week\)/);
-  assert.match(html, /https:\/\/sosial\.app\/zap\?tab=setup/);
+  assert.match(html, /\/zap\?tab=setup/);
   assert.doesNotMatch(html, /Keep an eye on/);
   assert.doesNotMatch(html, /\u2014/);
 });

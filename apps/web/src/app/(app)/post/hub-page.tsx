@@ -77,9 +77,9 @@ export default async function HubPage({ tab, searchTab }: { tab: Tab; searchTab?
   return (
     <Suspense
       fallback={
-        <div className="w-full px-4 pt-6 sm:px-6">
-          <p className="eyebrow">Post</p>
-          <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">New post</h1>
+        <div className="w-full px-4 pt-6 sm:px-6 lg:p-0">
+          <p className="eyebrow lg:hidden">Post</p>
+          <h1 className="mt-1 lg:invisible font-display text-2xl font-extrabold tracking-tight sm:text-3xl">New post</h1>
         </div>
       }
     >

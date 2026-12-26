@@ -34,6 +34,8 @@ export const PROVIDER_META: Record<ProviderKey, ProviderInfo> = {
   ghost: { label: 'Ghost', color: '#15171A', glyph: 'GH', limit: 100000, kind: 'professional' },
   vk: { label: 'VK', color: '#0077FF', glyph: 'VK', limit: 16384, kind: 'social' },
   gmb: { label: 'Google Business', color: '#4285F4', glyph: 'G', limit: 1500, kind: 'professional' },
+  // Notes only, posted by the person with one tap (lib/substack.ts).
+  substack: { label: 'Substack', color: '#FF6719', glyph: 'SS', limit: 5000, kind: 'social' },
 };
 
 export function providerMeta(p: string): ProviderInfo {
@@ -172,6 +174,7 @@ export const TARGET_STATUS_META: Record<TargetStatus, { label: string; className
   needs_approval: { label: 'Approval', className: 'bg-accent-soft text-accent-ink' },
   queued: { label: 'Queued', className: 'bg-accent-soft text-accent-ink' },
   publishing: { label: 'Publishing', className: 'bg-accent-soft text-accent-ink' },
+  ready: { label: 'Ready to post', className: 'bg-accent text-on-accent' },
   sent: { label: 'Sent', className: 'bg-[#EDF3EC] text-[#346538] dark:bg-[#1c2b21] dark:text-[#8fd0a0]' },
   failed: { label: 'Failed', className: 'bg-[#FDEBEC] text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]' },
   skipped: { label: 'Skipped', className: 'bg-surface text-muted' },

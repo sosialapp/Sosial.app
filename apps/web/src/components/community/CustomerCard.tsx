@@ -148,7 +148,7 @@ export default function CustomerCard({
               onClick={() => {
                 if (stage !== s.value) void save('stage', s.value);
               }}
-              className={`rounded-xl border px-2 py-2 text-xs font-bold transition disabled:opacity-60 ${
+              className={`rounded-full border px-2 py-2 text-xs font-bold transition disabled:opacity-60 ${
                 stage === s.value ? 'border-accent bg-accent-soft text-ink' : 'border-line text-soft hover:border-ink hover:text-ink'
               }`}
             >

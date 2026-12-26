@@ -92,7 +92,8 @@ const SaveBlockShape = z.object({
   block_id: z.string().uuid().optional().describe('Block id from list_link_pages to edit it. Omit to add a new block at the end.'),
   kind: z.enum(BLOCK_KINDS).describe(
     'link: a button. product: a shop item (price, and a buy link or data.sell to sell on the page). header: a section title. ' +
-    'social: a profile icon. embed/video: a player from a URL. faq/dropdown: questions and answers in data.items. image, banner, collection, flip, form, map, countdown: as in the editor.',
+    'social: a profile icon. embed/video: a player from a URL. faq/dropdown: questions and answers in data.items. image, banner, collection, flip, form, map, countdown: as in the editor. ' +
+    'A sliding banner: kind banner with data { look: "slides", slides: [{ media_id, title?, url? }], auto?: true, cta?, pin?: "top" }.',
   ),
   title: z.string().max(120).describe('Button or block text.'),
   subtitle: z.string().max(300).optional(),

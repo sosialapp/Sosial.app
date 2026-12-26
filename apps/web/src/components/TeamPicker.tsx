@@ -188,7 +188,7 @@ export default function TeamPicker({
                     type="button"
                     onClick={create}
                     disabled={busy || !name.trim()}
-                    className="flex-1 rounded-lg bg-ink px-2 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
+                    className="flex-1 rounded-full bg-ink px-2 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
                   >
                     {busy ? 'Creating…' : 'Create'}
                   </button>
@@ -198,7 +198,7 @@ export default function TeamPicker({
                       setCreating(false);
                       setErr(null);
                     }}
-                    className="rounded-lg bg-paper px-2 py-1.5 text-xs font-bold text-muted"
+                    className="rounded-full bg-paper px-2 py-1.5 text-xs font-bold text-muted"
                   >
                     Cancel
                   </button>

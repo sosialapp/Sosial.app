@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import { ChromeIcon, VERIFIED_SEAL } from '@/components/studio/blocks';
 import { useMessages } from '@/lib/i18n/client';
+import { fill } from '@/lib/i18n/locales';
 import { providerMeta } from '@/lib/providers';
+import { isOneTap } from '@/lib/substack';
 import TaggablePhoto, { type PhotoTagging } from '@/components/studio/TaggablePhoto';
 
 /**
@@ -209,7 +211,7 @@ export default function PostPreview({
     return (
       <div className="rounded-2xl border border-dashed border-line px-4 py-5 text-center">
         <p className="text-[13px] font-bold">{meta.label}</p>
-        <p className="mt-1 text-xs text-muted">{t('cpNoPreview')}</p>
+        <p className="mt-1 text-xs text-muted">{isOneTap(provider) ? fill(t('otHint'), { n: meta.label }) : t('cpNoPreview')}</p>
       </div>
     );
   }

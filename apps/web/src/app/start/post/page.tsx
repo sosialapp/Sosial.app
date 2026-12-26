@@ -36,7 +36,7 @@ export default async function FirstPostPage({ searchParams }: { searchParams: Pr
   );
 
   return (
-    <ThemeScope>
+    <ThemeScope site>
       <main className="min-h-screen bg-bone px-4 py-10 text-ink sm:py-14">
         <div className="mx-auto w-full max-w-2xl">
           <div className="mb-8 flex items-center justify-center gap-2.5">

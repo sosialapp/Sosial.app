@@ -6,9 +6,10 @@ import LinkCountdown from '@/components/LinkCountdown';
 import LinkForm, { type QuestionMediaSrc } from '@/components/LinkForm';
 import LinkCountdownBlock from '@/components/LinkCountdownBlock';
 import { LazyCoverVideo as LinkCoverVideo } from '@/components/LinkLazy';
+import LinkSlides from '@/components/LinkSlides';
 import { BlockIconMark } from '@/components/linkBlocks/icons';
 import { ICON_EM, resolveIcon, type BrandTone, type ResolvedIcon } from '@/lib/linkBlockStyle';
-import { MAP_ASPECTS, mapEmbedSrc, mapPlaceUrl, salePct, slideRepeats, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
+import { BANNER_SLIDE_MS, bannerSlides, MAP_ASPECTS, mapEmbedSrc, mapPlaceUrl, salePct, slideRepeats, VIDEO_ASPECTS, type LinkBlockKind } from '@/lib/linkBlocks';
 import { embedFor, socialOf, type LinkBlock } from '@/lib/linkPage';
 import { cleanFormGate, formButtonLook } from '@/lib/linkForms';
 
@@ -189,7 +190,7 @@ function SocialView({ block: s, ctx }: BlockViewProps) {
           <BrandIcon provider={kind as BrandProvider} mono className="h-5 w-5" />
         )
       ) : (
-        <span className="text-[0.875em]/[calc(1.25/0.875)] font-bold">{(s.title || kind || 'â€¢').charAt(0).toUpperCase()}</span>
+        <span className="text-[0.875em]/[calc(1.25/0.875)] font-bold">{(s.title || kind || '•').charAt(0).toUpperCase()}</span>
       )}
     </a>
   );
@@ -302,12 +303,56 @@ function SlidingWords({ b }: { b: LinkBlock }) {
 }
 
 /**
+ * A sliding banner: pictures visitors swipe through (native scroll snapping,
+ * so it swipes before any script runs), each its own tracked link by index.
+ * LinkSlides adds the dots, the arrows and the timer.
+ */
+function SlidesView({ block: b, ctx }: BlockViewProps) {
+  const d = b.data ?? {};
+  // Keep each slide's own index: clicks are counted and sent on by it.
+  const shown = bannerSlides(b).flatMap((sl, i) => {
+    const src = ctx.images[sl.media_id];
+    return src ? [{ ...sl, i, src }] : [];
+  });
+  if (!shown.length) return null;
+  return (
+    <LinkSlides count={shown.length} every={d.auto ? BANNER_SLIDE_MS : 0}>
+      {shown.map((sl, n) => {
+        const body = (
+          <>
+            <Image src={sl.src} alt="" fill sizes="(max-width: 640px) 100vw, 640px" className="lp-banner-pic" draggable={false} />
+            {sl.title || (d.cta && sl.url) ? (
+              <span className="lp-banner-words" dir="auto">
+                {sl.title ? <span className="block font-extrabold">{sl.title}</span> : null}
+                {d.cta && sl.url ? <span className="lp-banner-cta">{d.cta}</span> : null}
+              </span>
+            ) : null}
+          </>
+        );
+        return (
+          <li key={sl.i} className="lp-slides-item" aria-label={`${n + 1} of ${shown.length}`}>
+            {sl.url ? (
+              <a href={ctx.hrefFor(b, sl.i)} target="_blank" rel="noopener noreferrer" className="lp-banner" data-look="image" draggable={false} aria-label={sl.title ? undefined : `Slide ${n + 1}`}>
+                {body}
+              </a>
+            ) : (
+              <div className="lp-banner" data-look="image">{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </LinkSlides>
+  );
+}
+
+/**
  * A banner: a strip in the accent colour, or a picture with its words over
  * it; the whole banner is the link when it has one. A countdown ticks toward
  * data.ends, and a strip can slide its words across in a loop (data.slide).
  */
 function BannerView({ block: b, ctx }: BlockViewProps) {
   const d = b.data ?? {};
+  if (d.look === 'slides') return <SlidesView block={b} ctx={ctx} />;
   const pic = d.look === 'image' && b.media_id ? ctx.images[b.media_id] : undefined;
   if (d.look === 'image' ? !pic : !b.title) return null;
   const slide = !!d.slide && d.look !== 'image';
@@ -426,7 +471,7 @@ function CollectionView({ block: b, ctx }: BlockViewProps) {
                 {it.sold ? (
                   <span className="lp-shop-sold">Sold out</span>
                 ) : salePct(it.price, it.was) ? (
-                  <span className="lp-shop-sale">âˆ’{salePct(it.price, it.was)}%</span>
+                  <span className="lp-shop-sale">−{salePct(it.price, it.was)}%</span>
                 ) : null}
               </span>
               )}

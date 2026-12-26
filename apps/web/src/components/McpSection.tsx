@@ -11,6 +11,7 @@
  * permissions (grouped Read / Write, switches, the risky one in red) and
  * mint the key, which then replaces step 2 until dismissed.
  */
+import { SwitchMark } from '@/components/ui/switch';
 import { copyText } from '@/lib/copyText';
 import { useEffect, useState } from 'react';
 import {
@@ -152,19 +153,7 @@ export default function McpSection({ canManage }: { canManage: boolean }) {
           </span>
           <span className="mt-0.5 block text-xs leading-snug text-muted">{p.hint}</span>
         </span>
-        {/* Brand switch: accent when on, red for the one destructive scope. */}
-        <span
-          aria-hidden="true"
-          className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors ${
-            on ? (risky ? 'bg-[#E5484D]' : 'bg-accent') : 'bg-line'
-          }`}
-        >
-          <span
-            className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-transform duration-200 ${
-              on ? 'translate-x-[17px]' : 'translate-x-[2px]'
-            }`}
-          />
-        </span>
+        <SwitchMark phone="small" on={on} danger={risky} />
       </button>
     );
   };
@@ -205,7 +194,7 @@ export default function McpSection({ canManage }: { canManage: boolean }) {
               <button
                 type="button"
                 onClick={() => void copy(SERVER_URL, 'url')}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-card px-3 text-xs font-bold text-ink ring-1 ring-line transition hover:bg-paper"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-card px-3 text-xs font-bold text-ink ring-1 ring-line transition hover:bg-paper"
               >
                 {copied === 'url' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                 {copied === 'url' ? 'Copied' : 'Copy'}

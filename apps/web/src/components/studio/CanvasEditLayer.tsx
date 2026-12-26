@@ -853,7 +853,7 @@ function ToolBtn({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className={`flex h-7 w-7 items-center justify-center rounded-lg transition disabled:opacity-30 ${
+      className={`flex h-7 w-7 items-center justify-center rounded-full transition disabled:opacity-30 ${
         active ? 'bg-ink text-paper' : danger ? 'text-[#9F2F2D] hover:bg-[#FDEBEC] dark:text-[#f2a8a8] dark:hover:bg-[#2c1b1b]' : 'text-soft hover:bg-paper hover:text-ink'
       }`}
     >

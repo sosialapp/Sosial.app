@@ -60,6 +60,7 @@ export default function ZapPage({
   initialTab,
   workspaceId,
   firstName,
+  onFlows,
 }: {
   canManage: boolean;
   initialSetup: ZapSetup;
@@ -72,12 +73,15 @@ export default function ZapPage({
   workspaceId: string;
   /** for the greeting */
   firstName?: string;
+  /** Computers: flows have their own screen (components/flow/ZapHome); this goes back to it. */
+  onFlows?: () => void;
 }) {
   // The chat is the front door (Phase 7); only owners and admins can talk to Zap.
   const tabs: Tab[] = canManage ? ['chat', 'activity', 'flows', 'report', 'setup'] : ['activity', 'report', 'setup'];
   const [tab, setTab] = useState<Tab>(
     initialTab && tabs.includes(initialTab) ? initialTab : !initialSetup.enabled ? 'setup' : canManage ? 'chat' : 'activity',
   );
+  const go = (next: Tab) => (next === 'flows' && onFlows ? onFlows() : setTab(next));
   const [actions, setActions] = useState(initialActions);
   const [paused, setPaused] = useState(initialPaused);
   const [enabled, setEnabled] = useState(initialSetup.enabled);
@@ -196,7 +200,7 @@ export default function ZapPage({
                 </summary>
                 <div className="absolute left-0 z-20 mt-1 w-44 rounded-2xl border border-line bg-card p-1 shadow-lg">
                   {others.map((t) => (
-                    <button key={t} type="button" onClick={() => setTab(t)} className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-paper">
+                    <button key={t} type="button" onClick={() => go(t)} className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-paper">
                       {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t]}
                     </button>
                   ))}
@@ -256,9 +260,9 @@ export default function ZapPage({
   }
 
   return (
-    <main className={`mx-auto py-6 ${tab === 'flows' ? 'max-w-7xl' : 'max-w-4xl'}`}>
+    <main className={`mx-auto py-6 lg:mx-0 lg:pt-8 ${tab === 'flows' ? 'max-w-7xl lg:max-w-none' : 'max-w-4xl'}`}>
       <header className="flex flex-wrap items-center gap-3">
-        <h1 className="font-display text-3xl font-extrabold tracking-tight">Zap</h1>
+        <h1 className="page-title font-display text-3xl font-extrabold tracking-tight">Zap</h1>
         <span
           className={`rounded-full px-3 py-1 text-xs font-bold ${
             state === 'On' ? 'bg-[#E3F4EA] text-[#1F6B43]' : state === 'Paused' ? 'bg-[#FFF1D6] text-[#8A5A00]' : 'bg-paper text-muted'
@@ -278,13 +282,13 @@ export default function ZapPage({
       </p>
       {status ? <Usage status={status} /> : null}
 
-      <nav className="mt-5 flex gap-2" aria-label="Zap sections">
+      <nav className="mt-5 flex gap-2 lg:gap-1" aria-label="Zap sections">
         {tabs.map((t) => (
           <button
             key={t}
             type="button"
-            onClick={() => setTab(t)}
-            className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-ink text-paper' : 'bg-paper text-soft hover:text-ink'}`}
+            onClick={() => go(t)}
+            className={`rounded-full px-4 py-2 text-sm font-bold lg:px-3.5 ${tab === t ? 'bg-ink text-paper lg:bg-card lg:text-ink' : 'bg-paper text-soft hover:text-ink lg:bg-transparent lg:text-muted'}`}
             aria-pressed={tab === t}
           >
             {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t]}

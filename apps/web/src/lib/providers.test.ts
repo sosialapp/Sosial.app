@@ -38,7 +38,7 @@ describe('status maps', () => {
   });
 
   it('label every target status the schema allows', () => {
-    const expected = ['pending', 'needs_approval', 'queued', 'publishing', 'sent', 'failed', 'skipped'];
+    const expected = ['pending', 'needs_approval', 'queued', 'publishing', 'ready', 'sent', 'failed', 'skipped'];
     expect(Object.keys(TARGET_STATUS_META).sort()).toEqual([...expected].sort());
   });
 

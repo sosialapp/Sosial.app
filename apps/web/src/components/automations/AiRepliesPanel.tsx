@@ -11,6 +11,7 @@
  * inbox, and the list refreshes itself while something is on its way.
  */
 
+import { Switch } from '@/components/ui/switch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LoaderCircle, Mail, MessageCircle, RefreshCw, Send, ShieldAlert, Sparkles, X } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
@@ -38,12 +39,15 @@ export default function AiRepliesPanel({
   ownKey,
   initialSettings,
   initialDrafts,
+  simple = false,
 }: {
   canEdit: boolean;
   /** Self-hosted with the workspace's own AI key: no credits are used. */
   ownKey: boolean;
   initialSettings: AiReplySettings;
   initialDrafts: AiReplyDraft[];
+  /** Only the switch until it is on (computers). */
+  simple?: boolean;
 }) {
   const t = useT(aiReplyMessages);
   const locale = useLocale();
@@ -147,8 +151,10 @@ export default function AiRepliesPanel({
   const capValid = Number.isInteger(capNumber) && capNumber >= 1 && capNumber <= AI_DAILY_CAP_MAX;
   const capDirty = capValid && capNumber !== settings.daily_cap;
 
+  const folded = simple && !settings.enabled && !drafts.length;
+
   return (
-    <section aria-labelledby="ai-replies-title" className="rounded-2xl border border-line bg-card">
+    <section aria-labelledby="ai-replies-title" className={`rounded-2xl border border-line bg-card ${folded ? 'pb-4' : ''}`}>
       {/* ---------------------------------------------------- header --- */}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 pt-4">
         <div className="min-w-0 flex-1">
@@ -161,11 +167,13 @@ export default function AiRepliesPanel({
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold" aria-hidden="true">{t('on')}</span>
-          <Toggle on={settings.enabled} disabled={!canEdit || busy} label={t('on')} onToggle={() => save({ enabled: !settings.enabled })} />
+          <Switch phone="small" on={settings.enabled} disabled={!canEdit || busy} label={t('on')} onChange={() => save({ enabled: !settings.enabled })} />
         </div>
       </div>
 
       {/* -------------------------------------------------- settings --- */}
+      {folded ? (err ? <p role="alert" className="px-4 pt-3 text-sm font-semibold text-[#9F2F2D] dark:text-[#f2a8a8]">{err}</p> : null) : (
+      <>
       <div className={`space-y-3 px-4 pb-4 pt-3 ${settings.enabled ? '' : 'opacity-60'}`}>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <SegmentedPills<AiReplyMode>
@@ -312,6 +320,8 @@ export default function AiRepliesPanel({
           )}
         </div>
       </div>
+      </>
+      )}
     </section>
   );
 }
@@ -407,21 +417,5 @@ function DraftCard({
         <p className="mt-2 whitespace-pre-wrap break-words border-l-2 border-accent pl-3 text-sm">{draft.draft_text}</p>
       ) : null}
     </article>
-  );
-}
-
-function Toggle({ on, disabled, label, onToggle }: { on: boolean; disabled?: boolean; label: string; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onToggle}
-      className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-accent' : 'bg-line'}`}
-    >
-      <span className={`absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-[2px]'}`} />
-    </button>
   );
 }

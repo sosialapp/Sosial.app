@@ -1,5 +1,6 @@
 import LoginForm from '@/components/LoginForm';
 import ThemeScope from '@/components/ThemeScope';
+import ThemeToggle from '@/components/ThemeToggle';
 import LanguageSwitcher from '@/components/site/LanguageSwitcher';
 import { oauthErrorMessage } from '@/lib/auth';
 import { appMessages } from '@/lib/i18n/app';
@@ -16,9 +17,10 @@ export default async function LoginPage({
   const locale = await getLocale();
   // ?mode=up opens Create account (the trial buttons send new visitors here).
   return (
-    <ThemeScope>
+    <ThemeScope site>
       <main className="relative flex min-h-screen items-center justify-center bg-bone p-6 text-ink">
-      <div className="absolute right-4 top-4">
+      <div className="absolute right-4 top-4 flex items-center gap-1">
+        <ThemeToggle quiet />
         <LanguageSwitcher locale={locale} label={translator(appMessages, locale)('asLangRow')} />
       </div>
       {hasSupabaseEnv() ? (

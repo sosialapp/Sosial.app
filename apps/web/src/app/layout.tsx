@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { Plus_Jakarta_Sans } from 'next/font/google';
+import { Outfit, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 // Not '@/lib/i18n/client': see lib/i18n/localeContext for why.
 import { LocaleProvider } from '@/lib/i18n/localeContext';
@@ -53,10 +53,20 @@ export const metadata: Metadata = {
 // Self-hosted at build time: no render-blocking request to Google on the
 // critical path, and size-adjusted fallbacks keep text from shifting on swap.
 // Variable faces (any weight), so the 450 body weight is real, not rounded.
+const outfit = Outfit({
+  subsets: ['latin', 'latin-ext'],
+  display: 'swap',
+  variable: '--font-outfit',
+});
+
+// Not preloaded, so it costs nothing until used: Vietnamese pages (Outfit has
+// no Vietnamese letters, see globals.css) and link pages and designs that
+// picked this font by name.
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin', 'latin-ext', 'vietnamese'],
   display: 'swap',
   variable: '--font-jakarta',
+  preload: false,
 });
 
 export const viewport: Viewport = {
@@ -66,7 +76,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
   return (
-    <html lang={locale} dir={dirOf(locale)} className={jakarta.variable}>
+    <html lang={locale} dir={dirOf(locale)} className={`${outfit.variable} ${jakarta.variable}`}>
       <body>
         <LocaleProvider locale={locale}>{children}</LocaleProvider>
       </body>

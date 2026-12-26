@@ -44,6 +44,13 @@
   that plays right here in the README. Then delete this comment.
 -->
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/app-dark.webp">
+    <img src=".github/assets/app-light.webp" alt="The Sosial calendar with the menu on the left and a month of planned posts" width="100%">
+  </picture>
+</p>
+
 <br>
 
 ## What is Sosial?
@@ -111,7 +118,7 @@ The full reference, with scopes, error codes and example prompts, is in **[docs/
 You don't need an outside agent to get help. Sosial has AI built in, running on **your** provider: OpenAI, Anthropic, Gemini, OpenRouter, or a local model through Ollama, LM Studio or vLLM. Keys stay encrypted in your database.
 
 - 📨 **Inbox copilot.** Replies to comments and DMs using the facts and voice in your content bank. Keep it on drafts for you to approve, or let it send on its own with daily caps and checks so it never answers old threads, steps on a teammate or loops with another bot.
-- ⚙️ **Auto-reply rules.** Answer keyword comments and messages on their own, around the clock.
+- ⚙️ **Auto-reply rules.** Answer keyword comments and messages on their own, around the clock. Build a rule as a simple flow, for every post or only the posts you pick.
 - ✍️ **Write with AI.** Turn a rough thought into a post for each network, in the tone you pick.
 - 🎨 **Design with AI.** Generate Studio post cards and carousels, then export them or post them directly.
 
@@ -121,12 +128,12 @@ You don't need an outside agent to get help. Sosial has AI built in, running on 
   <tr>
     <td width="50%" valign="top">
       <h3>🗓️ Composer, calendar and queue</h3>
-      <img src=".github/assets/feature-publish.webp" width="100%" alt="The Sosial composer, calendar and approval queue">
+      <img src=".github/assets/feature-publish.webp" width="100%" alt="The Sosial calendar with a month of planned posts">
       Write once, tailor each network, then schedule or post now. Drag posts around a month, week, day or list view.
     </td>
     <td width="50%" valign="top">
       <h3>💬 Unified inbox</h3>
-      <img src=".github/assets/feature-inbox.webp" width="100%" alt="Comments and DMs from several networks in the Sosial inbox">
+      <img src=".github/assets/feature-inbox.webp" width="100%" alt="Messages from several networks in the Sosial inbox">
       Read, reply to and moderate comments from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, X, Bluesky and Mastodon, all in one place. X uses your own X API plan (<a href="SELF_HOSTING.md#x">details</a>).
     </td>
   </tr>
@@ -145,12 +152,12 @@ You don't need an outside agent to get help. Sosial has AI built in, running on 
   <tr>
     <td width="50%" valign="top">
       <h3>🗂️ Content bank</h3>
-      <img src=".github/assets/feature-bank.webp" width="100%" alt="The Sosial content bank with a brand profile, notes and media">
+      <img src=".github/assets/feature-bank.webp" width="100%" alt="The Sosial content bank with saved notes and posts">
       Save ideas, notes, links and media. It doubles as the memory your AI and your agents draw on.
     </td>
     <td width="50%" valign="top">
       <h3>👥 Teams</h3>
-      <img src=".github/assets/feature-team.webp" width="100%" alt="Team members, roles and a post waiting for approval">
+      <img src=".github/assets/feature-team.webp" width="100%" alt="Team members and their roles">
       Workspaces, roles, per-member channel access and approval flows before anything goes live.
     </td>
   </tr>
@@ -186,6 +193,8 @@ Everything is unlocked: no plans, no seat limits, no "upgrade to post". Add your
     <td align="center"><b>Google Business</b></td>
   </tr>
 </table>
+
+**Substack** works with one tap. It has no posting API, so at post time Sosial reminds you and opens Substack with your text filled in. You press Post.
 
 ## 🆚 How Sosial compares
 
@@ -316,7 +325,7 @@ Add your Sosial server as an MCP connector at `https://your-domain.com/api/mcp`.
 
 ### Which social networks does Sosial support?
 
-Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK and Google Business. Comments are synced from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, X, Bluesky and Mastodon.
+Instagram, TikTok, YouTube, Facebook, Threads, X, LinkedIn, Pinterest, Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode, VK and Google Business. Substack works with one tap: Sosial reminds you and fills in the text, and you press Post. Comments are synced from Facebook, Instagram, Threads, X, Bluesky, Mastodon and YouTube, and DMs from Facebook, Instagram, X, Bluesky and Mastodon.
 
 ### Can Sosial reply to comments and DMs automatically?
 

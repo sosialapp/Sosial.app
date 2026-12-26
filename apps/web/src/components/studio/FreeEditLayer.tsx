@@ -664,7 +664,7 @@ function Tool({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
+      className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
         danger ? 'text-[#9F2F2D] hover:bg-[#FDEBEC]' : active ? 'bg-paper text-ink' : 'text-soft hover:bg-paper hover:text-ink'
       }`}
     >

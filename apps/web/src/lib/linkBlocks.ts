@@ -22,8 +22,26 @@ export const BLOCK_KINDS = ['link', 'product', 'embed', 'header', 'social', 'faq
 export type LinkBlockKind = (typeof BLOCK_KINDS)[number];
 
 export type FlipSide = 'text' | 'image';
-/** Banner (phase 4, slice 2): a coloured strip with words, or a picture with words over it. */
-export type BannerLook = 'text' | 'image';
+/** Banner (phase 4, slice 2): a coloured strip with words, a picture with words over it, or several pictures visitors swipe through (p350). */
+export type BannerLook = 'text' | 'image' | 'slides';
+/** One picture of a sliding banner, with words over it and a link of its own. */
+export interface BannerSlide {
+  media_id: string;
+  title?: string;
+  url?: string;
+}
+export const BANNER_SLIDES_MAX = 10;
+/** How long each slide shows when they change by themselves. */
+export const BANNER_SLIDE_MS = 5000;
+/** A sliding banner's slides ([] for every other block). */
+export function bannerSlides(b: Pick<LinkBlock, 'kind' | 'data'>): BannerSlide[] {
+  return b.kind === 'banner' && b.data?.look === 'slides' && Array.isArray(b.data.slides) ? b.data.slides : [];
+}
+/** What's wrong with a sliding banner's links as typed, or null (cleaning alone would drop a bad one without a word). */
+export function slidesProblem(d: LinkBlockData | undefined): string | null {
+  const bad = d?.look === 'slides' ? (d.slides ?? []).findIndex((x) => !!x?.url?.trim() && !normalizeUrl(x.url)) : -1;
+  return bad >= 0 ? `Slide ${bad + 1}: add a link that starts with https://, or leave it empty.` : null;
+}
 /** How many times a sliding banner's words repeat in one loop, so short words fill the strip without a gap. */
 export function slideRepeats(chars: number): number {
   return Math.min(8, Math.max(1, Math.ceil(60 / Math.max(1, chars))));
@@ -250,6 +268,9 @@ export interface LinkBlockData {
   pin?: 'top';
   /** banner, colour strip only: its words slide across in a loop. */
   slide?: true;
+  /** banner, slides only: its pictures, and whether they change by themselves. */
+  slides?: BannerSlide[];
+  auto?: true;
   /** video: its shape, and whether it plays itself as a silent loop (no controls). */
   aspect?: VideoAspect;
   loop?: true;
@@ -476,9 +497,23 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
     clicks: true,
     empty: () => ({ look: 'text' }),
     clean: (d) => {
-      const out: LinkBlockData = { look: d.look === 'image' ? 'image' : 'text' };
+      const out: LinkBlockData = { look: d.look === 'image' || d.look === 'slides' ? d.look : 'text' };
       const cta = str(d.cta, BANNER_CTA_MAX);
       if (cta) out.cta = cta;
+      if (out.look === 'slides') {
+        // A slide is its picture; words and a web link are optional.
+        out.slides = (Array.isArray(d.slides) ? d.slides : [])
+          .filter((x) => typeof x?.media_id === 'string' && UUID.test(x.media_id))
+          .slice(0, BANNER_SLIDES_MAX)
+          .map((x): BannerSlide => {
+            const title = str(x.title, 120);
+            const url = normalizeUrl(str(x.url, 2000));
+            return { media_id: x.media_id, ...(title ? { title } : {}), ...(url ? { url } : {}) };
+          });
+        if (d.auto === true) out.auto = true;
+        if (d.pin === 'top') out.pin = 'top';
+        return out;
+      }
       const ends = cleanEnds(d.ends);
       if (ends) out.ends = ends;
       if (d.pin === 'top') out.pin = 'top';
@@ -486,10 +521,13 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
       return out;
     },
     check: (d, data) =>
-      data.look === 'image' ? (d.media_id ? null : 'Pick the banner’s picture.') : d.title.trim() ? null : 'Give the banner some words.',
-    // A text banner keeps no picture.
-    finish: (row, _d, data) => (data.look === 'image' ? row : { ...row, media_id: null }),
-    summary: (b) => [b.data?.look === 'image' ? 'Picture' : b.data?.slide ? 'Sliding text' : 'Text', b.data?.ends ? 'countdown' : '', b.data?.pin === 'top' ? 'pinned to the top' : ''].filter(Boolean).join(' · '),
+      data.look === 'slides'
+        ? data.slides?.length ? null : 'Add at least one picture to slide.'
+        : data.look === 'image' ? (d.media_id ? null : 'Pick the banner’s picture.') : d.title.trim() ? null : 'Give the banner some words.',
+    // A text banner keeps no picture; slides hold their own pictures, words and links.
+    finish: (row, _d, data) =>
+      data.look === 'image' ? row : data.look === 'slides' ? { ...row, title: '', subtitle: '', url: null, media_id: null } : { ...row, media_id: null },
+    summary: (b) => [b.data?.look === 'slides' ? count(b.data.slides?.length ?? 0, 'slide', 'slides') : b.data?.look === 'image' ? 'Picture' : b.data?.slide ? 'Sliding text' : 'Text', b.data?.ends ? 'countdown' : '', b.data?.pin === 'top' ? 'pinned to the top' : ''].filter(Boolean).join(' · '),
   },
 
   video: {
@@ -636,14 +674,15 @@ export const BLOCKS: Record<LinkBlockKind, BlockDef> = {
 };
 
 /**
- * Where a click on a block goes: a dropdown's or a collection's item (by its
- * index), or the block's own link. Undefined when there's nowhere to go. The
+ * Where a click on a block goes: a dropdown's or a collection's item or a
+ * banner's slide (by its index), or the block's own link. Undefined when there's nowhere to go. The
  * click redirect (app/u/go) reads only live releases, so this is never an
  * open redirect.
  */
 export function clickTarget(b: Pick<LinkBlock, 'kind' | 'url' | 'data'>, item?: number): string | undefined {
   if (b.kind === 'dropdown') return item !== undefined && Number.isInteger(item) ? b.data?.links?.[item]?.url : undefined;
   if (b.kind === 'collection') return item !== undefined && Number.isInteger(item) ? b.data?.items?.[item]?.url : undefined;
+  if (b.kind === 'banner' && b.data?.look === 'slides') return item !== undefined && Number.isInteger(item) ? bannerSlides(b)[item]?.url : undefined;
   return b.url ?? undefined;
 }
 

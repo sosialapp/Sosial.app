@@ -32,6 +32,11 @@ describe('composeResultPush', () => {
     expect(p).toEqual({ title: 'Reconnect TikTok', body: 'The login expired.' });
   });
 
+  it('says when a one-tap post is ready', () => {
+    const p = composeResultPush('target_ready', [{ title: 'Time to post on Substack', body: 'Launch day' }]);
+    expect(p).toEqual({ title: 'Time to post on Substack', body: 'Launch day' });
+  });
+
   it('clips long text and says nothing when there is nothing', () => {
     const p = composeResultPush('target_sent', [{ title: 'T'.repeat(300), body: 'B'.repeat(400) }]);
     expect(p!.title.length).toBeLessThanOrEqual(100);

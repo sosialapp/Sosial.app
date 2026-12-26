@@ -156,7 +156,7 @@ function Stepper({
           aria-label={`Decrease ${label.toLowerCase()}`}
           onClick={() => onDelta(-1)}
           disabled={min === max}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-40"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-muted transition hover:border-ink/30 hover:text-ink disabled:opacity-40"
         >
           <Minus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -172,7 +172,7 @@ function Stepper({
           type="button"
           aria-label={`Increase ${label.toLowerCase()}`}
           onClick={() => onDelta(1)}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition hover:border-ink/30 hover:text-ink"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-muted transition hover:border-ink/30 hover:text-ink"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

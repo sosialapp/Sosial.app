@@ -3,16 +3,15 @@
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import {
-  PAID_PLANS_OPEN, PLANS, PLAN_ORDER, priceFor, priceLabel, formatUsd, monthlyEquivalent,
+  PAID_PLANS_OPEN, PLANS, PLAN_ORDER, priceLabel, formatUsd, monthlyEquivalent,
   annualSavingsPct, type BillingInterval, type PlanKey,
-  FREE_POSTS_POINT,
 } from '@/lib/billing/plans';
 import type { UsageSnapshot } from '@/lib/billing/usage';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { FreePostsMeter, useFreePlan } from '@/components/FreePlanLimits';
-import { channelsLine, creditsLine, perMonth } from '@/components/PricingPlans';
+import PlanCards from '@/components/PlanCards';
 
 interface EntitlementView {
   plan: PlanKey;
@@ -24,6 +23,8 @@ interface EntitlementView {
   active: boolean;
   provider: 'stripe' | 'google_play';
 }
+
+const FEATURED: PlanKey = PLAN_ORDER.find((k) => PLANS[k].featured) ?? 'solo';
 
 function fmtDate(iso: string | null): string {
   if (!iso) return '-';
@@ -43,16 +44,18 @@ function Note({ children }: { children: ReactNode }) {
  * respect the selected billing interval.
  *
  * Layout: one overview card (plan, price, billing actions and this month's
- * usage), then neutral plan cards. Colour is kept to the primary buttons and
- * status labels.
+ * usage), then the same plan cards as the pricing page (PlanCards).
  */
 export default function BillingPanel({
   entitlement,
+  failedPayment,
   usage,
   stripeReady,
   trialEligible,
 }: {
   entitlement: EntitlementView;
+  /** This workspace's failed Stripe payment, also after its plan dropped to Free. */
+  failedPayment: { plan: string; endsAt: string | null } | null;
   usage: UsageSnapshot;
   stripeReady: boolean;
   /** The owner has not used their one free trial yet (paid plans only). */
@@ -98,11 +101,12 @@ export default function BillingPanel({
     }
   };
 
-  const openPortal = async () => {
-    setBusy('portal');
+  /** Both open a Stripe page: the unpaid invoice, or the billing portal. */
+  const openStripe = async (page: 'portal' | 'pay') => {
+    setBusy(page);
     setErr(null);
     try {
-      const res = await fetch('/api/billing/portal', { method: 'POST' });
+      const res = await fetch(`/api/billing/${page}`, { method: 'POST' });
       const data = (await res.json()) as { url?: string; error?: string };
       if (!res.ok || !data.url) throw new Error(data.error ?? t('blErrPortal'));
       window.location.href = data.url;
@@ -112,6 +116,8 @@ export default function BillingPanel({
       setBusy(null);
     }
   };
+
+  const openPortal = () => openStripe('portal');
 
   const setCancel = async (cancel: boolean) => {
     setBusy(cancel ? 'cancel' : 'resume');
@@ -153,7 +159,11 @@ export default function BillingPanel({
         ? t('blBilledMonthly').replace(/^ · /, '')
         : t('blFreePlan');
 
-  const statusChip = trialing
+  const paymentFailed = paid && entitlement.status === 'past_due' && !playBilled;
+
+  const statusChip = paymentFailed
+    ? { text: t('blPayFailed'), cls: 'bg-[#FDECEC] text-[#9F2F2D] dark:bg-[#3a1d1d] dark:text-[#f2a8a8]' }
+    : trialing
     ? { text: t('blTrial'), cls: 'bg-[#E3F4EA] text-[#1F6B43] dark:bg-[#183326] dark:text-[#8FD9AE]' }
     : entitlement.cancelAtPeriodEnd
       ? { text: t('blCancelsEnd'), cls: 'bg-[#FDECEC] text-[#9F2F2D] dark:bg-[#3a1d1d] dark:text-[#f2a8a8]' }
@@ -187,6 +197,34 @@ export default function BillingPanel({
     },
   ];
 
+  const current: PlanKey | null = lifetime ? null : paid ? entitlement.plan : 'free';
+
+  /** Each card's button: what pressing it does to this workspace's plan. */
+  const planButton = (k: PlanKey) => {
+    const higher = !paid || PLAN_ORDER.indexOf(k) > PLAN_ORDER.indexOf(entitlement.plan);
+    if (lifetime || k === current) {
+      return <button type="button" disabled className="btn btn-ghost w-full">{t(lifetime ? 'blIncluded' : 'blActive')}</button>;
+    }
+    if (k === 'free') {
+      // Moving to Free is a cancellation: the paid plan runs to the period's end.
+      return (
+        <button type="button" onClick={() => setCancel(true)} disabled={busy !== null || entitlement.cancelAtPeriodEnd || playBilled} className="btn btn-ghost w-full">
+          {entitlement.cancelAtPeriodEnd ? t('blCancelsEnd') : busy === 'cancel' ? t('blCancelling') : t('blCancelEnd')}
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        disabled={busy !== null || !stripeReady || !PAID_PLANS_OPEN || playBilled}
+        onClick={() => select(k as Exclude<PlanKey, 'free'>)}
+        className={`btn w-full ${!higher ? 'btn-ghost' : PLANS[k].featured ? 'btn-primary' : 'btn-bolt'}`}
+      >
+        {busy === k ? t('blWorking') : higher && trialEligible && !paid ? t('blStartTrial') : higher ? fill(t('prChoose'), { plan: PLANS[k].label }) : t('blSwitch')}
+      </button>
+    );
+  };
+
   return (
     <div className="grid gap-4">
       {/* ---- overview: plan, price, billing actions and this month's usage ---- */}
@@ -213,7 +251,7 @@ export default function BillingPanel({
             <span className="text-muted">
               {t('blBilling')} <span className="font-semibold text-ink">{intervalText}</span>
             </span>
-            <span className="text-muted">
+            {paymentFailed ? null : <><span className="text-muted">
               {trialing ? t('blTrialEnds') : t('blNextDate')}{' '}
               <span className="font-semibold text-ink">{entitlement.cancelAtPeriodEnd ? '-' : fmtDate(entitlement.currentPeriodEnd)}</span>
             </span>
@@ -222,7 +260,7 @@ export default function BillingPanel({
               <span className="font-semibold text-ink">
                 {fmtDate(entitlement.currentPeriodStart)} → {fmtDate(entitlement.currentPeriodEnd)}
               </span>
-            </span>
+            </span></>}
             <div className="flex flex-wrap gap-2 sm:ml-auto">
               <button type="button" onClick={openPortal} disabled={busy !== null} className="btn btn-ghost btn-sm">
                 {busy === 'portal' ? t('blOpening') : t('blManageStripe')}
@@ -278,6 +316,24 @@ export default function BillingPanel({
         </div>
       </section>
 
+      {failedPayment ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E9B4B3] bg-[#FDECEC] px-4 py-3 text-sm text-[#9F2F2D] dark:border-[#5c2b2b] dark:bg-[#3a1d1d] dark:text-[#f2a8a8]">
+          <p className="m-0 min-w-0 flex-1 basis-64">
+            {fill(t(paymentFailed ? 'blPayFailedGrace' : 'blPayFailedEnded'), {
+              plan: PLANS[failedPayment.plan as PlanKey]?.label ?? '',
+              date: fmtDate(failedPayment.endsAt),
+            })}
+          </p>
+          <button type="button" onClick={() => openStripe('pay')} disabled={busy !== null} className="btn btn-primary btn-sm">
+            {busy === 'pay' ? t('blOpening') : t('blPayNow')}
+          </button>
+          {paid ? null : (
+            <button type="button" onClick={openPortal} disabled={busy !== null} className="btn btn-ghost btn-sm">
+              {t('blManageStripe')}
+            </button>
+          )}
+        </div>
+      ) : null}
       {trialing && !playBilled ? (
         <Note>
           {fill(t('blTrialNote'), { date: fmtDate(entitlement.currentPeriodEnd), plan: plan.label })}{' '}
@@ -324,98 +380,16 @@ export default function BillingPanel({
           )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {PLAN_ORDER.map((k, idx) => {
-            const p = PLANS[k];
-            const current = k === 'free' ? !paid : paid && entitlement.plan === k;
-            const prevLabel = idx > 0 ? PLANS[PLAN_ORDER[idx - 1]].label : null;
-            const higher = !paid || PLAN_ORDER.indexOf(k) > PLAN_ORDER.indexOf(entitlement.plan);
-            const highlight = !!p.featured && !current && !lifetime;
-            return (
-              <article
-                key={k}
-                className={`relative flex flex-col rounded-[24px] border bg-card p-5 ${
-                  current ? 'border-ink ring-1 ring-ink' : highlight ? 'border-[#E9C766] dark:border-[#7a6420]' : 'border-line'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-base font-bold text-ink">
-                    {p.label}
-                  </p>
-                  {current ? (
-                    <span className="rounded-full bg-ink px-2.5 py-0.5 text-[11px] font-bold text-paper">{t('blCurrentPlan')}</span>
-                  ) : highlight ? (
-                    <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-bold text-ink dark:bg-[#3a3214] dark:text-[#FFD966]">
-                      {t('prMostPopular')}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mt-1 min-h-[2.6em] text-xs leading-snug text-muted">{p.blurb}</p>
-
-                <p className="mt-4 font-display text-[30px] leading-none font-semibold tracking-tight text-ink">
-                  {k === 'free' ? t('prFree') : fill(t('prPerMo'), { price: formatUsd(perMonth(k, interval)) })}
-                </p>
-                <p className="mt-1.5 text-xs text-muted">
-                  {k === 'free'
-                    ? t('prFreeForever')
-                    : interval === 'annual'
-                      ? fill(t('prBilledYearly'), { price: formatUsd(priceFor(k, 'annual')) })
-                      : t('blBilledMonthly').replace(/^ · /, '')}
-                </p>
-
-                <div className="mt-5">
-                  {lifetime ? (
-                    <button type="button" disabled className="btn btn-ghost w-full">{t('blIncluded')}</button>
-                  ) : current ? (
-                    <button type="button" disabled className="btn btn-ghost w-full">{t('blActive')}</button>
-                  ) : k === 'free' ? (
-                    // Moving to Free is a cancellation: the paid plan runs to the period's end.
-                    <button
-                      type="button"
-                      onClick={() => setCancel(true)}
-                      disabled={busy !== null || entitlement.cancelAtPeriodEnd || playBilled}
-                      className="btn btn-ghost w-full"
-                    >
-                      {entitlement.cancelAtPeriodEnd ? t('blCancelsEnd') : busy === 'cancel' ? t('blCancelling') : t('blCancelEnd')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy !== null || !stripeReady || !PAID_PLANS_OPEN || playBilled}
-                      onClick={() => select(k as Exclude<PlanKey, 'free'>)}
-                      className={`btn w-full ${higher && p.featured ? 'btn-bolt' : higher ? 'btn-primary' : 'btn-ghost'}`}
-                    >
-                      {busy === k ? t('blWorking') : higher && trialEligible && !paid ? t('blStartTrial') : higher ? fill(t('prChoose'), { plan: p.label }) : t('blSwitch')}
-                    </button>
-                  )}
-                </div>
-
-                <div className="mt-5 grid gap-1.5 border-t border-line pt-5 text-sm font-semibold text-ink">
-                  <p className="m-0">{channelsLine(k, t)}</p>
-                  <p className="m-0">{creditsLine(k, t)}</p>
-                </div>
-
-                {prevLabel ? <p className="mt-4 mb-0 text-xs text-muted">{fill(t('prEverythingIn'), { plan: prevLabel })}</p> : null}
-                <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
-                  {p.points.filter((pt) => pt !== FREE_POSTS_POINT || entitlement.plan !== 'free' || newFree).map((pt) => (
-                    <li key={pt} className="flex gap-2 text-xs leading-relaxed text-soft">
-                      <svg
-                        viewBox="0 0 16 16"
-                        className="mt-[3px] h-3.5 w-3.5 flex-none text-[#2f8f5b] dark:text-[#8FD9AE]"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        aria-hidden="true"
-                      >
-                        <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                      <span>{pt}</span>
-                    </li>
-                  ))}
-                </ul>
-              </article>
-            );
-          })}
+        <div className="mt-5 lg:mt-7">
+          <PlanCards
+            interval={interval}
+            current={current}
+            currentLabel={t('blCurrentPlan')}
+            // Phones open on the next step up, or on what they already have.
+            start={lifetime ? 'business' : paid ? entitlement.plan : FEATURED}
+            hideFreePosts={entitlement.plan === 'free' && !newFree}
+            action={planButton}
+          />
         </div>
       </section>
 

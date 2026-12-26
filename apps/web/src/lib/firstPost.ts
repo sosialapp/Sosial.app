@@ -7,9 +7,10 @@ import type { AiVariant } from './ai';
  * beyond text and, at most, one photo or video. TikTok's own choices (audience,
  * brand disclosure) are on the page too, and YouTube takes its title from the
  * first line, as Create does. The rest open in Create with the post filled in:
- * Pinterest (a board), Google Business, and article channels (a title).
+ * Pinterest (a board), Google Business, Substack (the person posts it), and
+ * article channels (a title).
  */
-const CREATE_ONLY = new Set(['gmb']);
+const CREATE_ONLY = new Set(['gmb', 'substack']);
 
 export type FirstPostRoute = 'quick' | 'create';
 

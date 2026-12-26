@@ -163,13 +163,13 @@ export default function NewMessageDialog({
         ) : null}
         {err ? <p className={`${errorBox} mt-3`}>{err}</p> : null}
         <div className="mt-4 flex items-center justify-end gap-2">
-          <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
             {usable.length ? 'Cancel' : 'Close'}
           </button>
           {usable.length ? (
             <button
               type="button"
-              className="btn-primary inline-flex items-center gap-1.5"
+              className="btn btn-bolt"
               disabled={busy || !channel || !to.trim() || !text.trim()}
               onClick={() => void send()}
             >
@@ -180,6 +180,6 @@ export default function NewMessageDialog({
         </div>
       </div>
     </div>,
-    document.body,
+    document.querySelector('[data-theme-root]') ?? document.body,
   );
 }

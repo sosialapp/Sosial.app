@@ -57,6 +57,8 @@ export interface AutoReplyRule {
   reply_variants?: string[] | null;
   /** p263: up to 4 extra DM responses; one of dm_text + these is picked. */
   dm_variants?: string[] | null;
+  /** p347: answer comments on these posts only (network post ids; empty or missing: every post). */
+  only_posts?: string[] | null;
   escalate_keywords: string[];
   priority: number;
 }
@@ -360,10 +362,7 @@ async function loadRules(workspaceId: string, scope: 'comments' | 'messages'): P
   const rows = await rest<AutoReplyRule[]>(
     `/rest/v1/auto_reply_rules?workspace_id=eq.${q(workspaceId)}` +
       `&scope=in.(${scope},both)&enabled=eq.true` +
-      `&select=id,workspace_id,name,enabled,dry_run,scope,channel_id,match_mode,keywords,keyword_mode,` +
-      `reply_text,delay_seconds,max_age_minutes,daily_cap,per_post_cap,cooldown_minutes,` +
-      `first_reply_only,comment_action,dm_text,dm_delay_seconds,dm_variants,reply_variants,escalate_keywords,priority` +
-      `&order=priority.desc,created_at.asc`,
+      `&select=*&order=priority.desc,created_at.asc`,
   );
   return Array.isArray(rows) ? rows : [];
 }
@@ -643,18 +642,47 @@ export async function loadTarget(kind: TargetKind, id: string): Promise<TargetCo
   };
 }
 
+/**
+ * The ids one post goes by. A post Sosial sent can be stored under the id the
+ * network gave when it was published, while the post list (where people pick
+ * posts for a rule) shows another one, as Facebook does for photos and reels.
+ */
+async function postIdsOf(target: TargetContext): Promise<string[]> {
+  const id = target.externalPostId;
+  if (!id) return [];
+  const sent = await rest<{ id: string }[]>(
+    `/rest/v1/post_targets?channel_id=eq.${q(target.channelId)}&remote_id=eq.${q(id)}&select=id&limit=1`,
+  );
+  if (!sent?.[0]) return [id];
+  const listed = await rest<{ external_id: string }[]>(
+    `/rest/v1/channel_posts?channel_id=eq.${q(target.channelId)}&post_target_id=eq.${q(sent[0].id)}&select=external_id`,
+  );
+  return [id, ...(listed ?? []).map((r) => String(r.external_id))];
+}
+
 interface RulePick {
   rule: AutoReplyRule;
   escalated: boolean;
 }
 
-/** First matching rule wins; escalation keywords always win over a match. */
+const onChosenPosts = (r: AutoReplyRule) => (r.only_posts?.length ? 1 : 0);
+
+/**
+ * First matching rule wins; escalation keywords always win over a match.
+ * postIds: every id the commented post is known by (null for a message, which
+ * chosen posts do not limit). At the same priority a rule for chosen posts
+ * goes before a rule for every post.
+ */
 export function pickRule(
   rules: AutoReplyRule[],
   body: string,
   channelId: string,
+  postIds: string[] | null = null,
 ): RulePick | null {
-  const candidates = rules.filter((r) => !r.channel_id || r.channel_id === channelId);
+  const candidates = rules
+    .filter((r) => !r.channel_id || r.channel_id === channelId)
+    .filter((r) => !postIds || !r.only_posts?.length || r.only_posts.some((id) => postIds.includes(id)))
+    .sort((a, b) => b.priority - a.priority || onChosenPosts(b) - onChosenPosts(a));
   for (const rule of candidates) {
     if (matchesKeywords(body, rule.escalate_keywords, 'word', 'any')) {
       return { rule, escalated: true };
@@ -861,7 +889,9 @@ export async function handleAutoReply(job: Job): Promise<void> {
     return;
   }
 
-  const pick = pickRule(rules, target.body, target.channelId);
+  const postIds =
+    kind !== 'comment' ? null : rules.some(onChosenPosts) ? await postIdsOf(target) : [];
+  const pick = pickRule(rules, target.body, target.channelId, postIds);
   // Rules go first and stay predictable; only an unmatched message reaches
   // the AI. An escalation keyword match is left for a human, never the AI.
   if (!pick) {

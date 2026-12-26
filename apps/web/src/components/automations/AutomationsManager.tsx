@@ -9,6 +9,7 @@
  * will do (subject to age/caps/cooldowns at delivery time).
  */
 
+import { Switch } from '@/components/ui/switch';
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -922,11 +923,11 @@ export default function AutomationsManager({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right align-top" onClick={(e) => e.stopPropagation()}>
-                        <Switch
+                        <Switch phone="small"
                           on={rule.enabled}
                           disabled={!canEdit || busy}
                           label={fill(t(rule.enabled ? 'disableRule' : 'enableRule'), { name: rule.name })}
-                          onToggle={() => toggle(rule, 'enabled')}
+                          onChange={() => toggle(rule, 'enabled')}
                         />
                       </td>
                     </tr>
@@ -1145,7 +1146,7 @@ function ResponseEditor({
                 disabled={disabled}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => insert(v)}
-                className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] text-soft transition hover:bg-line disabled:opacity-50"
+                className="rounded-full bg-surface px-1.5 py-0.5 font-mono text-[11px] text-soft transition hover:bg-line disabled:opacity-50"
               >
                 {v}
               </button>
@@ -1200,32 +1201,6 @@ function ChannelChip({
   );
 }
 
-function Switch({
-  on,
-  disabled,
-  label,
-  onToggle,
-}: {
-  on: boolean;
-  disabled?: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onToggle}
-      className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-accent' : 'bg-line'}`}
-    >
-      <span className={`absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-[2px]'}`} />
-    </button>
-  );
-}
-
 function ToggleRow({
   label,
   on,
@@ -1242,7 +1217,7 @@ function ToggleRow({
   return (
     <div className={`flex items-center gap-3 ${block ? 'justify-between px-4 py-3' : ''}`}>
       <span className={block ? 'text-sm' : 'text-xs font-semibold'}>{label}</span>
-      <Switch on={on} disabled={disabled} label={label} onToggle={onToggle} />
+      <Switch phone="small" on={on} disabled={disabled} label={label} onChange={onToggle} />
     </div>
   );
 }

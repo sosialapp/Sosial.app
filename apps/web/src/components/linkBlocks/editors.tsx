@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, Film, FlipHorizontal, GripVertical, HelpCircle, ImagePlus, LayoutGrid, Link2, Megaphone, Music, Plus, ShoppingBag, Trash2, Type, Users } from '@/components/icons';
 import { ClipboardList, MapPin, Timer } from 'lucide-react';
-import { BANNER_CTA_MAX, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
+import { BANNER_CTA_MAX, BANNER_SLIDES_MAX, type BannerLook, type BannerSlide, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
 import { cleanFormGate, formStatus, gateProblem, responsesCount, FORM_LIMIT_MAX, FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
 import { embedFor, isShortSoundcloud, type LinkBlock } from '@/lib/linkPage';
 import { Checkbox } from '@/components/linkEditor/controls';
@@ -30,6 +30,8 @@ export interface BlockEditorProps {
   onPhoto2: () => void;
   /** Pick the photo of the product at this index (collection). */
   onItemPhoto: (i: number) => void;
+  /** Pick the picture of the banner slide at this index (one past the last adds a slide). */
+  onSlidePhoto?: (i: number) => void;
   /** Pick the picture or clip of the form question at this index. */
   onQuestionMedia?: (i: number) => void;
   /** Enter in a one-line field saves. */
@@ -107,7 +109,7 @@ function BasicFields({ edit, set, images, onPhoto, onSave }: BlockEditorProps) {
                       role="radio"
                       aria-checked={!edit.data?.icon}
                       onClick={() => set({ data: { ...edit.data, icon: undefined } })}
-                      className={`col-span-2 grid h-8 place-items-center rounded-lg text-[11px] font-semibold transition ${!edit.data?.icon ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
+                      className={`col-span-2 grid h-8 place-items-center rounded-full text-[11px] font-semibold transition ${!edit.data?.icon ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
                     >
                       Auto
                     </button>
@@ -118,7 +120,7 @@ function BasicFields({ edit, set, images, onPhoto, onSave }: BlockEditorProps) {
                       aria-label="Custom icon picture"
                       title="Custom icon picture"
                       onClick={onPhoto}
-                      className={`col-span-2 grid h-8 place-items-center overflow-hidden rounded-lg text-[11px] font-semibold transition ${edit.data?.icon === 'custom' ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
+                      className={`col-span-2 grid h-8 place-items-center overflow-hidden rounded-full text-[11px] font-semibold transition ${edit.data?.icon === 'custom' ? 'bg-card text-ink ring-2 ring-accent' : 'text-soft hover:bg-card hover:text-ink'}`}
                     >
                       {edit.data?.icon === 'custom' && edit.data?.icon_media_id && images[edit.data.icon_media_id] ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -146,7 +148,7 @@ function BasicFields({ edit, set, images, onPhoto, onSave }: BlockEditorProps) {
                 </div>
                 <div className="space-y-1.5">
                   <p className="text-xs font-semibold text-ink">Logo colour</p>
-                  <div role="radiogroup" aria-label="Logo colour" className="grid grid-cols-4 gap-1.5 rounded-xl bg-surface p-1">
+                  <div role="radiogroup" aria-label="Logo colour" className="grid grid-cols-4 gap-1.5 rounded-full bg-surface p-1">
                     {([
                       ['page', 'Page'],
                       ['black', 'Black'],
@@ -161,7 +163,7 @@ function BasicFields({ edit, set, images, onPhoto, onSave }: BlockEditorProps) {
                           role="radio"
                           aria-checked={on}
                           onClick={() => set({ style: { ...edit.style, brand: tone === 'page' ? undefined : tone } })}
-                          className={`h-8 rounded-lg text-xs font-semibold transition ${on ? 'bg-ink text-card shadow-sm' : 'text-soft hover:bg-card hover:text-ink'}`}
+                          className={`h-8 rounded-full text-xs font-semibold transition ${on ? 'bg-ink text-card shadow-sm' : 'text-soft hover:bg-card hover:text-ink'}`}
                         >
                           {label}
                         </button>
@@ -395,7 +397,7 @@ const AREA = 'w-full resize-y rounded-xl bg-surface px-3 py-2.5 text-sm text-ink
 /** A list row's remove button (FAQ questions, dropdown links). */
 function RemoveItem({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-faint hover:bg-surface hover:text-ink">
+    <button type="button" onClick={onClick} aria-label={label} title={label} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink">
       <Trash2 className="h-4 w-4" aria-hidden="true" />
     </button>
   );
@@ -590,28 +592,108 @@ function localInput(iso?: string): string {
   return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}:${two(t.getMinutes())}`;
 }
 
-/** Banner: a coloured strip or a picture, its words, an optional link and button, a countdown, sliding and pinning. */
-function BannerFields({ edit, set, images, onPhoto }: BlockEditorProps) {
+/** A sliding banner's slides: each a picture with its words and link, dragged into order by its grip. */
+function SlidesFields({ edit, set, images, onSlidePhoto }: Pick<BlockEditorProps, 'edit' | 'set' | 'images' | 'onSlidePhoto'>) {
   const d = edit.data ?? {};
-  const look = d.look === 'image' ? 'image' : 'text';
+  const slides = d.slides ?? [];
+  const put = (patch: Partial<NonNullable<LinkBlock['data']>>) => set({ data: { ...d, ...patch } });
+  const change = (i: number, patch: Partial<BannerSlide>) => put({ slides: slides.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const drag = useRowDrag(slides.length, (from, to) => {
+    const next = slides.slice();
+    next.splice(to, 0, ...next.splice(from, 1));
+    put({ slides: next });
+  });
+  return (
+    <>
+      {slides.length ? (
+        <ol className="space-y-3">
+          {slides.map((sl, i) => {
+            const pic = images[sl.media_id];
+            return (
+              <li key={i} ref={(el) => { drag.rows.current[i] = el; }} className={`relative flex gap-2 rounded-2xl bg-card p-2 ring-1 ring-line ${drag.dragging === i ? 'shadow-lg' : ''}`}>
+                <button type="button" {...drag.grip(i)} aria-label={`Move slide ${i + 1}: drag, or use the arrow keys`} className="grid w-6 shrink-0 cursor-grab touch-none place-items-center rounded-full text-faint hover:text-ink">
+                  <GripVertical className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button type="button" onClick={() => onSlidePhoto?.(i)} className="grid h-20 w-24 shrink-0 place-items-center overflow-hidden rounded-xl bg-surface text-faint hover:text-ink" aria-label={`Change slide ${i + 1}’s picture`}>
+                  {pic ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={pic} alt="" draggable={false} className="h-full w-full object-cover" />
+                  ) : (
+                    <ImagePlus className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </button>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <input value={sl.title ?? ''} onChange={(e) => change(i, { title: e.target.value.slice(0, 120) || undefined })} placeholder="Words (optional)" aria-label={`Slide ${i + 1} words`} className={FIELD} />
+                  <input value={sl.url ?? ''} onChange={(e) => change(i, { url: e.target.value.slice(0, 2000) || undefined })} placeholder="Link (optional): https://" inputMode="url" aria-label={`Slide ${i + 1} link`} className={FIELD} />
+                </div>
+                <RemoveItem label={`Remove slide ${i + 1}`} onClick={() => put({ slides: slides.filter((_, j) => j !== i) })} />
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      {slides.length < BANNER_SLIDES_MAX ? (
+        <button
+          type="button"
+          onClick={() => onSlidePhoto?.(slides.length)}
+          className={slides.length ? 'btn btn-ghost btn-sm' : 'grid aspect-[2/1] w-full place-items-center rounded-2xl bg-surface text-faint hover:text-ink'}
+        >
+          {slides.length ? (
+            <><Plus className="h-4 w-4" aria-hidden="true" />Add a slide</>
+          ) : (
+            <span className="flex flex-col items-center gap-1 text-xs font-semibold"><ImagePlus className="h-6 w-6" aria-hidden="true" />Pick the first picture (wide works best)</span>
+          )}
+        </button>
+      ) : null}
+      {slides.some((x) => x.url?.trim()) ? (
+        <input
+          id="lp-edit-cta"
+          value={d.cta ?? ''}
+          onChange={(e) => put({ cta: e.target.value.slice(0, BANNER_CTA_MAX) || undefined })}
+          placeholder="Button words on slides with a link (optional)"
+          aria-label="Button words"
+          className={FIELD}
+        />
+      ) : null}
+      <Checkbox checked={!!d.auto} onChange={(on) => put({ auto: on ? true : undefined })} label="Change slides automatically" />
+      <Checkbox checked={d.pin === 'top'} onChange={(on) => put({ pin: on ? 'top' : undefined })} label="Pin above your name" />
+      <p className="px-1 text-xs text-faint">Visitors swipe through up to {BANNER_SLIDES_MAX} pictures.</p>
+    </>
+  );
+}
+
+const BANNER_LOOK_LABEL: Record<BannerLook, string> = { text: 'Colour strip', image: 'Picture', slides: 'Slides' };
+
+/** Banner: a coloured strip, a picture or slides, its words, an optional link and button, a countdown, sliding and pinning. */
+function BannerFields({ edit, set, images, onPhoto, onSlidePhoto }: BlockEditorProps) {
+  const d = edit.data ?? {};
+  const look: BannerLook = d.look === 'image' || d.look === 'slides' ? d.look : 'text';
+  const setLook = (k: BannerLook) => {
+    // Turning a picture into slides keeps it as the first one.
+    if (k === 'slides' && !d.slides?.length) {
+      const first = look === 'image' && edit.media_id ? [{ media_id: edit.media_id, ...(edit.title ? { title: edit.title } : {}), ...(edit.url ? { url: edit.url } : {}) }] : [];
+      put({ look: k, slides: first, auto: true });
+    } else put({ look: k });
+  };
   const put = (patch: Partial<NonNullable<LinkBlock['data']>>) => set({ data: { ...d, ...patch } });
   const pic = edit.media_id ? images[edit.media_id] : undefined;
   return (
     <div className="space-y-3">
       <span className="inline-flex rounded-full bg-surface p-0.5 text-xs font-semibold" role="radiogroup" aria-label="Banner look">
-        {(['text', 'image'] as const).map((k) => (
+        {(['text', 'image', 'slides'] as const).map((k) => (
           <button
             key={k}
             type="button"
             role="radio"
             aria-checked={look === k}
-            onClick={() => put({ look: k })}
+            onClick={() => setLook(k)}
             className={`rounded-full px-3 py-1 transition ${look === k ? 'bg-card text-ink shadow-sm' : 'text-soft hover:text-ink'}`}
           >
-            {k === 'image' ? 'Picture' : 'Colour strip'}
+            {BANNER_LOOK_LABEL[k]}
           </button>
         ))}
       </span>
+      {look === 'slides' ? <SlidesFields edit={edit} set={set} images={images} onSlidePhoto={onSlidePhoto} /> : (<>
       {look === 'image' ? (
         <button type="button" onClick={onPhoto} className="grid aspect-[2/1] w-full place-items-center overflow-hidden rounded-2xl bg-surface text-faint hover:text-ink" aria-label="Banner picture">
           {pic ? (
@@ -679,6 +761,7 @@ function BannerFields({ edit, set, images, onPhoto }: BlockEditorProps) {
       ) : null}
       <Checkbox checked={d.pin === 'top'} onChange={(on) => put({ pin: on ? 'top' : undefined })} label="Pin above your name" />
       {d.cta && !edit.url ? <p className="px-1 text-xs text-faint">Add a link to show the button.</p> : null}
+      </>)}
     </div>
   );
 }
@@ -761,7 +844,7 @@ function VideoFields({ edit, set, images, onPhoto }: BlockEditorProps) {
               role="radio"
               aria-checked={aspect.value === a.value}
               onClick={() => put({ aspect: a.value })}
-              className={`rounded-xl px-2 py-2 text-xs font-semibold transition ${aspect.value === a.value ? 'bg-ink text-card' : 'bg-surface text-soft hover:text-ink'}`}
+              className={`rounded-full px-2 py-2 text-xs font-semibold transition ${aspect.value === a.value ? 'bg-ink text-card' : 'bg-surface text-soft hover:text-ink'}`}
             >
               {a.label}
               <span className="block text-[10px] font-normal opacity-70">{a.value}</span>
@@ -867,8 +950,8 @@ function CollectionFields({ edit, set, images, onItemPhoto }: BlockEditorProps) 
                 <Checkbox checked={!!it.sold} onChange={(on) => change(i, { sold: on ? true : undefined })} label="Sold out" />
               </div>
               <div className="flex shrink-0 flex-col">
-                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move item ${i + 1} up`} className="grid h-9 w-9 place-items-center rounded-lg text-faint hover:bg-surface hover:text-ink disabled:opacity-30">↑</button>
-                <button type="button" onClick={() => move(i, 1)} disabled={i === items.length - 1} aria-label={`Move item ${i + 1} down`} className="grid h-9 w-9 place-items-center rounded-lg text-faint hover:bg-surface hover:text-ink disabled:opacity-30">↓</button>
+                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move item ${i + 1} up`} className="grid h-9 w-9 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink disabled:opacity-30">↑</button>
+                <button type="button" onClick={() => move(i, 1)} disabled={i === items.length - 1} aria-label={`Move item ${i + 1} down`} className="grid h-9 w-9 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink disabled:opacity-30">↓</button>
                 {items.length > 1 ? <RemoveItem label={`Remove item ${i + 1}`} onClick={() => putItems(items.filter((_, j) => j !== i))} /> : null}
               </div>
             </li>
@@ -1362,16 +1445,16 @@ function MapFields({ edit, set }: BlockEditorProps) {
         <input type="range" min={3} max={20} value={zoom} onChange={(e) => put({ zoom: Number(e.target.value) })} className="w-full accent-accent" aria-label="Zoom" />
       </label>
       <div className="grid grid-cols-2 gap-2">
-        <div role="radiogroup" aria-label="Map view" className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+        <div role="radiogroup" aria-label="Map view" className="grid grid-cols-2 gap-1 rounded-full bg-surface p-1">
           {([[false, 'Map'], [true, 'Satellite']] as const).map(([sat, label]) => (
-            <button key={label} type="button" role="radio" aria-checked={!!d.sat === sat} onClick={() => put({ sat: sat ? true : undefined })} className={`h-8 rounded-lg text-xs font-semibold transition ${!!d.sat === sat ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
+            <button key={label} type="button" role="radio" aria-checked={!!d.sat === sat} onClick={() => put({ sat: sat ? true : undefined })} className={`h-8 rounded-full text-xs font-semibold transition ${!!d.sat === sat ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
               {label}
             </button>
           ))}
         </div>
-        <div role="radiogroup" aria-label="Map shape" className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
+        <div role="radiogroup" aria-label="Map shape" className="grid grid-cols-3 gap-1 rounded-full bg-surface p-1">
           {MAP_ASPECTS.map((a) => (
-            <button key={a.value} type="button" role="radio" aria-checked={shape.value === a.value} onClick={() => put({ shape: a.value })} className={`h-8 rounded-lg text-xs font-semibold transition ${shape.value === a.value ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
+            <button key={a.value} type="button" role="radio" aria-checked={shape.value === a.value} onClick={() => put({ shape: a.value })} className={`h-8 rounded-full text-xs font-semibold transition ${shape.value === a.value ? 'bg-ink text-card shadow-sm' : 'text-soft hover:text-ink'}`}>
               {a.label}
             </button>
           ))}

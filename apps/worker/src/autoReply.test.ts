@@ -196,6 +196,33 @@ describe('pickRule', () => {
   });
 });
 
+describe('pickRule on chosen posts (p347)', () => {
+  const all = rule({ id: 'all' });
+  const chosen = rule({ id: 'chosen', only_posts: ['post-1'] });
+
+  it('answers only on the chosen post, and before a rule for every post', () => {
+    expect(pickRule([all, chosen], 'price', 'ch-1', ['post-1'])?.rule.id).toBe('chosen');
+    expect(pickRule([all, chosen], 'price', 'ch-1', ['post-2'])?.rule.id).toBe('all');
+    expect(pickRule([chosen], 'price', 'ch-1', ['post-2'])).toBeNull();
+    expect(pickRule([chosen], 'price', 'ch-1', [])).toBeNull();
+  });
+
+  it('knows a post by any of its ids', () => {
+    expect(pickRule([chosen], 'price', 'ch-1', ['page_99', 'post-1'])?.rule.id).toBe('chosen');
+  });
+
+  it('keeps priority first and never limits messages', () => {
+    const high = rule({ id: 'high', priority: 5 });
+    expect(pickRule([high, chosen], 'price', 'ch-1', ['post-1'])?.rule.id).toBe('high');
+    expect(pickRule([chosen], 'price', 'ch-1', null)?.rule.id).toBe('chosen');
+  });
+
+  it('does not let another post\'s hand-over words stop a reply', () => {
+    const other = rule({ id: 'other', only_posts: ['post-9'], escalate_keywords: ['price'] });
+    expect(pickRule([all, other], 'price', 'ch-1', ['post-1'])).toEqual({ rule: all, escalated: false });
+  });
+});
+
 describe('guardrails: loop guard and hourly cap', () => {
   it('spots our own reply quoted back by another bot', async () => {
     const { looksLikeOurReply, templateCore } = await import('./autoReply.js');

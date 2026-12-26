@@ -5,7 +5,7 @@
  *
  * Basis: billed MONTHLY (month to month), one user, the cheapest published
  * plan that holds N channels, with add-ons only where their monthly price is
- * published. The steps are Sosial's own plan sizes (Solo 6, Team 25,
+ * published. The steps are Sosial's own plan sizes (Solo 10, Team 25,
  * Business 100). A tool without a published monthly price for a step is not
  * charted there; `note` says why, under the chart.
  *
@@ -22,7 +22,7 @@ import { PLANS } from '@/lib/billing/plans';
 
 export const CHECKED = '2026-11-24';
 /** Sosial's plan sizes: Solo, Team, Business. */
-export const CHANNEL_STEPS = [6, 25, 100] as const;
+export const CHANNEL_STEPS = [10, 25, 100] as const;
 export type ChannelStep = (typeof CHANNEL_STEPS)[number];
 
 /** includes: channels the plan holds (null = unlimited). */
@@ -65,7 +65,7 @@ export const TOOLS: Tool[] = [
     id: 'sosial',
     name: 'Sosial',
     quote: {
-      6: { price: monthly('solo'), plan: 'Solo · 6 channels', includes: PLANS.solo.limits.channels },
+      10: { price: monthly('solo'), plan: 'Solo · 10 channels', includes: PLANS.solo.limits.channels },
       25: { price: monthly('team'), plan: 'Team · 25 channels', includes: PLANS.team.limits.channels },
       100: { price: monthly('business'), plan: 'Business · 100 channels', includes: PLANS.business.limits.channels },
     },
@@ -75,7 +75,7 @@ export const TOOLS: Tool[] = [
     name: 'Buffer',
     logo: LOGO.buffer,
     quote: {
-      6: { price: bufferMonthly(6), plan: 'Essentials · per channel', includes: 6 },
+      10: { price: bufferMonthly(10), plan: 'Essentials · per channel', includes: 10 },
       25: { price: bufferMonthly(25), plan: 'Essentials · per channel', includes: 25 },
       100: { price: bufferMonthly(100), plan: 'Essentials · per channel', includes: 100 },
     },
@@ -85,7 +85,7 @@ export const TOOLS: Tool[] = [
     name: 'Later',
     note: 'Later does not publish a monthly price for extra social sets, so it is not charted at 100.',
     quote: {
-      6: { price: 25, plan: 'Starter · 8 profiles', includes: 8 },
+      10: { price: 50, plan: 'Growth · 16 profiles', includes: 16 },
       25: { price: 110, plan: 'Scale · 48 profiles', includes: 48 },
       100: null,
     },
@@ -95,7 +95,7 @@ export const TOOLS: Tool[] = [
     name: 'Postiz',
     logo: LOGO.postiz,
     quote: {
-      6: { price: 39, plan: 'Team · 10 accounts', includes: 10 },
+      10: { price: 39, plan: 'Team · 10 accounts', includes: 10 },
       25: { price: 49, plan: 'Pro · 30 channels', includes: 30 },
       100: { price: 99, plan: 'Ultimate · 100 channels', includes: 100 },
     },
@@ -105,7 +105,7 @@ export const TOOLS: Tool[] = [
     name: 'Hootsuite',
     logo: LOGO.hootsuite,
     quote: {
-      6: { price: 149, plan: 'Standard · 10 accounts', includes: 10 },
+      10: { price: 149, plan: 'Standard · 10 accounts', includes: 10 },
       25: { price: 299, plan: 'Professional · unlimited', includes: null },
       100: { price: 299, plan: 'Professional · unlimited', includes: null },
     },
@@ -114,7 +114,7 @@ export const TOOLS: Tool[] = [
     id: 'sprout',
     name: 'Sprout Social',
     note: 'Sprout Social publishes a monthly price only for its 5-profile plan, so it is not charted.',
-    quote: { 6: null, 25: null, 100: null },
+    quote: { 10: null, 25: null, 100: null },
   },
 ];
 

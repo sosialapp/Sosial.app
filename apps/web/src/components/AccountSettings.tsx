@@ -6,6 +6,7 @@
  * report inbox, changelog, legal. Writes go to the real backend (profiles,
  * workspaces, auth, reports), so the phone picks them up on next sync.
  */
+import { Switch } from '@/components/ui/switch';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { PRIVACY_URL, TERMS_URL } from '@/lib/instance';
@@ -49,6 +50,7 @@ import { LOCALE_COOKIE, LOCALE_COOKIE_ATTRS, LOCALE_META } from '@/lib/i18n/loca
 import { useSignedUrl } from '@/lib/useSignedUrl';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import PasswordInput from '@/components/PasswordInput';
+import HoldButton from '@/components/HoldButton';
 
 type View = 'main' | 'notif' | 'email' | 'password' | 'report' | 'changelog' | 'legal' | 'delete' | 'ticket';
 type ReportKind = 'bug' | 'idea' | 'billing' | 'other' | 'safety';
@@ -93,23 +95,6 @@ const CHANGELOG = [
     ],
   },
 ];
-
-function Switch({ on, onToggle, label }: { on: boolean; onToggle: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onToggle}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'}`}
-    >
-      <span
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? 'left-[1.375rem]' : 'left-0.5'}`}
-      />
-    </button>
-  );
-}
 
 /** A labelled group of rows: small heading, then one card with hairlines. */
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
@@ -258,7 +243,6 @@ export default function AccountSettings({
   const [tkBusy, setTkBusy] = useState(false);
   const [cloudInfo, setCloudInfo] = useState(false);
   const [delArmed, setDelArmed] = useState(false);
-  const [delWord, setDelWord] = useState('');
   const [delBusy, setDelBusy] = useState(false);
   const [avatarPath, setAvatarPath] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -467,10 +451,6 @@ export default function AccountSettings({
   }
 
   async function deleteMyData() {
-    if (delWord.trim().toLowerCase() !== 'confirm') {
-      setErr(t('asErrConfirmWord'));
-      return;
-    }
     setDelBusy(true);
     setErr(null);
     setNote(null);
@@ -683,16 +663,16 @@ export default function AccountSettings({
   }
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pt-6 sm:px-6">
+    <div className="mx-auto w-full max-w-2xl px-4 pt-6 sm:px-6 lg:mx-0 lg:px-0 lg:pt-8">
       <button
         type="button"
         onClick={() => (view === 'main' ? router.push('/dashboard') : setView('main'))}
         aria-label={view === 'main' ? t('asBackDash') : t('asBackAccount')}
-        className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-card text-ink transition hover:bg-paper"
+        className={`flex h-9 w-9 items-center justify-center rounded-full border border-line bg-card text-ink transition hover:bg-paper ${view === 'main' ? 'lg:hidden' : 'lg:mb-4'}`}
       >
         <ChevronLeft className="h-5 w-5" aria-hidden="true" />
       </button>
-      <h1 className="mt-4 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{title}</h1>
+      <h1 className="page-title mt-4 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{title}</h1>
 
       {note ? (
         <p className="mt-3 flex items-center gap-2 rounded-xl bg-[#EDF3EC] px-3.5 py-2.5 text-xs font-bold text-[#346538] dark:bg-[#1c2b21] dark:text-[#8fd0a0]">
@@ -917,7 +897,7 @@ export default function AccountSettings({
               icon={<Trash2 aria-hidden="true" />}
               label={t('asDeleteCard')}
               sub={t('asDeleteCardSub')}
-              onClick={() => { setDelArmed(false); setDelWord(''); setErr(null); setNote(null); setView('delete'); }}
+              onClick={() => { setDelArmed(false); setErr(null); setNote(null); setView('delete'); }}
             />
           </Section>
           <div className="h-10" />
@@ -937,7 +917,7 @@ export default function AccountSettings({
                 <span className="block text-sm font-bold">{r.label}</span>
                 <span className="block text-xs text-muted">{r.sub}</span>
               </span>
-              <Switch on={notif[r.key]} onToggle={() => void flipNotif(r.key)} label={r.label} />
+              <Switch on={notif[r.key]} onChange={() => void flipNotif(r.key)} label={r.label} />
             </div>
           ))}
           <p className="px-5 py-3 text-xs leading-relaxed text-muted">
@@ -1184,27 +1164,15 @@ export default function AccountSettings({
               {t('asDelUnderstand')}
             </Button>
           ) : (
-            <>
-              <p className="mt-4 text-xs font-bold text-soft">
-                {t('asDelType')}
-              </p>
-              <input
-                value={delWord}
-                onChange={(e) => setDelWord(e.target.value)}
-                placeholder="confirm"
-                autoComplete="off"
-                aria-label={t('asDelTypeAria')}
-                className="field mt-2 !text-xs"
-              />
-              <Button
-                className="mt-3 w-full bg-red-600 text-white hover:bg-red-700"
-                disabled={delBusy || delWord.trim().toLowerCase() !== 'confirm'}
-                onClick={() => void deleteMyData()}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                {delBusy ? t('asDeleting') : t('asDelForever')}
-              </Button>
-            </>
+            <HoldButton
+              label={t('asDelHold')}
+              holding={t('asDelHolding')}
+              busyLabel={t('asDeleting')}
+              ask={t('asDeleteBanner')}
+              busy={delBusy}
+              onDone={() => void deleteMyData()}
+              className="mt-4 w-full"
+            />
           )}
         </Card>
       ) : null}

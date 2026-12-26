@@ -19,7 +19,7 @@ import { Card } from '@/components/ui/card';
 import { providerMeta } from '@/lib/providers';
 import { chainPartsByChain, isChainHead } from '@/lib/chains';
 import { primaryTarget } from '@/lib/postTargets';
-import { fetchChannels, fetchMediaForPosts, fetchPostsLite } from '@/lib/posts';
+import { countReconnect, fetchChannels, fetchMediaForPosts, fetchPostsLite } from '@/lib/posts';
 import { addDays, dayKey } from '@/lib/format';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 import { getLocale } from '@/lib/i18n/server';
@@ -117,18 +117,7 @@ export default async function DashboardPage() {
     firstRunOpen && !entitlement.active && ctx.workspace.role === 'owner' ? await trialAvailable(ctx.workspace.id) : false;
   const cfKeys = ['cfEyebrow', 'cfTitle', 'cfReTitle', 'cfSub', 'cfAll', 'cfPaid', 'cfMemberTitle', 'cfMemberSub', 'cfSteps'] as const;
   const cfCopy = Object.fromEntries(cfKeys.map((k) => [k, t(k)])) as Record<(typeof cfKeys)[number], string>;
-  // Dead rows (expired / error; revoked means disconnected on purpose) only matter when that network has
-  // no working connection left; an old row next to a reconnected account is
-  // history, not something to fix.
-  const liveProviders = new Set(live.map((c) => c.provider));
-  const needReconnect = new Set(
-    channels
-      .filter(
-        (c) =>
-          c.status !== 'connected' && c.status !== 'inactive' && c.status !== 'revoked' && !liveProviders.has(c.provider),
-      )
-      .map((c) => c.provider),
-  ).size;
+  const needReconnect = countReconnect(channels);
   /** Recent activity: latest publishes, failures and queue additions, newest first. */
   const recentFeed = [
     ...posts
@@ -252,7 +241,7 @@ export default async function DashboardPage() {
     .filter((p) => p.scheduled_at)
     .sort((a, b) => (a.scheduled_at ?? '').localeCompare(b.scheduled_at ?? ''))[0];
 
-  const kpis: { label: string; value: string; sub: string; tone?: 'up' | 'down' | null; icon: React.ReactNode }[] = [
+  const kpis: { label: string; value: string; sub: string; tone?: 'up' | 'down' | null; quiet?: boolean; icon: React.ReactNode }[] = [
     {
       label: t('stWeek'),
       value: String(sentWeek.length),
@@ -270,6 +259,7 @@ export default async function DashboardPage() {
       label: t('stTotal'),
       value: String(posts.length),
       sub: t('dashSub'),
+      quiet: true,
       icon: <ChartColumn className="h-4 w-4" aria-hidden="true" />,
     },
     {
@@ -281,16 +271,17 @@ export default async function DashboardPage() {
   ];
 
   return (
-    <div className="w-full pt-3 sm:px-2 sm:pt-4">
+    <div className="w-full pt-3 sm:px-2 sm:pt-4 lg:flex lg:flex-col lg:px-0 lg:pt-8">
       {/* Greeting with today's date; the two most-used doors on the right. */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-bold text-muted">{today}</p>
-          <h1 className="mt-0.5 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
+          <p className="text-sm font-bold text-muted lg:hidden">{today}</p>
+          <h1 className="page-title mt-0.5 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
             {greeting(locale)}, {ctx.workspace.name}
           </h1>
+          <p className="mt-1 hidden text-sm text-muted lg:block">{today}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 lg:hidden">
           <Link
             href="/calendar"
             className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-xs font-bold text-soft transition hover:bg-surface"
@@ -345,14 +336,14 @@ export default async function DashboardPage() {
               }`}
             >
               <p className="flex items-center gap-1.5 text-xs font-bold text-muted">
-                {k.icon}
+                <span className="lg:hidden">{k.icon}</span>
                 {k.label}
               </p>
               <p className="mt-2 font-display text-[1.75rem] font-extrabold leading-none tracking-tight tabular-nums sm:text-[2rem]">
                 {k.value}
               </p>
               <p
-                className={`mt-1.5 truncate text-[11px] font-bold ${
+                className={`mt-1.5 truncate text-[11px] font-bold ${k.quiet ? 'lg:hidden' : ''} ${
                   k.tone === 'up' ? 'text-[#12914A]' : k.tone === 'down' ? 'text-[#E5484D]' : 'text-faint'
                 }`}
               >
@@ -366,11 +357,13 @@ export default async function DashboardPage() {
 
       {/* The bridge to Profile link mode: the page and its week, one click away. */}
       <Suspense fallback={null}>
-        <ProfileLinkStrip workspaceId={ctx.workspace.id} />
+        <div className="lg:hidden">
+          <ProfileLinkStrip workspaceId={ctx.workspace.id} />
+        </div>
       </Suspense>
 
       {/* Bento row: recent posts and analytics side by side, same height. */}
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:order-1 lg:mt-3 lg:gap-3 lg:grid-cols-3">
           {/* Recent posts: a swipeable row of feed cards, newest first. */}
           {noLive ? null : (
             <Card className="min-w-0 p-5 lg:col-span-2" aria-label={t('recentActivity')}>
@@ -398,8 +391,8 @@ export default async function DashboardPage() {
       </div>
 
       {/* This week by channel, full width: one column per channel, same board as /calendar-channels. */}
-      <Card className="mt-4 overflow-hidden" data-tour="dashboard-week" aria-label={t('contentCalendar')}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-4">
+      <Card className="mt-4 overflow-hidden lg:mt-3" data-tour="dashboard-week" aria-label={t('contentCalendar')}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-4 lg:pb-0">
           <p className="font-display text-base font-extrabold tracking-tight">{t('contentCalendar')}</p>
           <span className="flex-1" />
         </div>

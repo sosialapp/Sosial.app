@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { stripe, stripeConfigured, ultimatePriceId } from '@/lib/billing/stripe';
+import { invoiceSubscriptionId } from '@/lib/billing/pastDue';
 import { syncSubscription } from '@/lib/billing/stripeSync';
 
 export const runtime = 'nodejs';
@@ -167,9 +168,7 @@ export async function POST(req: Request) {
         break;
       }
       case 'invoice.paid': {
-        const invoice = event.data.object as Stripe.Invoice & { subscription?: string | { id: string } | null };
-        const subId =
-          typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
+        const subId = invoiceSubscriptionId(event.data.object);
         if (subId) {
           const sub = await retrieveSubscription(subId);
           if (sub) await syncSubscription(sub, null);
@@ -177,9 +176,7 @@ export async function POST(req: Request) {
         break;
       }
       case 'invoice.payment_failed': {
-        const invoice = event.data.object as Stripe.Invoice & { subscription?: string | { id: string } | null };
-        const subId =
-          typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
+        const subId = invoiceSubscriptionId(event.data.object);
         if (subId) {
           const sub = await retrieveSubscription(subId);
           if (sub) await syncSubscription(sub, null);

@@ -52,6 +52,7 @@ export const IMAGE_PROVIDERS = [
   'hashnode',
   'ghost',
   'gmb',
+  'substack',
 ] as const;
 
 /** Providers that accept video. */
@@ -71,6 +72,7 @@ export const VIDEO_PROVIDERS = [
   'discord',
   'wordpress',
   'ghost',
+  'substack',
 ] as const;
 
 export function formatBytes(n: number): string {

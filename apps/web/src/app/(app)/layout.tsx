@@ -4,7 +4,7 @@ import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import WorkspaceSwitcher, { type WorkspaceOption } from '@/components/WorkspaceSwitcher';
 import ContentArea from '@/components/ContentArea';
 import SwitchTransition from '@/components/SwitchTransition';
-import Dock from '@/components/Dock';
+import Sidebar from '@/components/Sidebar';
 import Tour from '@/components/tour/Tour';
 import AnnouncementPopup from '@/components/AnnouncementPopup';
 import NotificationBell from '@/components/NotificationBell';
@@ -16,7 +16,7 @@ import { appMessages } from '@/lib/i18n/app';
 import { messagesFor } from '@/lib/i18n/locales';
 import { getLocale } from '@/lib/i18n/server';
 import { providerMeta } from '@/lib/providers';
-import { fetchLiveChannels } from '@/lib/posts';
+import { countReconnect, fetchChannels } from '@/lib/posts';
 import { getOwnerLimits } from '@/lib/billing/effective';
 import { createClient, getWorkspaceContext, hasSupabaseEnv } from '@/lib/supabase/server';
 import { cookies, headers } from 'next/headers';
@@ -72,14 +72,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   if (!ctx) redirect('/login');
   const sb = await createClient();
   // Social media or Profile link (lib/appMode): the last one used, for pages both share.
-  const lastMode = cleanMode((await cookies()).get(MODE_COOKIE)?.value);
+  const jar = await cookies();
+  const lastMode = cleanMode(jar.get(MODE_COOKIE)?.value);
   // Owner reports: the country this user signs in from (Cloudflare header,
   // throttled, fire-and-forget, never blocks the page).
   recordSigninCountry(sb, ctx.user.id, (await headers()).get('cf-ipcountry'));
   // Fire the masthead's two reads together: they're independent, and on every
   // workspace switch this layout re-renders, so the serial hop was felt.
-  const [channels, { data: memberships }, prevSeen, ownerLimits, ownedCountRes, zapOn] = await Promise.all([
-    fetchLiveChannels(sb, ctx.workspace.id),
+  const [allChannels, { data: memberships }, prevSeen, ownerLimits, ownedCountRes, zapOn] = await Promise.all([
+    fetchChannels(sb, ctx.workspace.id),
     sb
       .from('workspace_members')
       .select('role, workspaces!inner(id, name, avatar_url)')
@@ -118,6 +119,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     }))
     .sort((a, b) => (b.id === ctx.workspace.id ? 1 : 0) - (a.id === ctx.workspace.id ? 1 : 0));
 
+  const channels = allChannels.filter((c) => c.status === 'connected');
+
   return (
     <MessagesProvider messages={messagesFor(appMessages, locale)}>
       <ThemeScope className="app-shell min-h-screen bg-bone text-ink">
@@ -126,11 +129,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               column. The sticky zone itself is opaque theme background (the
               document body is hardwired white, which would bleed through a
               transparent zone) and uses padding, not margin, so no gap can
-              show through. Left clearance keeps it clear of the fixed rail. */}
-          <div className="sticky top-0 z-30 bg-bone pt-3 pr-4 pb-2 pl-[76px] sm:pr-6 sm:pl-24">
-            <header className="mx-auto flex h-12 w-full max-w-7xl items-center gap-2.5 rounded-full border border-line bg-card/95 pr-2 pl-4 shadow-[0_8px_30px_rgba(28,26,20,0.12)] backdrop-blur-sm">
-              <Image src="/bolt.png" alt="Sosial" width={24} height={24} />
-              <span className="min-w-0 flex-1" aria-hidden="true" />
+              show through. Left clearance keeps it clear of the fixed rail.
+              On computers the same bar (team and bell only) is the top of the
+              menu, see `.app-top` in globals.css. */}
+          <div className="app-top sticky top-0 z-30 bg-bone pt-3 pr-4 pb-2 pl-[76px] sm:pr-6 sm:pl-24">
+            <header className="app-top-bar mx-auto flex h-12 w-full max-w-7xl items-center gap-2.5 rounded-full border border-line bg-card/95 pr-2 pl-4 shadow-[0_8px_30px_rgba(28,26,20,0.12)] backdrop-blur-sm">
+              <Image src="/bolt.png" alt="Sosial" width={24} height={24} className="lg:hidden" />
+              <span className="min-w-0 flex-1 lg:hidden" aria-hidden="true" />
               <WorkspaceSwitcher
                 canCreateTeam={canCreateTeam}
                 current={{
@@ -152,16 +157,27 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                       ]
                 }
               />
-              <ConnectHeader channels={channels} />
-              <ThemeToggle />
+              <span className="contents lg:hidden">
+                <ConnectHeader channels={channels} />
+                <ThemeToggle />
+              </span>
               <NotificationBell />
             </header>
           </div>
           {/* Left clearance for the fixed rail on every breakpoint; no bottom dock anymore. */}
-          <main className="mx-auto min-w-0 w-full max-w-7xl flex-1 pr-4 pb-14 pl-[76px] sm:pl-24 sm:pr-6">
-            <ContentArea>{children}</ContentArea>
+          <main className="app-main mx-auto min-w-0 w-full max-w-7xl flex-1 pr-4 pb-14 pl-[76px] sm:pl-24 sm:pr-6">
+            <div className="app-width">
+              <ContentArea>{children}</ContentArea>
+            </div>
           </main>
-          <Dock workspaceId={ctx.workspace.id} initialMode={lastMode} zap={zapOn === 'on'} zapPreview={zapOn === 'preview'} />
+          <Sidebar
+            workspaceId={ctx.workspace.id}
+            zap={zapOn === 'on'}
+            zapPreview={zapOn === 'preview'}
+            reconnect={countReconnect(allChannels)}
+            initialMini={jar.get('sosial_nav')?.value === 'mini'}
+            initialMode={lastMode}
+          />
           <ChannelWatch
             workspaceId={ctx.workspace.id}
             signature={channels.map((c) => c.id).sort().join(',')}

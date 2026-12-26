@@ -181,6 +181,18 @@ export async function fetchChannels(sb: SupabaseClient, workspaceId: string): Pr
 }
 
 /**
+ * How many networks need a reconnect: every account there lost its
+ * connection. A dead row next to a working account is history, and an account
+ * switched off or disconnected on purpose is not a problem either.
+ */
+export function countReconnect(channels: Pick<ConnectedChannel, 'provider' | 'status'>[]): number {
+  const live = new Set(channels.filter((c) => c.status === 'connected').map((c) => c.provider));
+  return new Set(
+    channels.filter((c) => (c.status === 'expired' || c.status === 'error') && !live.has(c.provider)).map((c) => c.provider),
+  ).size;
+}
+
+/**
  * Live channels only, mobile pull parity
  * (pullCloudChannels: same columns, status='connected'). For the Connect
  * pill, the composers and anything else that can only act on a live
@@ -721,6 +733,13 @@ export async function reschedulePost(sb: SupabaseClient, postId: string, iso: st
     .eq('post_id', postId)
     .in('status', ['queued', 'pending']);
   if (tErr) throw new Error(friendlyLimit(tErr.message));
+  // A one-tap channel that already reminded: remind again at the new time.
+  const { error: rErr } = await sb
+    .from('post_targets')
+    .update({ status: 'queued', scheduled_at: iso })
+    .eq('post_id', postId)
+    .eq('status', 'ready');
+  if (rErr) throw new Error(friendlyLimit(rErr.message));
 }
 
 /**

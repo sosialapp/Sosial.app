@@ -206,7 +206,7 @@ function ReportCard({ report, thread }: { report: AdminReport; thread: ReportMes
             type="button"
             onClick={() => void sendReply()}
             disabled={sending || !reply.trim()}
-            className="w-full rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-ink transition disabled:cursor-default disabled:opacity-40 sm:w-auto"
+            className="w-full rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-ink transition disabled:cursor-default disabled:opacity-40 sm:w-auto"
           >
             {sending ? 'Sending…' : 'Reply'}
           </button>
@@ -243,7 +243,7 @@ function ReportCard({ report, thread }: { report: AdminReport; thread: ReportMes
           type="button"
           onClick={() => void save()}
           disabled={saving || !dirty}
-          className="rounded-xl bg-ink px-4 py-2 text-sm font-bold text-bone transition disabled:cursor-default disabled:opacity-40"
+          className="rounded-full bg-ink px-4 py-2 text-sm font-bold text-bone transition disabled:cursor-default disabled:opacity-40"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>

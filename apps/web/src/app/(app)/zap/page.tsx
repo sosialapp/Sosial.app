@@ -1,4 +1,7 @@
 import { redirect } from 'next/navigation';
+import type { ComponentProps } from 'react';
+import ByWidth from '@/components/ByWidth';
+import ZapScreen from '@/components/flow/ZapScreen';
 import ZapPage from '@/components/zap/ZapPage';
 import ZapPreview from '@/components/zap/ZapPreview';
 import { trialAvailable } from '@/lib/billing/trial';
@@ -9,7 +12,8 @@ import { zapEnabled, zapStatus } from '@/lib/zap/access';
 import { FEED_KINDS, ZAP_ACTION_COLUMNS, type ZapActionRow } from '@/lib/zap/feed';
 import { setupFromRow } from '@/lib/zap/settings';
 import { ZAP_REPORT_COLUMNS, type ZapReportRow } from '@/lib/zap/report';
-import type { AutoReplyChannel } from '@/lib/autoReply';
+import { getEntitlement } from '@/lib/billing/entitlement';
+import { RULE_COLUMNS, type AutoReplyChannel, type AutoReplyRule, type AutoReplySettings } from '@/lib/autoReply';
 
 /** First word of the name the user signed up or signed in with, if any. */
 function firstNameOf(user: { user_metadata?: Record<string, unknown> | null }): string | undefined {
@@ -55,29 +59,47 @@ export default async function ZapRoute({ searchParams }: { searchParams: Promise
   }
 
   const weekAgo = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
-  const [settings, channels, status, waiting, recent, reports] = await Promise.all([
+  const [settings, channels, status, waiting, recent, reports, rules, replySettings, ent] = await Promise.all([
     sb.from('zap_settings').select('enabled,paused,role,goals,guardrails,autonomy').eq('workspace_id', ws).maybeSingle(),
-    sb.from('connected_channels').select('id,provider,handle,display_name,status').eq('workspace_id', ws).order('provider'),
+    sb.from('connected_channels').select('id,provider,handle,display_name,status,metadata').eq('workspace_id', ws).order('provider'),
     zapStatus(sb, ws),
     sb.from('zap_actions').select(ZAP_ACTION_COLUMNS).eq('workspace_id', ws).eq('status', 'proposed')
       .in('kind', [...FEED_KINDS]).order('created_at').limit(200),
     sb.from('zap_actions').select(ZAP_ACTION_COLUMNS).eq('workspace_id', ws).not('status', 'in', '(proposed,thinking)')
       .in('kind', [...FEED_KINDS]).gte('created_at', weekAgo).order('created_at', { ascending: false }).limit(100),
     sb.from('zap_reports').select(ZAP_REPORT_COLUMNS).eq('workspace_id', ws).order('week_start', { ascending: false }).limit(8),
+    sb.from('auto_reply_rules').select(RULE_COLUMNS).eq('workspace_id', ws)
+      .order('priority', { ascending: false }).order('created_at', { ascending: true }),
+    sb.from('auto_reply_settings').select('workspace_id,paused,dry_run').eq('workspace_id', ws).maybeSingle(),
+    getEntitlement(ws),
   ]);
 
+  const canManage = isAutomationAdmin(ctx.workspace.role);
+  const page: ComponentProps<typeof ZapPage> = {
+    canManage,
+    initialSetup: setupFromRow(settings.data),
+    initialPaused: settings.data?.paused === true,
+    channels: (channels.data ?? []) as unknown as (AutoReplyChannel & { status: string })[],
+    status,
+    initialActions: [...((waiting.data ?? []) as unknown as ZapActionRow[]), ...((recent.data ?? []) as unknown as ZapActionRow[])],
+    reports: (reports.data ?? []) as unknown as ZapReportRow[],
+    initialTab,
+    workspaceId: ws,
+    firstName: firstNameOf(ctx.user),
+  };
+  // Building flows is for owners and admins; everyone else keeps the activity view.
+  if (!canManage) return <ZapPage {...page} />;
   return (
-    <ZapPage
-      canManage={isAutomationAdmin(ctx.workspace.role)}
-      initialSetup={setupFromRow(settings.data)}
-      initialPaused={settings.data?.paused === true}
-      channels={((channels.data ?? []) as (AutoReplyChannel & { status: string })[])}
-      status={status}
-      initialActions={[...((waiting.data ?? []) as unknown as ZapActionRow[]), ...((recent.data ?? []) as unknown as ZapActionRow[])]}
-      reports={(reports.data ?? []) as unknown as ZapReportRow[]}
-      initialTab={initialTab}
-      workspaceId={ws}
-      firstName={firstNameOf(ctx.user)}
+    <ByWidth
+      phone={<ZapPage {...page} />}
+      wide={
+        <ZapScreen
+          page={page}
+          plan={ent.plan}
+          initialRules={(rules.data ?? []) as unknown as AutoReplyRule[]}
+          initialSettings={(replySettings.data as AutoReplySettings | null) ?? { workspace_id: ws, paused: false, dry_run: false }}
+        />
+      }
     />
   );
 }

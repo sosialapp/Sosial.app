@@ -16,6 +16,7 @@ import { PAYG_VIDEO_MAX_BYTES, paygVideoCapBytes } from '@/lib/apiPaygMediaLimit
 import type { PostWithTargets, ProviderKey } from '@/lib/types';
 import { CAPABILITIES } from '@/lib/compat';
 import { isPublishableProvider, providerMeta } from '@/lib/providers';
+import { isOneTap } from '@/lib/substack';
 import { apiClientId, isValidIdempotencyKey } from '@/lib/apiKeys';
 import { mcpConfirmGuard } from './confirm';
 import { uploadMedia } from './uploadMedia';
@@ -699,7 +700,7 @@ export function createMcpTools(opts: {
       destructive: false,
       shape: {},
       summaryText:
-        'List connected channels (id, platform, display name, handle, status, can_post, photos_ready). can_post is false only for inbox-only channels, which still serve comments, DMs, latest posts and analytics. TikTok channels (tiktok_business is the one TikTok connection) carry photos_ready: false until the account approves the second TikTok login that photo posts need; videos post either way. Never tokens.',
+        'List connected channels (id, platform, display name, handle, status, can_post, photos_ready). can_post is false only for inbox-only channels, which still serve comments, DMs, latest posts and analytics. TikTok channels (tiktok_business is the one TikTok connection) carry photos_ready: false until the account approves the second TikTok login that photo posts need; videos post either way. one_tap: true (Substack) means Sosial cannot publish there by itself: at post time the person gets a reminder and finishes the post with one tap, and its target shows the status ready until then. Never tokens.',
       run: async () => {
         const g = await guardTyped('get_channels', {}, { summary: () => 'List channels' });
         if (g.blocked) return g.blocked;
@@ -717,6 +718,7 @@ export function createMcpTools(opts: {
               can_post: canPost && channelAllowed(limit, c.id),
               inbox_only: !canPost,
               ...(c.provider === 'tiktok_business' ? { photos_ready: canPostPhotos(c, channels) } : {}),
+              ...(isOneTap(c.provider) ? { one_tap: true } : {}),
             };
           }),
         });

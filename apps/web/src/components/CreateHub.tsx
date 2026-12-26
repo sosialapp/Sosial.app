@@ -1,5 +1,10 @@
 'use client';
 
+import { useLocale, useT } from '@/lib/i18n/client';
+import CaptionTemplates from '@/components/CaptionTemplates';
+import { readyCaptions } from '@/content/captionTemplates';
+import { navMessages } from '@/lib/i18n/nav';
+import PageHeader from '@/components/ui/page-header';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { parseComposeAt } from '@/lib/calendarSlots';
@@ -309,6 +314,7 @@ export default function CreateHub({
 }) {
   const router = useRouter();
   const tr = useMessages();
+  const nav = useT(navMessages);
   const searchParams = useSearchParams();
   const [bankRetrying, startBankRetry] = useTransition();
   // Tab switches navigate (colocated per-tab URLs), no tab state to drift.
@@ -360,6 +366,7 @@ export default function CreateHub({
   const statusView: StatusTab | null =
     view !== 'create' && view !== 'templates' && view !== 'ideas' && view !== 'import' && view !== 'bank' ? view : null;
   const [ideas, setIdeas] = useState<Idea[]>([]);
+  const locale = useLocale();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [recent, setRecent] = useState<{ project: StudioProject; pageIndex: number; at: number }[]>([]);
@@ -925,12 +932,70 @@ export default function CreateHub({
     goTab('post');
   };
 
+  const allCaptions = useMemo(() => [...templates, ...readyCaptions(locale)], [templates, locale]);
+  const captionLibrary = (
+    <CaptionTemplates
+      own={templates}
+      onUse={useIntoComposer}
+      onDelete={(id) => {
+        tombstone('template', id);
+        persistTemplates(templates.filter((x) => x.id !== id));
+      }}
+      onSaveAsIdea={(tpl) => {
+        const idea: Idea = {
+          id: `idea_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+          title: tpl.title || tpl.name,
+          body: tpl.title && tpl.title !== tpl.name ? tpl.title : '',
+          createdAt: Date.now(),
+        };
+        persistIdeas([idea, ...ideas]);
+        goTab('ideas');
+      }}
+      form={
+        <div className="space-y-2 rounded-2xl border border-line bg-paper p-3.5">
+          <p className="eyebrow">{tr('hubSaveOwn')}</p>
+          <input
+            value={tplName}
+            onChange={(e) => setTplName(e.target.value)}
+            placeholder={tr('hubTplNamePh')}
+            className="field font-display font-bold"
+            aria-label={tr('hubTplName')}
+          />
+          <EmojiInput
+            value={tplTitle}
+            onChange={setTplTitle}
+            placeholder={tr('hubTplTitlePh')}
+            className="field"
+            aria-label={tr('hubTplTitle')}
+          />
+          <EmojiTextarea
+            value={tplBody}
+            onChange={setTplBody}
+            placeholder={tr('hubTplCaptionPh')}
+            rows={3}
+            className="field min-h-[72px] resize-y"
+            aria-label={tr('hubTplCaption')}
+          />
+          <button type="button" onClick={saveTemplate} className="btn btn-primary w-full sm:w-auto">
+            {tr('hubSaveTpl')}
+          </button>
+        </div>
+      }
+    />
+  );
+
   return (
-    <div className="w-full px-4 pt-6 sm:px-6">
+    <div className="w-full px-4 pt-6 sm:px-6 lg:p-0">
       {/* Studio designs name their fonts by family ("Inter", "Plus Jakarta
           Sans"…) while the site self-hosts its own faces under generated
           names, so the canvas and thumbnails load the named faces here. */}
       <link rel="stylesheet" href={STUDIO_FONT_CSS_URL} precedence="default" />
+      <PageHeader
+        title={nav(statusView ? 'posts' : view === 'create' ? 'newPost' : view)}
+        actions={
+          view === 'create' && !statusView ? <FreePostsMeter refreshKey={initialPosts.length} /> : null
+        }
+      >
       {statusView ? (
         <>
           <p className="eyebrow">{tr('hubPosts')}</p>
@@ -959,6 +1024,7 @@ export default function CreateHub({
           <FreePostsMeter className="mt-4" refreshKey={initialPosts.length} />
         </>
       )}
+      </PageHeader>
 
       {/* Post is only for posting: Templates, Ideas, Import and the Content
           bank open from the dock's grid menu, each at its own URL. */}
@@ -966,7 +1032,7 @@ export default function CreateHub({
         <SegmentedPills
           ariaLabel={tr('filters')}
           role="tablist"
-          className="mt-4 w-fit"
+          className={`mt-4 w-fit lg:mt-0 ${statusView ? '' : 'lg:hidden'}`}
           value={statusView ?? 'new'}
           onChange={(v) => goFilter(v === 'new' ? null : (v as StatusTab))}
           options={[
@@ -990,7 +1056,7 @@ export default function CreateHub({
       )}
 
       {view === 'create' ? (
-        <div id="post-composer" className="mt-4 scroll-mt-24">
+        <div id="post-composer" className="mt-4 scroll-mt-24 lg:mt-0">
           <CreatePost
             key={`${prefill?.key ?? 'fresh'}-${draftEdit?.key ?? 0}-${pendingFiles ? pendingFiles.length : 0}-${composeAt ?? ''}`}
             channels={postChannels}
@@ -1021,7 +1087,7 @@ export default function CreateHub({
               // matters now, and the retired flag drops that.
               setDraftEdit((d) => (d ? { ...d, retired: true } : null))
             }
-            libraryCaptions={templates}
+            libraryCaptions={allCaptions}
             libraryDesigns={projects}
           />
         </div>
@@ -1086,7 +1152,7 @@ export default function CreateHub({
                         card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                         setTimeout(() => card?.querySelector('textarea')?.focus({ preventScroll: true }), 450);
                       }}
-                      className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold text-accent-ink transition hover:bg-surface"
+                      className="flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold text-accent-ink transition hover:bg-surface"
                     >
                       <WandSparkles className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="whitespace-nowrap">{tr('hubAiWriter')}</span>
@@ -1095,7 +1161,7 @@ export default function CreateHub({
                       type="button"
                       onClick={() => setIdeaThreadMode(!ideaThread)}
                       aria-pressed={ideaThread}
-                      className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold text-accent-ink transition hover:bg-surface"
+                      className="flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold text-accent-ink transition hover:bg-surface"
                     >
                       <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="whitespace-nowrap">{ideaThread ? tr('threadOn') : tr('threadOff')}</span>
@@ -1295,12 +1361,12 @@ export default function CreateHub({
           />
         </div>
       ) : (
-        <div className="mt-4 space-y-5">
+        <div className="mt-4 space-y-5 lg:mt-0">
           {/* Mobile-parity CTA, the editor opens beneath it (mobile opens a screen). */}
           <button
             type="button"
             onClick={() => setEditing(blankProject(tr('hubUntitledIdea')))}
-            className="flex w-full items-center justify-between rounded-2xl bg-ink px-5 py-4 font-display text-sm font-extrabold text-paper transition hover:opacity-90"
+            className="flex w-full items-center justify-between rounded-2xl bg-ink px-5 py-4 font-display text-sm font-extrabold text-paper transition hover:opacity-90 lg:w-fit lg:rounded-full lg:bg-accent lg:px-4 lg:py-2.5 lg:text-on-accent"
           >
             {tr('hubNewDesign')}
           </button>
@@ -1360,111 +1426,19 @@ export default function CreateHub({
             </>
           ) : null}
 
-          {/* Save your own caption templates. */}
-          <details className="card p-4 sm:p-5">
+          {/* Caption library: ready-made ones and the team's own. Phones keep it
+              folded, computers show it on the page. */}
+          <details className="card p-4 sm:p-5 lg:hidden">
             <summary className="cursor-pointer list-none font-display text-sm font-extrabold [&::-webkit-details-marker]:hidden">
               {tr('hubCaptionTpl')} <span aria-hidden="true" className="text-faint">·</span>{' '}
               <span className="text-xs font-medium text-muted">{tr('hubTapBrowse')}</span>
             </summary>
-            <div className="mt-4 space-y-3">
-              {templates.length > 0 ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {templates.map((s) => (
-                    <article key={s.id} className="rounded-2xl border border-line bg-paper p-3.5">
-                      <p className="truncate text-sm font-bold">{s.name}</p>
-                      <p className="mt-1 line-clamp-2 text-xs text-soft">{s.body}</p>
-                      <button type="button" onClick={() => useIntoComposer(s)} className="btn btn-ghost mt-2.5 w-full !py-1.5 !text-xs">
-                        {tr('hubUse')}
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted">{tr('hubNoCaptionTpl')}</p>
-              )}
-              <div className="space-y-2 rounded-2xl border border-line bg-paper p-3.5">
-                <p className="eyebrow">{tr('hubSaveOwn')}</p>
-                <input
-                  value={tplName}
-                  onChange={(e) => setTplName(e.target.value)}
-                  placeholder={tr('hubTplNamePh')}
-                  className="field font-display font-bold"
-                  aria-label={tr('hubTplName')}
-                />
-                <EmojiInput
-                  value={tplTitle}
-                  onChange={setTplTitle}
-                  placeholder={tr('hubTplTitlePh')}
-                  className="field"
-                  aria-label={tr('hubTplTitle')}
-                />
-                <EmojiTextarea
-                  value={tplBody}
-                  onChange={setTplBody}
-                  placeholder={tr('hubTplCaptionPh')}
-                  rows={3}
-                  className="field min-h-[72px] resize-y"
-                  aria-label={tr('hubTplCaption')}
-                />
-                <button type="button" onClick={saveTemplate} className="btn btn-primary w-full sm:w-auto">
-                  {tr('hubSaveTpl')}
-                </button>
-              </div>
-              {templates.length > 0 ? (
-                <div className="space-y-2">
-                  {templates.map((tpl) => (
-                    <div key={tpl.id} className="flex items-center gap-2 rounded-xl border border-line bg-paper px-3 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold">
-                          {tpl.name}
-                          {tpl.origin === 'mobile' ? (
-                            <span className="pill ml-2 bg-surface text-soft">{tr('hubFromMobile')}</span>
-                          ) : null}
-                        </p>
-                        {tpl.body ? <p className="truncate text-xs text-muted">{tpl.body}</p> : null}
-                        {tpl.origin === 'mobile' && !tpl.body ? (
-                          <p className="truncate text-xs text-muted">{tr('hubSavedMobile')}</p>
-                        ) : null}
-                      </div>
-                      {tpl.origin === 'mobile' && !tpl.body ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const idea: Idea = {
-                              id: `idea_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-                              title: tpl.title || tpl.name,
-                              body: tpl.title && tpl.title !== tpl.name ? `${tpl.title}` : '',
-                              createdAt: Date.now(),
-                            };
-                            persistIdeas([idea, ...ideas]);
-                            goTab('ideas');
-                          }}
-                          className="btn btn-ghost shrink-0 !px-3 !py-1.5 !text-xs"
-                        >
-                          {tr('hubSaveAsIdea')}
-                        </button>
-                      ) : (
-                        <button type="button" onClick={() => useIntoComposer(tpl)} className="btn btn-ghost shrink-0 !px-3 !py-1.5 !text-xs">
-                          {tr('hubUse')}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          tombstone('template', tpl.id);
-                          persistTemplates(templates.filter((x) => x.id !== tpl.id));
-                        }}
-                        className="btn btn-ghost shrink-0 !px-3 !py-1.5 !text-xs"
-                        aria-label={`${tr('deleteLbl')}: ${tpl.name}`}
-                      >
-                        {tr('deleteLbl')}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            <div className="mt-4">{captionLibrary}</div>
           </details>
+          <section className="hidden lg:block">
+            <h2 className="mb-3 text-base font-bold">{tr('hubCaptionTpl')}</h2>
+            {captionLibrary}
+          </section>
 
           {/* Rename dialog, mobile parity. */}
           {renaming ? (

@@ -118,7 +118,7 @@ export default function PushComposer({ counts }: { counts: AudienceCounts }) {
                   type="button"
                   onClick={() => toggle(p.value)}
                   aria-pressed={on}
-                  className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold transition ${
+                  className={`flex-1 rounded-full border px-2 py-2 text-xs font-bold transition ${
                     on
                       ? 'border-ink bg-ink text-bone'
                       : 'border-line bg-paper text-soft hover:bg-bone'
@@ -162,7 +162,7 @@ export default function PushComposer({ counts }: { counts: AudienceCounts }) {
           type="button"
           onClick={() => void send()}
           disabled={sending || platforms.length === 0}
-          className="rounded-xl bg-ink px-4 py-2 text-sm font-bold text-bone transition disabled:cursor-default disabled:opacity-40"
+          className="rounded-full bg-ink px-4 py-2 text-sm font-bold text-bone transition disabled:cursor-default disabled:opacity-40"
         >
           {sending ? 'Sending…' : 'Send announcement'}
         </button>

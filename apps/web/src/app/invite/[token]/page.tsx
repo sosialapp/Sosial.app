@@ -4,10 +4,12 @@ import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { createClient } from '@/lib/supabase/server';
 import { INVITE_ERROR_TEXT, isInviteToken, type InviteErrorCode } from '@/lib/invite';
+import ThemeScope from '@/components/ThemeScope';
 
 function Card({ title, body, action }: { title: string; body: string; action: ReactNode }) {
   return (
-    <main className="flex min-h-screen items-center justify-center p-6">
+    <ThemeScope site>
+    <main className="flex min-h-screen items-center justify-center bg-bone p-6 text-ink">
       <div className="card w-full max-w-sm p-6 text-center">
         <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center">
           <Image src="/bolt.png" alt="Sosial" width={44} height={44} />
@@ -17,6 +19,7 @@ function Card({ title, body, action }: { title: string; body: string; action: Re
         <div className="mt-5">{action}</div>
       </div>
     </main>
+    </ThemeScope>
   );
 }
 

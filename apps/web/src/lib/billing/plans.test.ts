@@ -28,7 +28,7 @@ describe('canonical pricing', () => {
 
   it('encodes the canonical channel limits', () => {
     expect(PLANS.free.limits.channels).toBe(3);
-    expect(PLANS.solo.limits.channels).toBe(6);
+    expect(PLANS.solo.limits.channels).toBe(10);
     expect(PLANS.team.limits.channels).toBe(25);
     expect(PLANS.business.limits.channels).toBe(100);
   });

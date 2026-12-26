@@ -17,7 +17,8 @@ export type ProviderKey =
   | 'hashnode'
   | 'ghost'
   | 'vk'
-  | 'gmb';
+  | 'gmb'
+  | 'substack';
 
 export type PostStatus =
   | 'draft'
@@ -33,6 +34,8 @@ export type TargetStatus =
   | 'needs_approval'
   | 'queued'
   | 'publishing'
+  /** One-tap channel (Substack): its time has come, the person posts it. */
+  | 'ready'
   | 'sent'
   | 'failed'
   | 'skipped';

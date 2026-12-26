@@ -146,7 +146,7 @@ export default function AiStudioPanel({
           type="button"
           onClick={onClose}
           aria-label={t('aisBack')}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-soft transition hover:text-ink"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:text-ink"
         >
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
         </button>
