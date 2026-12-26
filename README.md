@@ -217,6 +217,30 @@ docker compose up -d --build
 
 Put HTTPS in front of port 3000, open your domain and create an account. Then connect your agent to `https://your-domain.com/api/mcp`. The full walkthrough, including connecting each social platform, storage, email, admin access and billing, is in **[SELF_HOSTING.md](SELF_HOSTING.md)**.
 
+## ⚡ Don't want to host it? Use the Sosial API
+
+Building your own app and only need posting, comments and DMs? The **[Sosial API](https://api.sosial.app)** is our hosted, pay as you go service. No server to run, and no app review to pass at each network. Discord uses your own bot.
+
+- **One request, ten networks:** Instagram, Facebook, Threads, TikTok, X, YouTube, LinkedIn, Pinterest, Telegram and Discord.
+- **No monthly fee.** Add credit from $2 and pay for what you use. Connecting accounts is free, and failed calls are never charged.
+- **Comments, DMs, analytics and signed webhooks** with the same key.
+
+```bash
+curl -X POST https://api.sosial.app/v2/posts \
+  -H "Authorization: Bearer $SOSIAL_PAYG_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: my-post-001" \
+  -d '{
+    "content": "Hello from the Sosial API",
+    "platforms": [{ "platform": "linkedin", "accountId": "ACCOUNT_ID" }],
+    "publishNow": true
+  }'
+```
+
+**[Get an API key](https://api.sosial.app/console)** · **[Prices](https://api.sosial.app/pricing)** · **[Docs](https://api.sosial.app/docs)**
+
+<sub>The hosted API is a separate paid product and its code is not part of this repository. Self-hosted Sosial stays free, with its own REST API and MCP server.</sub>
+
 ## 🏗️ How it's built
 
 <p>
