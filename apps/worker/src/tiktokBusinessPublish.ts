@@ -3,7 +3,7 @@
  *
  * Needs the video.publish scope on the TikTok Business token. TikTok pulls
  * the media itself from a link we sign (no chunked upload here):
- *   POST /business/video/publish/  { business_id, video_url, post_info }
+ *   POST /business/video/publish/  { business_id, video_url, post_info, custom_thumbnail_url? }
  *   POST /business/photo/publish/  { business_id, photo_images, photo_cover_index, post_info }
  *   GET  /business/publish/status/ ?business_id&publish_id
  * Both publish calls require post_info.is_brand_organic and
@@ -12,7 +12,9 @@
 import { businessRequest, BusinessApiError, businessScopesOf, ensureToken } from './tiktokBusiness';
 import { hostPhoto, optionsOf, publishTikTokTarget, publishWith } from './tiktok';
 import { needsPhotoLogin, photoLoginToken, pickPhotoChannel, type PhotoCandidate } from './tiktokPhotoLogin';
-import { storageDownload, storageHeadSize, storageSign } from './rest';
+import { storageDownload, storageHeadSize, storageRemove, storageSign } from './rest';
+import { coverMoment, ownCoverLink } from './tiktokCover';
+import { fitTikTokVideo } from './tiktokVideo';
 import { pullUrl } from './mediaPull';
 import { env } from './env';
 import { assertMediaAllowed } from './mediaLimits';
@@ -127,7 +129,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function pollPublish(token: string, businessId: string, publishId: string, kind: string): Promise<string> {
+async function pollPublish(
+  token: string,
+  businessId: string,
+  publishId: string,
+  kind: string,
+): Promise<{ remoteId: string; settled?: boolean }> {
   const start = Date.now();
   let delay = 3000;
   let last = '';
@@ -143,11 +150,14 @@ async function pollPublish(token: string, businessId: string, publishId: string,
       info(`tiktok_business publish ${publishId.slice(0, 40)}: ${s.status || 'pending'} ${JSON.stringify(data).slice(0, 200)}`);
       last = s.status;
     }
-    if (s.done) return s.postId ? `${s.postId},${publishId}` : publishId;
+    if (s.done) return { remoteId: s.postId ? `${s.postId},${publishId}` : publishId };
     if (s.failed) {
+      const why = s.reason === 'picture_size_check_failed'
+        ? 'media dimensions are outside TikTok limits (each video side must be 360 to 4096 px)'
+        : s.reason;
       throw new Error(
-        s.reason
-          ? `TikTok Business could not publish the ${kind}: ${s.reason}`
+        why
+          ? `TikTok Business could not publish the ${kind}: ${why}`
           : `TikTok Business could not publish the ${kind}. TikTok gave no reason, check the file plays and try again.`,
       );
     }
@@ -155,7 +165,7 @@ async function pollPublish(token: string, businessId: string, publishId: string,
       // Accepted by TikTok and still processing: settle on the publish id so
       // a retry never posts twice; the timeline sync links the video later.
       info(`tiktok_business publish ${publishId.slice(0, 40)}: still processing after 5 min, settling`);
-      return publishId;
+      return { remoteId: publishId, settled: true };
     }
     delay = Math.min(Math.round(delay * 1.5), 10000);
   }
@@ -204,21 +214,36 @@ export async function publishTikTokBusinessTarget(bundle: Bundle): Promise<{ rem
 
   const token = await ensureToken(b);
   const username = String(b.channel.metadata?.username ?? '').trim();
+  let coverScratch = '';
+  let videoScratch = '';
   try {
     let publishId = '';
     let kind = 'video';
     if (videos.length) {
       const v = videos[0];
       await assertMediaAllowed('tiktok_business', [v], async () => v.byte_size ?? (await storageHeadSize(MEDIA_BUCKET, v.storage_path)));
+      // TikTok rejects videos outside its 360..4096 px window; fit only when needed.
+      const fitted = await fitTikTokVideo(v.storage_path);
+      if (fitted) videoScratch = fitted.scratch;
+      const videoPath = fitted?.scratch ?? v.storage_path;
       // TikTok pulls only from a domain verified for the app and refuses
       // redirects, so the link is our own streaming route on WORKER_SITE_URL.
-      const url = pullUrl(v.storage_path, 'video.mp4', PULL_LINK_SEC);
+      const url = pullUrl(videoPath, 'video.mp4', PULL_LINK_SEC);
+      // An own picture wins; TikTok then ignores the moment of the video.
+      const own = await ownCoverLink(b.target.options, PULL_LINK_SEC);
+      coverScratch = own?.scratch ?? '';
+      tt.coverTimestampMs = own ? undefined : await coverMoment(tt.coverTimestampMs, v);
       info(`tiktok_business target ${b.target.id}: VIDEO (${privacyOf(tt) ?? 'default audience'})`);
       const data = await businessRequest<any>({
         token,
         method: 'POST',
         path: '/business/video/publish/',
-        body: { business_id: businessId, video_url: url, post_info: businessVideoPostInfo(tt, caption) },
+        body: {
+          business_id: businessId,
+          video_url: url,
+          ...(own ? { custom_thumbnail_url: own.url } : {}),
+          post_info: businessVideoPostInfo(tt, caption),
+        },
       });
       publishId = publishIdOf(data);
     } else {
@@ -258,12 +283,20 @@ export async function publishTikTokBusinessTarget(bundle: Bundle): Promise<{ rem
       publishId = publishIdOf(data);
     }
     if (!publishId) throw new Error('TikTok Business accepted the post but returned no publish id.');
-    const remoteId = await pollPublish(token, businessId, publishId, kind);
+    const { remoteId, settled } = await pollPublish(token, businessId, publishId, kind);
+    // Still processing: TikTok may not have fetched the media yet.
+    if (settled) {
+      coverScratch = '';
+      videoScratch = '';
+    }
     const itemId = remoteId.includes(',') ? remoteId.split(',')[0] : '';
     const remoteUrl = itemId && username ? `https://www.tiktok.com/@${username}/${kind === 'video' ? 'video' : 'photo'}/${itemId}` : '';
     return { remoteId, remoteUrl };
   } catch (e) {
     throw friendly(e);
+  } finally {
+    if (coverScratch) await storageRemove(MEDIA_BUCKET, coverScratch).catch(() => {});
+    if (videoScratch) await storageRemove(MEDIA_BUCKET, videoScratch).catch(() => {});
   }
 }
 

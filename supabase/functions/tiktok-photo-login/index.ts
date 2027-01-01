@@ -133,10 +133,11 @@ serve(async (req: Request): Promise<Response> => {
     updated_at: new Date(now).toISOString(),
   });
   if (uErr) return fail("Could not save the login, try again.", 500, `upsert ${uErr.message}`);
-  // The composers read this flag to know photos can go out.
+  // The composers read this flag to know photos can go out. The open id tells
+  // the phone which old TikTok login is this same account (shown once).
   await admin
     .from("connected_channels")
-    .update({ metadata: { ...meta, ttPhotoLogin: true, ttPhotoLoginAt: new Date(now).toISOString() } })
+    .update({ metadata: { ...meta, ttPhotoLogin: true, ttPhotoOpenId: openId, ttPhotoLoginAt: new Date(now).toISOString() } })
     .eq("id", channelId);
   await logConnect(req, { provider: "tiktok", kind: "ok", detail: "photo login", workspace_id: workspaceId });
   return Response.json({ ok: true, display_name: name });

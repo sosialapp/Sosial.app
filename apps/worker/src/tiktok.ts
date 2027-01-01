@@ -10,11 +10,13 @@
  */
 import { leasedRefresh } from './tokenLease';
 import { readSecret, updateSecret } from './db';
-import { storageChunks, storageHeadSize, storageSign, storageDownload } from './rest';
+import { storageChunks, storageHeadSize, storageSign, storageDownload, storageRemove } from './rest';
 import { assertMediaAllowed } from './mediaLimits';
 import { env } from './env';
 import { info } from './logger';
 import { byoOAuthApp } from './oauthApp';
+import { coverMoment } from './tiktokCover';
+import { fitTikTokVideo } from './tiktokVideo';
 
 const TT_TOKEN_ENDPOINT = 'https://open.tiktokapis.com/v2/oauth/token/';
 const TT_API = 'https://open.tiktokapis.com';
@@ -61,7 +63,7 @@ function friendly(code: string, fallback: string): string {
     case 'url_ownership_unverified':
       return 'TikTok only pulls photos from a domain you own and have verified, set the photo host in Connect → TikTok (video posts don’t need it).' + tag;
     case 'picture_size_check_failed':
-      return 'TikTok rejected the photo size. Photos must fit its 1080p box: long side ≤ 1920px, short side ≤ 1080px, and at least 360px on both sides. The photo host now fits that box automatically, so retry.' + tag;
+      return 'TikTok rejected the media size. Videos need both sides between 360 and 4096 px; photos must fit its 1080p box (long side up to 1920 px, short side up to 1080 px, at least 360 px). Retry and the worker will fit a video automatically.' + tag;
     default:
       return fallback + tag;
   }
@@ -96,7 +98,7 @@ interface TtOptions {
   disableStitch: boolean;
   brandOrganic: boolean;
   brandContent: boolean;
-  /** Video cover frame, ms from the start. TikTok takes no cover image. */
+  /** Video cover frame, ms from the start. This API takes no cover image. */
   coverTimestampMs?: number;
   /** Photo carousel cover, 0-based index into the uploaded photos. */
   coverIndex?: number;
@@ -626,26 +628,34 @@ export async function publishWith(b: Bundle, token: string): Promise<{ publishId
       if (head === null) throw new Error('Video: could not read its size from storage.');
       return head;
     });
-    // The video already lives in our storage, so TikTok pulls it from our
-    // verified domain instead of us re-uploading it.
-    const pullUrl = await videoPullUrl(videos[0].storage_path);
-    if (pullUrl) {
-      info(`tiktok target ${b.target.id}: VIDEO (${tt.privacy}), PULL_FROM_URL`);
-      return { publishId: await publishVideoFromUrl(token, pullUrl, title, tt) };
+    tt.coverTimestampMs = await coverMoment(tt.coverTimestampMs, videos[0]);
+    const fitted = await fitTikTokVideo(videos[0].storage_path);
+    const videoPath = fitted?.scratch ?? videos[0].storage_path;
+    const videoScratch = fitted?.scratch ?? '';
+    try {
+      // The video already lives in our storage, so TikTok pulls it from our
+      // verified domain instead of us re-uploading it.
+      const pullUrl = await videoPullUrl(videoPath);
+      if (pullUrl) {
+        info(`tiktok target ${b.target.id}: VIDEO (${tt.privacy}), PULL_FROM_URL`);
+        return { publishId: await publishVideoFromUrl(token, pullUrl, title, tt) };
+      }
+      info(`tiktok target ${b.target.id}: VIDEO (${tt.privacy}), FILE_UPLOAD`);
+      const size = fitted?.bytes ?? videos[0].byte_size ?? (await storageHeadSize('post-media', videos[0].storage_path));
+      if (!size) throw new Error('Video is empty, re-attach it and re-queue.');
+      const chunks = storageChunks('post-media', videoPath, CHUNK);
+      const publishId = await publishVideo(
+        token,
+        size,
+        chunks,
+        videoMimeFor(videoPath, videos[0].mime_type),
+        title,
+        tt,
+      );
+      return { publishId };
+    } finally {
+      if (videoScratch) await storageRemove('post-media', videoScratch).catch(() => {});
     }
-    info(`tiktok target ${b.target.id}: VIDEO (${tt.privacy}), FILE_UPLOAD`);
-    const size = videos[0].byte_size ?? (await storageHeadSize('post-media', videos[0].storage_path));
-    if (!size) throw new Error('Video is empty, re-attach it and re-queue.');
-    const chunks = storageChunks('post-media', videos[0].storage_path, CHUNK);
-    const publishId = await publishVideo(
-      token,
-      size,
-      chunks,
-      videoMimeFor(videos[0].storage_path, videos[0].mime_type),
-      title,
-      tt,
-    );
-    return { publishId };
   }
   if (images.length > 0) {
     // Per-channel override wins; otherwise the shared host from TT_PHOTO_HOST

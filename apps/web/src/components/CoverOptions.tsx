@@ -1,85 +1,70 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import { BrandIcon } from '@/components/BrandIcon';
-import { uploadMedia } from '@/lib/mediaUpload';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import FrameStill from '@/components/FrameStill';
+import { useT } from '@/lib/i18n/client';
+import { coverMessages } from '@/lib/i18n/covers';
+import { fill } from '@/lib/i18n/locales';
+import { COVER_END_GAP_MS } from '@/lib/tiktokCover';
+import type { CoverPicture, PicturePlatform, WebCovers } from '@/lib/webCovers';
 
 /**
- * Video covers ("thumbnails") for the networks that take one, mobile parity
- * (src/components/CoverPicker.tsx, the worker's cover_path / ttCoverMs).
+ * Video covers for the networks that take one, mobile parity
+ * (src/components/CoverPicker.tsx, saved by lib/webCovers.ts).
  *
  * YouTube and Instagram Reels take a picture, cropped here to the shape each
- * network shows. TikTok's API only takes a frame of the video itself (or, for
- * a photo post, which photo leads), so that one is a scrubber, not an upload.
+ * network shows. TikTok takes a moment of the video or, on Business
+ * connections only, an own picture; for a photo post, which photo leads.
  */
-export interface WebCovers {
-  youtube?: { file: File; url: string };
-  instagram?: { file: File; url: string };
-  /** TikTok video: the frame, in ms from the start. */
-  tiktokAtMs?: number;
-  /** TikTok photo post: which photo is the cover (0-based). */
-  tiktokIndex?: number;
-}
 
-type PicturePlatform = 'youtube' | 'instagram';
-
-const SIZE: Record<PicturePlatform, { w: number; h: number }> = {
+const SIZE: Record<'youtube' | 'instagram', { w: number; h: number }> = {
   youtube: { w: 1280, h: 720 },
   instagram: { w: 1080, h: 1920 },
 };
+/** TikTok's box for an own picture, and the smallest side it takes. */
+const TT_LONG = 1920;
+const TT_SHORT = 1080;
+const TT_MIN = 360;
 
-/** Centre-crop to the network's ratio and encode a JPEG well under each cap (YouTube 2 MB). */
-async function prepare(file: File, platform: PicturePlatform): Promise<File> {
-  const bitmap = await createImageBitmap(file);
-  const { w, h } = SIZE[platform];
-  const ratio = w / h;
+/** YouTube and Reels: centre-crop to their ratio. TikTok: fitted whole. A JPEG well under each cap. */
+async function prepare(file: File, platform: PicturePlatform, texts: { small: string; bad: string }): Promise<File> {
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) throw new Error(texts.bad);
   let cw = bitmap.width;
-  let ch = Math.round(cw / ratio);
-  if (ch > bitmap.height) {
-    ch = bitmap.height;
-    cw = Math.round(ch * ratio);
+  let ch = bitmap.height;
+  let scale: number;
+  if (platform === 'tiktok') {
+    const wide = cw > ch;
+    scale = Math.min(1, (wide ? TT_LONG : TT_SHORT) / cw, (wide ? TT_SHORT : TT_LONG) / ch);
+    if (Math.round(Math.min(cw, ch) * scale) < TT_MIN) throw new Error(texts.small);
+  } else {
+    const { w, h } = SIZE[platform];
+    const ratio = w / h;
+    ch = Math.round(cw / ratio);
+    if (ch > bitmap.height) {
+      ch = bitmap.height;
+      cw = Math.round(ch * ratio);
+    }
+    scale = Math.min(1, w / cw);
   }
   const sx = Math.round((bitmap.width - cw) / 2);
   const sy = Math.round((bitmap.height - ch) / 2);
-  const scale = Math.min(1, w / cw);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(cw * scale);
   canvas.height = Math.round(ch * scale);
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot prepare pictures.');
+  if (!ctx) throw new Error(texts.bad);
+  // A JPEG has no see-through parts; white, like the worker does it.
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
   const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
-  if (!blob) throw new Error('Could not read that picture.');
+  if (!blob) throw new Error(texts.bad);
   return new File([blob], `${platform}-cover.jpg`, { type: 'image/jpeg' });
-}
-
-/**
- * Upload the chosen pictures and fold every cover into the per-network target
- * options the worker reads. A failed cover upload throws: the user picked it,
- * so posting without it silently would be a surprise.
- */
-export async function coverTargetOptions(
-  sb: SupabaseClient,
-  workspaceId: string,
-  covers: WebCovers,
-  providers: Set<string>,
-): Promise<Record<string, Record<string, unknown>>> {
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const platform of ['youtube', 'instagram'] as const) {
-    const c = covers[platform];
-    if (!c || !providers.has(platform)) continue;
-    const up = await uploadMedia(sb, workspaceId, c.file, 'image');
-    out[platform] = { cover_path: up.storagePath };
-  }
-  for (const p of ['tiktok', 'tiktok_business'] as const) {
-    if (!providers.has(p)) continue;
-    if (covers.tiktokAtMs != null) out[p] = { ...(out[p] ?? {}), ttCoverMs: Math.max(0, Math.round(covers.tiktokAtMs)) };
-    if (covers.tiktokIndex != null) out[p] = { ...(out[p] ?? {}), ttCoverIndex: covers.tiktokIndex };
-  }
-  return out;
 }
 
 export default function CoverOptions({
@@ -97,15 +82,18 @@ export default function CoverOptions({
   /** Which tiles apply to this post (channel picked and the media fits). */
   youtube: boolean;
   instagram: boolean;
-  tiktok: boolean;
+  /** The picked TikTok accounts: `own` = one takes an own picture, `old` = one does not. */
+  tiktok: { own: boolean; old: boolean; shop: boolean } | null;
   videoUrl?: string;
   /** Attached photo URLs, in order (TikTok photo posts). */
   photos: string[];
 }) {
-  const [framing, setFraming] = useState(false);
-  const ttVideo = tiktok && !!videoUrl;
-  const ttPhotos = tiktok && !videoUrl && photos.length > 1;
-  // Revoke object URLs this component made once they're replaced or gone.
+  const t = useT(coverMessages);
+  const [open, setOpen] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const ttVideo = !!tiktok && !!videoUrl;
+  const ttPhotos = !!tiktok && !videoUrl && photos.length > 1;
+  // Revoke object URLs this component made once they're gone.
   const made = useRef<string[]>([]);
   useEffect(() => () => made.current.forEach((u) => URL.revokeObjectURL(u)), []);
 
@@ -113,47 +101,50 @@ export default function CoverOptions({
 
   const pick = async (platform: PicturePlatform, file: File | undefined) => {
     if (!file) return;
+    setProblem(null);
     try {
-      const ready = await prepare(file, platform);
+      const ready = await prepare(file, platform, { small: t('small'), bad: t('bad') });
       const url = URL.createObjectURL(ready);
       made.current.push(url);
       onChange((prev) => ({ ...prev, [platform]: { file: ready, url } }));
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : 'Could not use that picture.');
+      setProblem(e instanceof Error ? e.message : t('bad'));
     }
   };
+  const clear = (platform: PicturePlatform) => onChange((prev) => ({ ...prev, [platform]: undefined }));
+  const own = tiktok?.own ? value.tiktok : undefined;
+  const ttLabel = own ? t('own') : value.tiktokAtMs == null ? t('auto') : `${(value.tiktokAtMs / 1000).toFixed(1)}s`;
 
   return (
     <div className="mt-3 rounded-2xl border border-line px-3 py-3 sm:px-4">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-xs font-semibold text-ink">Cover</p>
-        <p className="truncate text-[11px] text-faint">Optional. Each network uses its own.</p>
+        <p className="text-xs font-semibold text-ink">{t('title')}</p>
+        <p className="truncate text-[11px] text-faint">{t('sub')}</p>
       </div>
       <div className="mt-2.5 flex flex-wrap items-end gap-3">
-        {youtube ? (
-          <PictureTile platform="youtube" label="YouTube" cover={value.youtube} onPick={(f) => void pick('youtube', f)} onClear={() => onChange((prev) => ({ ...prev, youtube: undefined }))} />
-        ) : null}
-        {instagram ? (
-          <PictureTile platform="instagram" label="Reels" cover={value.instagram} onPick={(f) => void pick('instagram', f)} onClear={() => onChange((prev) => ({ ...prev, instagram: undefined }))} />
-        ) : null}
+        {youtube ? <PictureTile platform="youtube" label="YouTube" cover={value.youtube} onPick={(f) => void pick('youtube', f)} onClear={() => clear('youtube')} /> : null}
+        {instagram ? <PictureTile platform="instagram" label="Reels" cover={value.instagram} onPick={(f) => void pick('instagram', f)} onClear={() => clear('instagram')} /> : null}
         {ttVideo ? (
           <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setFraming((v) => !v)}
-              aria-expanded={framing}
-              className={`relative grid h-24 w-[54px] place-items-center overflow-hidden rounded-xl border bg-surface transition hover:border-ink/40 ${framing ? 'border-ink' : 'border-line'}`}
-              aria-label="Pick the TikTok cover frame"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className={`relative grid h-24 w-[54px] place-items-center overflow-hidden rounded-xl border bg-surface transition hover:border-ink/40 ${open ? 'border-ink' : 'border-line'}`}
+              aria-label={`${fill(t('cover'), { name: 'TikTok' })}: ${ttLabel}`}
             >
-              <FrameStill src={videoUrl!} atMs={value.tiktokAtMs ?? 0} />
+              {own ? <Picture cover={own} /> : <FrameStill src={videoUrl!} atMs={value.tiktokAtMs ?? 0} />}
               <Badge provider="tiktok" />
+              <span className="absolute bottom-1 right-1 grid h-6 w-6 place-items-center rounded-full bg-accent text-[#1C1A14] ring-2 ring-white" aria-hidden="true">
+                <Pencil className="h-3 w-3" />
+              </span>
             </button>
-            <span className="text-[11px] font-medium text-muted">{value.tiktokAtMs == null ? 'TikTok · auto' : `TikTok · ${(value.tiktokAtMs / 1000).toFixed(1)}s`}</span>
+            <span className="text-[11px] font-medium text-muted">TikTok · {ttLabel}</span>
           </div>
         ) : null}
         {ttPhotos ? (
           <div className="flex flex-col gap-1.5">
-            <div className="flex gap-1.5" role="radiogroup" aria-label="TikTok cover photo">
+            <div className="flex gap-1.5" role="radiogroup" aria-label={fill(t('cover'), { name: 'TikTok' })}>
               {photos.slice(0, 10).map((u, i) => {
                 const on = (value.tiktokIndex ?? 0) === i;
                 return (
@@ -162,7 +153,7 @@ export default function CoverOptions({
                     type="button"
                     role="radio"
                     aria-checked={on}
-                    aria-label={`Photo ${i + 1}`}
+                    aria-label={`${t('photo')} ${i + 1}`}
                     onClick={() => onChange((prev) => ({ ...prev, tiktokIndex: i }))}
                     className={`relative h-12 w-12 overflow-hidden rounded-lg border-2 transition ${on ? 'border-ink' : 'border-transparent opacity-70 hover:opacity-100'}`}
                   >
@@ -172,23 +163,53 @@ export default function CoverOptions({
                 );
               })}
             </div>
-            <span className="text-[11px] font-medium text-muted">TikTok · cover photo</span>
+            <span className="text-[11px] font-medium text-muted">TikTok · {t('photo')}</span>
           </div>
         ) : null}
       </div>
-      {ttVideo && framing ? (
-        <FramePicker src={videoUrl!} atMs={value.tiktokAtMs} onChange={(ms) => onChange((prev) => ({ ...prev, tiktokAtMs: ms }))} onDone={() => setFraming(false)} />
+      {problem ? <p role="alert" className="mt-2 text-xs font-semibold text-amber-700 dark:text-amber-300">{problem}</p> : null}
+      {ttVideo && open ? (
+        <TikTokPanel
+          accounts={tiktok!}
+          value={value}
+          onChange={onChange}
+          videoUrl={videoUrl!}
+          onPick={(f) => void pick('tiktok', f)}
+          onDone={() => setOpen(false)}
+        />
       ) : null}
     </div>
   );
 }
 
-function Badge({ provider }: { provider: 'youtube' | 'instagram' | 'tiktok' }) {
+function Badge({ provider }: { provider: PicturePlatform }) {
   const bg = provider === 'youtube' ? '#FF0000' : provider === 'instagram' ? '#E1306C' : '#111111';
   return (
     <span className="absolute left-1 top-1 grid h-4 w-4 place-items-center rounded-[5px] text-white" style={{ background: bg }} aria-hidden="true">
-      <BrandIcon provider={provider} mono className="h-2.5 w-2.5" />
+      <BrandIcon provider={provider} mono mark={0.625} className="h-full w-full" />
     </span>
+  );
+}
+
+/** A picked picture. A stored one has no link for a moment, until it is signed. */
+function Picture({ cover, fit = 'object-cover' }: { cover: CoverPicture; fit?: string }) {
+  if (!cover.url) return <span className="absolute inset-0 animate-pulse bg-line" aria-hidden="true" />;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={cover.url} alt="" className={`absolute inset-0 h-full w-full ${fit}`} />;
+}
+
+function FileInput({ inputRef, onPick }: { inputRef: React.RefObject<HTMLInputElement | null>; onPick: (file: File | undefined) => void }) {
+  return (
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/jpeg,image/png,image/webp"
+      className="hidden"
+      onChange={(e) => {
+        onPick(e.target.files?.[0]);
+        e.target.value = '';
+      }}
+    />
   );
 }
 
@@ -199,14 +220,16 @@ function PictureTile({
   onPick,
   onClear,
 }: {
-  platform: PicturePlatform;
+  platform: 'youtube' | 'instagram';
   label: string;
-  cover?: { url: string };
+  cover?: CoverPicture;
   onPick: (file: File | undefined) => void;
   onClear: () => void;
 }) {
+  const t = useT(coverMessages);
   const input = useRef<HTMLInputElement>(null);
   const wide = platform === 'youtube';
+  const name = fill(t('cover'), { name: label });
   return (
     <div className="flex flex-col items-center gap-1.5">
       <div className="relative">
@@ -214,73 +237,113 @@ function PictureTile({
           type="button"
           onClick={() => input.current?.click()}
           className={`relative grid place-items-center overflow-hidden rounded-xl border border-line bg-surface text-faint transition hover:border-ink/40 hover:text-ink ${wide ? 'h-[54px] w-24' : 'h-24 w-[54px]'}`}
-          aria-label={cover ? `Change the ${label} cover` : `Add a ${label} cover`}
+          aria-label={`${name}: ${cover ? t('change') : t('choose')}`}
         >
-          {cover ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={cover.url} alt="" className="absolute inset-0 h-full w-full object-cover" />
-          ) : (
-            <span className="text-lg leading-none" aria-hidden="true">+</span>
-          )}
+          {cover ? <Picture cover={cover} /> : <span className="text-lg leading-none" aria-hidden="true">+</span>}
           <Badge provider={platform} />
         </button>
         {cover ? (
           <button
             type="button"
             onClick={onClear}
-            aria-label={`Remove the ${label} cover`}
+            aria-label={`${name}: ${t('remove')}`}
             className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-ink text-[11px] leading-none text-card shadow"
           >
             ×
           </button>
         ) : null}
-        <input
-          ref={input}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          className="hidden"
-          onChange={(e) => {
-            onPick(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-        />
+        <FileInput inputRef={input} onPick={onPick} />
       </div>
       <span className="text-[11px] font-medium text-muted">{label}</span>
     </div>
   );
 }
 
-/** The chosen frame, drawn by a paused video element (no canvas: a signed URL would taint it). */
-function FrameStill({ src, atMs }: { src: string; atMs: number }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const v = ref.current;
-    if (!v) return;
-    const seek = () => {
-      try {
-        v.currentTime = Math.max(0, atMs / 1000);
-      } catch {
-        /* not seekable yet */
-      }
-    };
-    if (v.readyState >= 1) seek();
-    else v.addEventListener('loadedmetadata', seek, { once: true });
-    return () => v.removeEventListener('loadedmetadata', seek);
-  }, [src, atMs]);
-  return <video ref={ref} src={src} muted playsInline preload="metadata" className="absolute inset-0 h-full w-full object-cover" aria-hidden="true" />;
-}
+const PILL = 'rounded-full border border-line px-3 py-1.5 text-xs font-semibold transition hover:border-ink/40';
 
-function FramePicker({
-  src,
-  atMs,
+function TikTokPanel({
+  accounts,
+  value,
   onChange,
+  videoUrl,
+  onPick,
   onDone,
 }: {
-  src: string;
-  atMs?: number;
-  onChange: (ms: number | undefined) => void;
+  accounts: { own: boolean; old: boolean; shop: boolean };
+  value: WebCovers;
+  onChange: (update: (prev: WebCovers) => WebCovers) => void;
+  videoUrl: string;
+  onPick: (file: File | undefined) => void;
   onDone: () => void;
 }) {
+  const t = useT(coverMessages);
+  const input = useRef<HTMLInputElement>(null);
+  const [source, setSource] = useState<'moment' | 'own'>(value.tiktok ? 'own' : 'moment');
+  /** The picture stays at hand while looking at the video, so going back does not lose it. */
+  const aside = useRef<CoverPicture | undefined>(undefined);
+  const mode = accounts.own ? source : 'moment';
+  const switchTo = (next: 'moment' | 'own') => {
+    if (next === source) return;
+    setSource(next);
+    if (next === 'moment') {
+      aside.current = value.tiktok;
+      onChange((prev) => ({ ...prev, tiktok: undefined }));
+    } else if (aside.current) {
+      const kept = aside.current;
+      onChange((prev) => ({ ...prev, tiktok: kept }));
+    }
+  };
+  const note = accounts.shop ? t('shop') : !accounts.own ? t('old') : mode === 'own' ? [t('video'), accounts.old ? t('mixed') : ''].filter(Boolean).join(' ') : null;
+
+  return (
+    <div className="mt-3 space-y-3 rounded-xl bg-surface p-3">
+      {accounts.own ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label={fill(t('cover'), { name: 'TikTok' })}>
+          {(['moment', 'own'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={source === k}
+              onClick={() => switchTo(k)}
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${source === k ? 'border-ink bg-ink text-card' : 'border-line bg-card text-ink hover:border-ink/40'}`}
+            >
+              {t(k)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {mode === 'moment' ? (
+        <FramePicker src={videoUrl} atMs={value.tiktokAtMs} onChange={(ms) => onChange((prev) => ({ ...prev, tiktokAtMs: ms }))} />
+      ) : (
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => input.current?.click()}
+            aria-label={value.tiktok ? t('change') : t('choose')}
+            className="relative grid h-40 w-[90px] shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-line bg-card text-xl text-faint transition hover:border-ink/40 hover:text-ink"
+          >
+            {value.tiktok ? <Picture cover={value.tiktok} fit="bg-black object-contain" /> : <span aria-hidden="true">+</span>}
+          </button>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+            <button type="button" onClick={() => input.current?.click()} className={`${PILL} text-ink`}>{value.tiktok ? t('change') : t('choose')}</button>
+            {value.tiktok ? (
+              <button type="button" onClick={() => onChange((prev) => ({ ...prev, tiktok: undefined }))} className={`${PILL} text-muted`}>{t('remove')}</button>
+            ) : null}
+          </div>
+          <FileInput inputRef={input} onPick={onPick} />
+        </div>
+      )}
+      <div className="space-y-1 text-[11px] leading-relaxed text-muted">
+        {note ? <p>{note}</p> : null}
+        <p>{t('until')}</p>
+      </div>
+      <button type="button" onClick={onDone} className="rounded-full bg-ink px-4 py-1.5 text-xs font-semibold text-card transition hover:opacity-90">{t('done')}</button>
+    </div>
+  );
+}
+
+function FramePicker({ src, atMs, onChange }: { src: string; atMs?: number; onChange: (ms: number | undefined) => void }) {
+  const t = useT(coverMessages);
   const [duration, setDuration] = useState(0);
   const ref = useRef<HTMLVideoElement>(null);
   const at = atMs ?? 0;
@@ -288,9 +351,9 @@ function FramePicker({
     const v = ref.current;
     if (v && v.readyState >= 1 && Math.abs(v.currentTime * 1000 - at) > 40) v.currentTime = at / 1000;
   }, [at]);
-  const top = Math.max(0, duration * 1000 - 250);
+  const top = Math.max(0, duration * 1000 - COVER_END_GAP_MS);
   return (
-    <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface p-2.5">
+    <div className="flex items-center gap-3">
       <video
         ref={ref}
         src={src}
@@ -316,11 +379,11 @@ function FramePicker({
           v.addEventListener('durationchange', settle);
           v.currentTime = 1e7;
         }}
-        className="h-28 w-16 shrink-0 rounded-lg bg-black object-cover"
+        className="h-40 w-[90px] shrink-0 rounded-xl bg-black object-contain"
       />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between text-[11px] font-medium text-muted">
-          <span>Drag to the frame TikTok shows</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted">
+          <span>{t('drag')}</span>
           <span className="tabular-nums text-ink">{(at / 1000).toFixed(1)}s</span>
         </div>
         <input
@@ -331,16 +394,14 @@ function FramePicker({
           value={Math.min(at, top || at)}
           onChange={(e) => onChange(Number(e.target.value))}
           disabled={!duration}
-          aria-label="TikTok cover frame"
+          aria-label={fill(t('cover'), { name: 'TikTok' })}
+          aria-valuetext={`${(at / 1000).toFixed(1)}s`}
           className="mt-2 w-full"
           style={{ '--p': `${top ? (Math.min(at, top) / top) * 100 : 0}%` } as React.CSSProperties}
         />
-        <div className="mt-1.5 flex gap-3 text-xs font-semibold">
-          <button type="button" onClick={onDone} className="text-ink hover:underline">Done</button>
-          {atMs != null ? (
-            <button type="button" onClick={() => onChange(undefined)} className="text-muted hover:text-ink">Use the first frame</button>
-          ) : null}
-        </div>
+        {atMs != null ? (
+          <button type="button" onClick={() => onChange(undefined)} className={`${PILL} mt-2 text-muted hover:text-ink`}>{t('first')}</button>
+        ) : null}
       </div>
     </div>
   );
