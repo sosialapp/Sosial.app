@@ -1,6 +1,12 @@
 // inbox-send — queue a DM send for the unified sync worker (p92).
 //
 // POST { conversation_id, text }
+//   WhatsApp also: file { path, mime, name, size } uploaded through the media
+//   function's chat-upload (text is then its caption), or
+//   reaction { message_id, emoji } ("" takes it back), or
+//   reply_to: the WhatsApp id of the message this one answers (p379), or
+//   template { id, values } (p375): also after 24 hours; file only when the
+//   template has a photo, video or PDF on top and none of its own.
 // → 200 { queued: true } | { ok:false, error, upgrade? } | hard errors
 //
 // Gates: user JWT → active membership of the conversation's workspace →
@@ -11,6 +17,8 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { CAPTION_MAX, goodReaction, type OutFile, readOutFile } from "../_shared/chatFiles.ts";
+import { asText, cannotSend, filled, HEADER_FILES, readValues, viewOf } from "../_shared/whatsappTemplates.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -26,7 +34,7 @@ function bad(msg: string, status = 400): Response {
 }
 
 // p249: Telegram (people who started the bot) and VK community messages.
-const SUPPORTED = new Set(["facebook", "instagram", "mastodon", "bluesky", "telegram", "vk", "tiktok_business"]);
+const SUPPORTED = new Set(["facebook", "instagram", "mastodon", "bluesky", "telegram", "vk", "tiktok_business", "whatsapp"]);
 const NOT_YET: Record<string, string> = {
   threads: "Unified Inbox for Threads is coming in the next release.",
   youtube: "Messaging is not offered by the YouTube API.",
@@ -64,15 +72,19 @@ serve(async (req: Request): Promise<Response> => {
   const conversationId = String(body["conversation_id"] ?? "");
   const text = String(body["text"] ?? body["message"] ?? "").trim();
   if (!conversationId) return fail("conversation_id required.");
-  if (!text) return fail("Write a message first.");
-  if (text.length > 2000) return fail(`Messages are limited to 2000 characters.`);
+  const reaction = body["reaction"] as { message_id?: unknown; emoji?: unknown } | undefined;
+  const wantsFile = !!body["file"];
+  const template = body["template"] as { id?: unknown; values?: unknown } | undefined;
+  const replyTo = String(body["reply_to"] ?? "").slice(0, 300);
+  if (!text && !wantsFile && !reaction && !template) return fail("Write a message first.");
+  if (text.length > 4096) return fail("Messages are limited to 4096 characters.");
 
   const admin = createClient(supaUrl, serviceKey);
 
   // Conversation → channel → workspace, never client-supplied.
   const { data: conv, error: cvErr } = await admin
     .from("conversations")
-    .select("id, workspace_id, channel_id")
+    .select("id, workspace_id, channel_id, platform, last_in_at")
     .eq("id", conversationId)
     .maybeSingle();
   if (cvErr || !conv) return fail("Conversation not found, refresh your inbox.");
@@ -108,17 +120,66 @@ serve(async (req: Request): Promise<Response> => {
   if ((ch as any).status !== "connected") return fail("That channel is disconnected, reconnect it in Connect.");
   const provider = String((ch as any).provider);
   if (NOT_YET[provider]) return fail(NOT_YET[provider]);
+  if (provider !== "whatsapp" && (wantsFile || reaction || template || replyTo)) return fail("Files, templates, reactions and quotes can only be sent on WhatsApp.");
+  if (provider !== "whatsapp" && text.length > 2000) return fail("Messages are limited to 2000 characters.");
+  if (provider === "whatsapp") {
+    const { data: allowed } = await admin.rpc("crm_allowed", { p_workspace: workspace_id });
+    if (allowed !== true) return fail("WhatsApp is part of the Ultimate plan.", true);
+    const lastIn = Date.parse(String((conv as any).last_in_at ?? ""));
+    if (!template && !(lastIn > Date.now() - 24 * 3600 * 1000)) {
+      return fail("WhatsApp only lets you reply within 24 hours of their last message. You can reply again when they write.");
+    }
+  }
   // X only with the X inbox switch on (self-hosted installs; off on the hosted service).
   const xOn = provider === "x" && (await admin.rpc("x_inbox_enabled")).data === true;
   if (!SUPPORTED.has(provider) && !xOn) return fail("This channel cannot send direct messages.");
 
-  const { error: qErr } = await admin.rpc("enqueue_send_message", {
-    p_channel: (ch as any).id,
-    p_conversation: conversationId,
-    p_text: text,
-  });
+  let file: OutFile | null = null;
+  if (wantsFile) {
+    const f = readOutFile(body["file"], workspace_id, String((ch as any).id));
+    if (typeof f === "string") return fail(f);
+    if (text.length > CAPTION_MAX) return fail(`The words with a file can be up to ${CAPTION_MAX} characters.`);
+    file = f;
+  }
+  if (reaction && !goodReaction(reaction.emoji)) return fail("Pick one emoji.");
+
+  if (template) {
+    const id = String(template.id ?? "");
+    const { data: row } = /^[0-9a-f-]{36}$/i.test(id)
+      ? await admin.from("whatsapp_templates").select("id,name,language,format,components,file").eq("id", id).eq("workspace_id", workspace_id).maybeSingle()
+      : { data: null };
+    // deno-lint-ignore no-explicit-any
+    const t = row as any;
+    if (!t) return fail("This template is gone. Pick another one.");
+    const never = cannotSend(t);
+    if (never) return fail(never);
+    const got = readValues(t, template.values);
+    if ("error" in got) return fail(got.error);
+    const view = viewOf(t);
+    const needs = ["image", "video", "document"].includes(view.header.kind);
+    const top = needs ? file ?? t.file : null;
+    if (needs && (!top || HEADER_FILES[top.mime]?.kind !== view.header.kind)) {
+      return fail(`This template needs a ${view.header.kind === "image" ? "photo" : view.header.kind === "video" ? "MP4 video" : "PDF"} on top. Add one.`);
+    }
+    const { error } = await admin.rpc("whatsapp_queue_template", {
+      p_conversation: conversationId, p_template: t.id, p_text: asText(filled(t, got.values)), p_values: got.values,
+      p_extra: view.buttons.length ? { choices: view.buttons.map((b) => b.text) } : {}, p_file: top,
+    });
+    if (error) return fail(error.code === "22023" ? error.message : `Could not queue the message (${error.message}).`);
+    return Response.json({ ok: true, queued: true }, { headers: CORS });
+  }
+
+  const { error: qErr } = reaction
+    ? await admin.rpc("whatsapp_queue_reaction", { p_conversation: conversationId, p_message: String(reaction.message_id ?? ""), p_emoji: reaction.emoji })
+    : replyTo
+    ? await admin.rpc("whatsapp_queue_reply", { p_conversation: conversationId, p_reply: replyTo, p_text: text, p_file: file })
+    : file
+    ? await admin.rpc("whatsapp_queue_file", { p_conversation: conversationId, p_text: text, p_file: file })
+    : await admin.rpc("enqueue_send_message", { p_channel: (ch as any).id, p_conversation: conversationId, p_text: text });
   if (qErr) {
-    if (/invalid_message/i.test(String(qErr.message))) return fail("Write a message between 1 and 2000 characters.");
+    if (/invalid_reaction|invalid input syntax/i.test(String(qErr.message))) return fail("You can only react to messages they sent in the last 30 days.");
+    if (/invalid_reply/i.test(String(qErr.message))) return fail("You can only quote messages from the last 30 days that are still there.");
+    if (/invalid_message/i.test(String(qErr.message))) return fail(`Write a message between 1 and ${provider === "whatsapp" ? 4096 : 2000} characters.`);
     return fail(`Could not queue the message (${qErr.message}).`);
   }
   return Response.json({ ok: true, queued: true }, { headers: CORS });

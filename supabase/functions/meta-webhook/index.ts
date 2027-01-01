@@ -176,11 +176,16 @@ serve(async (req: Request): Promise<Response> => {
   const bucket = Math.floor(Date.now() / WEBHOOK_WINDOW_MS);
   const runAt = new Date((bucket + 1) * WEBHOOK_WINDOW_MS + 2_000).toISOString();
 
-  const queue = (kind: string, channelId: string) => {
-    const idempotency_key = `wh:${kind}:${channelId}:${bucket}`;
+  const queue = (
+    kind: string,
+    channelId: string,
+    extra: Record<string, unknown> = {},
+    keySuffix = "",
+  ) => {
+    const idempotency_key = `wh:${kind}:${channelId}${keySuffix}:${bucket}`;
     jobs.set(idempotency_key, {
       kind,
-      payload: { channel_id: channelId },
+      payload: { channel_id: channelId, ...extra },
       run_at: runAt,
       idempotency_key,
     });
@@ -217,7 +222,19 @@ serve(async (req: Request): Promise<Response> => {
     const values = Array.isArray(payload?.values) ? payload.values : payload?.values ? [payload.values] : [];
     const fields = new Set(values.map((v: any) => String(v?.field ?? "")));
     if (fields.has("replies") || fields.has("mentions") || (!fields.size && String(payload?.topic ?? "") === "moderate")) {
-      for (const id of ids) queue("sync_comments", id);
+      // A replies webhook carries the root post id in target_id. Queue that
+      // exact thread and let the worker skip the normal comment cadence, so
+      // the comment is stored (and comment.created delivered) in seconds.
+      const replyPostId = fields.has("replies")
+        ? String(payload?.target_id ?? payload?.id ?? "").trim().slice(0, 200)
+        : "";
+      const extra: Record<string, unknown> = {
+        on_demand: true,
+        webhook: true,
+        ...(replyPostId ? { post_id: replyPostId } : {}),
+      };
+      const suffix = replyPostId ? `:${replyPostId}` : "";
+      for (const id of ids) queue("sync_comments", id, extra, suffix);
     }
   } else {
     // Instagram Login has two ids for one account: the app-scoped id in

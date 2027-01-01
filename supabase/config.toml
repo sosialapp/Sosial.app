@@ -521,3 +521,21 @@ enabled = true
 # so the gateway must not verify it; the function does its own check.
 verify_jwt = false
 entrypoint = "./functions/post-ready-email/index.ts"
+
+[functions.whatsapp-webhook]
+enabled = true
+# Meta calls this directly; auth is X-Hub-Signature-256 (META_APP_SECRET).
+verify_jwt = false
+entrypoint = "./functions/whatsapp-webhook/index.ts"
+
+[functions.whatsapp-connect]
+enabled = true
+# Browser-invoked with the user's JWT; role and plan checked inside.
+verify_jwt = true
+entrypoint = "./functions/whatsapp-connect/index.ts"
+
+[functions.whatsapp-templates]
+enabled = true
+# Browser-invoked with the user's JWT; role and plan checked inside.
+verify_jwt = true
+entrypoint = "./functions/whatsapp-templates/index.ts"

@@ -17,6 +17,8 @@
 //   sign        { items:[{path,bucket?}], expiresIn? } → { urls:[] }
 //   delete      { mediaId } → { ok:true }
 //   public      { path, bucket? } → { url }   (blog-media, app-admin only)
+//   chat-upload { conversationId | channelId, mimeType, size } → { path, url }  (a file to
+//                 send to a WhatsApp customer, p371; inbox-send sends it)
 //
 // 200 · 400 bad input · 401 not signed in · 403 not allowed · 413 too big
 //     · 409 conflict · 500 misconfigured · 502 upstream (R2) failure
@@ -32,6 +34,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { AwsClient } from "https://esm.sh/aws4fetch@1.0.20";
+import { chatFilePath, chatFileProblem } from "../_shared/chatFiles.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -39,7 +42,9 @@ const CORS: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type, apikey, x-client-info",
 };
 
-const BUCKETS = new Set(["post-media", "blog-media"]);
+// chat-files: what customers sent on WhatsApp (p364). Only the web server may
+// ask for those, after it checked that the person may read that chat.
+const BUCKETS = new Set(["post-media", "blog-media", "chat-files"]);
 const GET_MAX = 7 * 24 * 3600; // Dev.to article images are fetched days later
 const PUT_MAX = 3600;
 
@@ -209,6 +214,27 @@ serve(async (req: Request): Promise<Response> => {
   };
 
   try {
+    /* ---------------------------------------------------- chat-upload --- */
+    if (action === "chat-upload") {
+      const mime = String(body["mimeType"] ?? "");
+      const wrong = chatFileProblem(mime, Number(body["size"]));
+      if (wrong) return bad(wrong, 413);
+      // channelId: a file for an automatic reply, before there is a chat (p372).
+      const channelId = String(body["channelId"] ?? "");
+      const { data: found } = channelId
+        ? await admin.from("connected_channels").select("workspace_id, channel_id:id, platform:provider").eq("id", channelId).maybeSingle()
+        : await admin.from("conversations").select("workspace_id, channel_id, platform").eq("id", String(body["conversationId"] ?? "")).maybeSingle();
+      const conv = found as { workspace_id: string; channel_id: string; platform: string } | null;
+      if (!conv || conv.platform !== "whatsapp") return bad("Files can only be sent in WhatsApp chats.");
+      if (!(await isMember(conv.workspace_id))) return bad("Not a member of this workspace.", 403);
+      const { data: mayUse } = await admin.rpc("member_can_use_channel", { p_user: userId, p_channel: conv.channel_id });
+      if (mayUse !== true) return bad("You do not have access to this channel.", 403);
+      const { data: allowed } = await admin.rpc("crm_allowed", { p_workspace: conv.workspace_id });
+      if (allowed !== true) return bad("WhatsApp is part of the Ultimate plan.", 403);
+      const path = chatFilePath(mediaEnv, conv.workspace_id, conv.channel_id, crypto.randomUUID(), mime);
+      return Response.json({ path, url: await signPresigned("PUT", "chat-files", path, mime, 900) }, { headers: CORS });
+    }
+
     /* ----------------------------------------------------------- init --- */
     if (action === "init") {
       const workspaceId = String(body["workspaceId"] ?? "");
@@ -463,7 +489,7 @@ serve(async (req: Request): Promise<Response> => {
         ? (Array.isArray(body["items"]) ? body["items"] : [])
         : [{ path: body["path"], bucket: body["bucket"] }];
       if (items.length === 0 || items.length > 100) return bad("1–100 items required.");
-      const clean: { bucket: string; path: string }[] = [];
+      const clean: { bucket: string; path: string; name?: string }[] = [];
       for (const it of items) {
         const bucket = String((it as Record<string, unknown>)["bucket"] ?? "post-media");
         const path = (it as Record<string, unknown>)["path"];
@@ -476,6 +502,13 @@ serve(async (req: Request): Promise<Response> => {
           if (!ws || !(await isMember(ws))) {
             return bad("Not a member of this workspace.", 403);
           }
+        } else if (bucket === "chat-files") {
+          if (!isService) return bad("Not allowed.", 403);
+          const name = String((it as Record<string, unknown>)["filename"] ?? "").replace(/[\u0000-\u001f"\\]/g, "").slice(0, 150);
+          if (name) {
+            clean.push({ bucket, path, name });
+            continue;
+          }
         } else if (!(await isAdmin())) {
           return bad("App admins only.", 403);
         }
@@ -483,7 +516,9 @@ serve(async (req: Request): Promise<Response> => {
       }
       const ttl = expiresIn(body["expiresIn"], GET_MAX) || 3600;
       const urls = await Promise.all(
-        clean.map((it) => signPresigned("GET", it.bucket, it.path, "", ttl)),
+        clean.map((it) => signPresigned("GET", it.bucket, it.path, "", ttl, it.name
+          ? { "response-content-disposition": `attachment; filename="${it.name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(it.name)}` }
+          : {})),
       );
       if (action === "get") {
         const url = urls[0];
