@@ -628,7 +628,7 @@ export default function StudioCanvas({
                   {sl.platform === 'whatsapp' ? (
                     <span style={{ ...ff(sl.font, true), fontSize: iconSize * 0.42, color: ic.glyph }}>WA</span>
                   ) : (
-                    <BrandIcon provider={sl.platform as 'instagram'} mono className="h-[62%] w-[62%]" />
+                    <BrandIcon provider={sl.platform as 'instagram'} mono mark={0.62} className="h-full w-full" />
                   )}
                 </span>
                 {sl.handle ? (
@@ -925,7 +925,8 @@ function PfpRow({ page, k }: { page: PostPage; k: number }) {
                     <BrandIcon
                       provider={sl.platform as 'instagram'}
                       mono
-                      className="h-[62%] w-[62%]"
+                      mark={0.62}
+                      className="h-full w-full"
                     />
                   )}
                 </span>

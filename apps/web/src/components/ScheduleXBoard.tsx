@@ -11,9 +11,11 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import SafeImg from '@/components/SafeImg';
 import StatusIcon from '@/components/StatusIcon';
+import CancelPostDialog, { canCancel } from '@/components/CancelPostDialog';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Send, SlidersHorizontal } from '@/components/icons';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Send, SlidersHorizontal, Trash2, X } from '@/components/icons';
 import SlotBoard from '@/components/calendar/SlotBoard';
+import { OwnTexts } from '@/components/ChannelTexts';
 import { byHour, composeHref, createAtFor, hourLabel } from '@/lib/calendarSlots';
 import type { ConnectedChannel, MediaAssetRow, PostWithTargets } from '@/lib/types';
 import ChannelAvatar, { ChannelAvatarStack } from '@/components/ChannelAvatar';
@@ -37,6 +39,7 @@ import {
 import { POST_STATUS_META, providerMeta } from '@/lib/providers';
 import { imageThumb, THUMB_WIDTHS } from '@/lib/media';
 import { useLocale, useMessages, useT } from '@/lib/i18n/client';
+import { cancelPostMessages } from '@/lib/i18n/cancelPost';
 import { fill } from '@/lib/i18n/locales';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -181,6 +184,7 @@ function TimeEditor({
   onSave,
   onSaveChannels,
   onPublish,
+  onCancel,
   busy,
 }: {
   post: PostWithTargets;
@@ -189,9 +193,11 @@ function TimeEditor({
   onSave: (iso: string) => void;
   onSaveChannels: (times: { channelId: string; iso: string }[]) => void;
   onPublish: () => void;
+  onCancel: () => void;
   busy: boolean;
 }) {
   const t = useMessages();
+  const tc = useT(cancelPostMessages);
   const init = partsOf(post.scheduled_at);
   const [hh, setHh] = useState(init.h);
   const [mm, setMm] = useState(init.m);
@@ -216,7 +222,7 @@ function TimeEditor({
   };
 
   return (
-    <div className="mt-4 border-t border-line-soft pt-4">
+    <div className="mt-4 border-t border-line-soft bg-inherit pt-4">
       <div className="flex items-center justify-between gap-2">
         <p className="eyebrow">{t('calMoveTo')}</p>
         {post.status !== 'sent' ? (
@@ -253,15 +259,12 @@ function TimeEditor({
                       }));
                     }}
                     aria-label={fill(t('calHour'), { label: meta.label })}
-                    className="field !h-8 !w-[6.5rem] !py-0 !text-center !text-xs tabular-nums"
+                    className="field !h-9 !w-auto min-w-[7rem] shrink-0 !px-3 !py-0 !text-xs tabular-nums"
                   />
                 </div>
               );
             })}
           </div>
-          <Button className="mt-2 !h-9 w-full !px-3.5 !py-0 !text-xs" onClick={() => savePerChannel()} disabled={busy}>
-            {t('calSaveTimes')}
-          </Button>
         </>
       ) : (
         <div className="mt-2 flex items-center gap-2">
@@ -276,7 +279,7 @@ function TimeEditor({
                 setHh(Number(h));
                 setMm(Number(m));
               }}
-              className="field !h-9 !w-[7.25rem] !py-0 !text-center !text-sm tabular-nums"
+              className="field !h-9 !w-auto min-w-[7.5rem] !px-3 !py-0 !text-sm tabular-nums"
             />
           </label>
           <Button className="!h-9 shrink-0 !px-3.5 !py-0 !text-xs" onClick={() => applyAll(hh, mm)} disabled={busy}>
@@ -285,11 +288,28 @@ function TimeEditor({
         </div>
       )}
 
-      <div className="mt-3 flex items-center gap-2 border-t border-line-soft pt-2.5">
+      {/* Stays in view while a small window scrolls. */}
+      <div className="sticky bottom-0 z-10 -mx-5 mt-2 flex flex-wrap items-center gap-2 border-t border-line-soft bg-inherit px-5 pt-2.5 pb-2.5">
         {post.status !== 'sent' && post.status !== 'partial' && !onlyMyTap ? (
           <Button variant="outline" className="!h-9 !px-3.5 !py-0 !text-xs" onClick={onPublish} disabled={busy}>
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {t('cpPostNow')}
+          </Button>
+        ) : null}
+        {canCancel(post) || post.status === 'draft' || post.status === 'failed' ? (
+          <Button
+            variant="outline"
+            className="!h-9 !px-3.5 !py-0 !text-xs !text-[#9F2F2D] dark:!text-[#f2a8a8]"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            {canCancel(post) ? <X className="h-3.5 w-3.5" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            {tc(canCancel(post) ? 'cancel' : 'del')}
+          </Button>
+        ) : null}
+        {perChannel ? (
+          <Button className="ml-auto !h-9 !px-5 !py-0 !text-xs" title={t('calSaveTimes')} onClick={() => savePerChannel()} disabled={busy}>
+            {t('hubSave')}
           </Button>
         ) : null}
       </div>
@@ -331,6 +351,8 @@ export default function ScheduleXBoard({
     return new Date();
   });
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  /** The open post's "Cancel post" question is showing. */
+  const [cancelling, setCancelling] = useState(false);
   /** The post being finished on its network with one tap (Substack). */
   const [oneTap, setOneTap] = useState<OneTap | null>(null);
   const [selectedKey, setSelectedKey] = useState(() => dayKey(new Date()));
@@ -444,11 +466,12 @@ export default function ScheduleXBoard({
   const selectedPost = posts.find((p) => p.id === selectedPostId) ?? null;
 
   /*
-   * The post popup shows its media whole, with no scrolling: measure what the
-   * dialog's cap (88dvh phone / 90vh desktop) leaves after the header, text
-   * and time editor, and give the media exactly that. CSS alone can't: the
-   * dialog only has a max-height, so a percentage cap on the image never
-   * resolves, the image renders full size and the box crops it.
+   * The post popup shows its media whole: measure what the dialog's cap
+   * (88dvh phone / 90vh desktop) leaves after the header, text and time
+   * editor, and give the media exactly that. CSS alone can't: the dialog only
+   * has a max-height, so a percentage cap on the image never resolves, the
+   * image renders full size and the box crops it. On a small window the media
+   * stops at 120px and the dialog scrolls, so nothing sits on top of the times.
    */
   const dialogRef = useRef<HTMLDivElement>(null);
   const mediaBoxRef = useRef<HTMLDivElement>(null);
@@ -462,7 +485,7 @@ export default function ScheduleXBoard({
       const cap = window.innerHeight * (window.innerWidth >= 640 ? 0.9 : 0.88);
       // Everything in the dialog except the media box (its padding included).
       const others = dlg.scrollHeight - box.offsetHeight;
-      setMediaRoom(Math.max(140, Math.floor(cap - others - 2)));
+      setMediaRoom(Math.max(120, Math.floor(cap - others - 4)));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -872,7 +895,7 @@ export default function ScheduleXBoard({
               onClick={() => setSelectedPostId(null)}
               className="absolute inset-0 cursor-default bg-black/40 backdrop-blur-[2px]"
             />
-            <div ref={dialogRef} className="relative flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-card px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl sm:pt-5">
+            <div ref={dialogRef} className="relative flex max-h-[88dvh] w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-t-3xl border border-line bg-card px-5 pt-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl sm:pt-5">
               <span className="mx-auto mb-3 block h-1 w-10 rounded-full bg-line sm:hidden" aria-hidden="true" />
               <div className="mb-3 flex items-center justify-between gap-2">
               <p className="eyebrow">
@@ -926,7 +949,7 @@ export default function ScheduleXBoard({
                 .filter((m) => m.src);
               const text = (p.body || p.title || '').trim();
               return (
-                <div className="flex min-h-0 flex-1 flex-col gap-3 pb-4">
+                <div className="flex shrink-0 flex-col gap-3">
                   <div className="flex shrink-0 items-center gap-3">
                     {who.length ? <ChannelAvatarStack accounts={who} size={32} max={6} ring="card" /> : null}
                     <div className="min-w-0 flex-1">
@@ -935,16 +958,19 @@ export default function ScheduleXBoard({
                     </div>
                     <Badge className={`${st.className} shrink-0`}>{readyTarget(p.post_targets) ? t('stReady') : st.label}</Badge>
                   </div>
-                  {p.title && p.body && p.title.trim() !== p.body.trim() ? (
+                  {p.title && p.body && !p.body.trim().startsWith(p.title.trim()) ? (
                     <p className="shrink-0 text-[15px] font-extrabold leading-snug text-ink">{p.title}</p>
                   ) : null}
                   {text ? (
-                    <p className="max-h-[20vh] shrink-0 overflow-y-auto whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">
+                    <p className="max-h-[14vh] shrink-0 overflow-y-auto [@media(min-height:860px)]:max-h-[20vh] whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink">
                       {p.body || p.title}
                     </p>
                   ) : (
                     <p className="shrink-0 text-sm text-muted">{t('noTextMedia')}</p>
                   )}
+                  <div className="max-h-[24vh] shrink-0 overflow-y-auto empty:hidden">
+                    <OwnTexts post={p} open />
+                  </div>
                   {items.length ? (
                     <div ref={mediaBoxRef} className="flex shrink-0 flex-col gap-2">
                       {items.map((m) => (
@@ -998,6 +1024,7 @@ export default function ScheduleXBoard({
                 onSave={(iso) => void retime(selectedPost.id, iso)}
                 onSaveChannels={(times) => void persistChannels(times)}
                 onPublish={() => void publishNow()}
+                onCancel={() => setCancelling(true)}
                 busy={pending}
               />
             )}
@@ -1760,6 +1787,7 @@ export default function ScheduleXBoard({
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-1 pb-3 sm:px-2">
           <div className="w-full sm:w-auto">
             <SegmentedPills
+              tour="calendar-views"
               ariaLabel={t('calMonth')}
               role="tablist"
               variant="paper"
@@ -1906,6 +1934,7 @@ export default function ScheduleXBoard({
         <span className="hidden flex-1 sm:block" />
         <div className="flex w-full items-center gap-2 sm:w-auto">
           <SegmentedPills
+            tour="calendar-views"
             ariaLabel={t('dockCalendar')}
             role="tablist"
             value={view}
@@ -1920,6 +1949,7 @@ export default function ScheduleXBoard({
                 type="button"
                 aria-label={t('filters')}
                 title={t('filters')}
+                data-tour="calendar-filter"
                 className="icon-btn relative !bg-surface !text-ink"
               >
                 <SlidersHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -1995,7 +2025,10 @@ export default function ScheduleXBoard({
         </div>
       )}
 
-      <div className="min-w-0 px-1 pt-4 pb-6 sm:px-2 lg:p-0">
+      <div
+        className="min-w-0 px-1 pt-4 pb-6 sm:px-2 lg:p-0"
+        data-tour={mounted && !narrow && (view === 'day' || view === 'week' || view === 'month') ? 'calendar-board' : undefined}
+      >
         {view === 'year' ? (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -2173,6 +2206,17 @@ export default function ScheduleXBoard({
       </div>
 
       {detailsPortal}
+      {selectedPost && cancelling ? (
+        <CancelPostDialog
+          parts={chainOf(selectedPost.id)}
+          onClose={() => setCancelling(false)}
+          onDone={() => {
+            setCancelling(false);
+            setSelectedPostId(null);
+            startTransition(() => router.refresh());
+          }}
+        />
+      ) : null}
       {oneTapDialog}
     </div>
   );

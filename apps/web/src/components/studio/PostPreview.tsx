@@ -1,20 +1,22 @@
 import { useEffect, useState } from 'react';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import { ChromeIcon, VERIFIED_SEAL } from '@/components/studio/blocks';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import { providerMeta } from '@/lib/providers';
 import { isOneTap } from '@/lib/substack';
+import FrameStill from '@/components/FrameStill';
+import { coverMessages } from '@/lib/i18n/covers';
 import TaggablePhoto, { type PhotoTagging } from '@/components/studio/TaggablePhoto';
 
 /**
  * Pure single-card post preview in each network's own post style, no
- * canvas background, no bottom avatar row, no watermark. Only the five
+ * canvas background, no bottom avatar row, no watermark. Only the
  * networks with a faithful sealed style get one; everything else renders
  * an honest "no preview" note instead of a fake mock.
  */
 
-export const PREVIEWABLE = ['facebook', 'instagram', 'threads', 'x', 'bluesky'];
+export const PREVIEWABLE = ['facebook', 'instagram', 'threads', 'x', 'bluesky', 'tiktok', 'tiktok_business'];
 
 function Head({ handle, avatarUrl, provider, verified, dotsV }: { handle: string; avatarUrl?: string; provider: string; verified?: boolean; dotsV?: boolean }) {
   return (
@@ -179,6 +181,35 @@ function Actions({ items }: { items: { icon: string; size?: number }[] }) {
   );
 }
 
+/** A TikTok post before anyone presses play: the cover, full height, with the caption over it. */
+function TikTokCard({ handle, avatarUrl, body, imageUrl, videoUrl, atMs }: { handle: string; avatarUrl?: string; body: string; imageUrl?: string; videoUrl?: string; atMs: number }) {
+  const t = useT(coverMessages);
+  const fit = 'absolute inset-0 h-full w-full object-contain';
+  return (
+    <article className="relative mx-auto aspect-[9/16] w-full max-w-[250px] overflow-hidden rounded-2xl bg-black text-white">
+      {imageUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={imageUrl} alt="" className={fit} />
+      ) : videoUrl ? (
+        <FrameStill src={videoUrl} atMs={atMs} className={fit} />
+      ) : null}
+      {imageUrl || videoUrl ? (
+        <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold">{t('title')}</span>
+      ) : null}
+      <div className="absolute bottom-24 right-2.5 flex flex-col items-center gap-4 [filter:drop-shadow(0_0_2px_rgba(0,0,0,.7))]">
+        <ChannelAvatar provider="tiktok" avatar={avatarUrl} size={34} badge={false} />
+        {['ig-heart', 'ig-comment', 'ig-bookmark', 'fb-share'].map((icon) => (
+          <ChromeIcon key={icon} name={icon} size={24} color="currentColor" />
+        ))}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-3 pr-14 pt-10">
+        <p className="truncate text-[13px] font-bold">{handle}</p>
+        {body ? <p className="mt-0.5 line-clamp-2 text-xs leading-snug [overflow-wrap:anywhere]">{body}</p> : null}
+      </div>
+    </article>
+  );
+}
+
 export default function PostPreview({
   provider,
   handle,
@@ -188,6 +219,7 @@ export default function PostPreview({
   videoUrl,
   verified,
   tagging,
+  cover,
 }: {
   provider: string;
   handle: string;
@@ -204,6 +236,8 @@ export default function PostPreview({
   verified?: boolean;
   /** Instagram only: tap the photo to place photo tags. */
   tagging?: PhotoTagging;
+  /** TikTok only: the picked cover, a moment of the video or an own picture. */
+  cover?: { atMs?: number; imageUrl?: string };
 }) {
   const t = useMessages();
   const meta = providerMeta(provider);
@@ -214,6 +248,10 @@ export default function PostPreview({
         <p className="mt-1 text-xs text-muted">{isOneTap(provider) ? fill(t('otHint'), { n: meta.label }) : t('cpNoPreview')}</p>
       </div>
     );
+  }
+
+  if (provider === 'tiktok' || provider === 'tiktok_business') {
+    return <TikTokCard handle={handle} avatarUrl={avatarUrl} body={body} imageUrl={cover?.imageUrl || imageUrl} videoUrl={videoUrl} atMs={cover?.atMs ?? 0} />;
   }
 
   if (provider === 'instagram') {

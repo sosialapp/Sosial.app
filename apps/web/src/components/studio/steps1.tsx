@@ -430,7 +430,7 @@ export function PhotoSocialsStep({ page, patchPfp, patchPage }: Pick<StepApi, 'p
                     className="flex h-8 w-8 items-center justify-center rounded-[10px] ring-1 ring-black/10 dark:ring-white/25"
                     style={{ backgroundColor: providerMeta(pl).color }}
                   >
-                    <BrandIcon provider={pl} mono className="h-4 w-4 text-white" />
+                    <BrandIcon provider={pl} mono mark={0.5} className="h-full w-full text-white" />
                   </span>
                   <span className="flex-1 text-sm font-bold">{providerMeta(pl).label}</span>
                   <Toggle on={on} onPress={() => toggle(pl)} label={`${providerMeta(pl).label} badge`} />

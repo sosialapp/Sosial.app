@@ -44,6 +44,9 @@ import {
 import type { ConnectedChannel, MediaAssetRow, PostWithTargets, WorkspaceInfo } from '@/lib/types';
 import { gridThumb } from '@/lib/media';
 import { fetchPosts, signAssetUrls } from '@/lib/posts';
+import { coversOfTargets, type WebCovers } from '@/lib/webCovers';
+import { youtubeOfTargets, type YoutubeChoice } from '@/lib/youtubePost';
+import { savedTexts, type ChannelTexts } from '@/lib/channelTexts';
 import { parseTags } from '@/lib/mentions';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -400,6 +403,12 @@ export default function CreateHub({
     tagSpots: Record<string, { x: number; y: number }>;
     /** Per-provider format picked last time ("post+story" and so on). */
     formats: Record<string, string>;
+    /** Channels with their own text, by channel id. */
+    texts: ChannelTexts;
+    /** The covers picked last time. */
+    covers: WebCovers;
+    /** The YouTube title and who can see the video. */
+    youtube: YoutubeChoice;
     /** Existing assets per part: id kept for the save, url only for preview. */
     mediaParts: { mediaId: string; url?: string; kind: 'image' | 'video' }[][];
     /**
@@ -817,6 +826,9 @@ export default function CreateHub({
       tags,
       tagSpots,
       formats,
+      texts: parts.length === 1 ? savedTexts(targetsOf(head), head.body) : {},
+      covers: coversOfTargets(targetsOf(head)),
+      youtube: youtubeOfTargets(targetsOf(head)),
       mediaParts,
     });
     // Edits belong to the composer. On /post the filter is client-side, so
@@ -1079,6 +1091,9 @@ export default function CreateHub({
             initialTagSpots={draftEdit?.tagSpots}
             initialMediaParts={draftEdit?.mediaParts}
             initialFormats={draftEdit?.formats}
+            initialTexts={draftEdit?.texts}
+            initialCovers={draftEdit?.covers}
+            initialYoutube={draftEdit?.youtube}
             editingIds={draftEdit?.retired ? undefined : draftEdit?.postIds}
             onEdited={() =>
               // Retire (don't null): nulling changes the composer key, which
@@ -1123,7 +1138,7 @@ export default function CreateHub({
       ) : view === 'ideas' ? (
         <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-5">
           <div className="flex min-w-0 flex-col gap-4 xl:col-span-3">
-            <div className="card space-y-3 p-4 sm:p-5">
+            <div className="card space-y-3 p-4 sm:p-5" data-tour="ideas-jot">
               <p className="eyebrow">{tr('hubJot')}</p>
               <EmojiInput
                 value={title}
@@ -1288,7 +1303,7 @@ export default function CreateHub({
             )}
           </div>
 
-          <div className="card min-w-0 p-4 sm:p-5 xl:col-span-2" id="ai-card">
+          <div className="card min-w-0 p-4 sm:p-5 xl:col-span-2" id="ai-card" data-tour="ideas-ai">
             <AiCard
               providers={postChannels.filter((c) => c.status === 'connected').map((c) => c.provider)}
               thread={ideaThread}
@@ -1366,6 +1381,7 @@ export default function CreateHub({
           <button
             type="button"
             onClick={() => setEditing(blankProject(tr('hubUntitledIdea')))}
+            data-tour="templates-new"
             className="flex w-full items-center justify-between rounded-2xl bg-ink px-5 py-4 font-display text-sm font-extrabold text-paper transition hover:opacity-90 lg:w-fit lg:rounded-full lg:bg-accent lg:px-4 lg:py-2.5 lg:text-on-accent"
           >
             {tr('hubNewDesign')}
@@ -1428,7 +1444,7 @@ export default function CreateHub({
 
           {/* Caption library: ready-made ones and the team's own. Phones keep it
               folded, computers show it on the page. */}
-          <details className="card p-4 sm:p-5 lg:hidden">
+          <details className="card p-4 sm:p-5 lg:hidden" data-tour="templates-captions">
             <summary className="cursor-pointer list-none font-display text-sm font-extrabold [&::-webkit-details-marker]:hidden">
               {tr('hubCaptionTpl')} <span aria-hidden="true" className="text-faint">·</span>{' '}
               <span className="text-xs font-medium text-muted">{tr('hubTapBrowse')}</span>
@@ -1436,7 +1452,7 @@ export default function CreateHub({
             <div className="mt-4">{captionLibrary}</div>
           </details>
           <section className="hidden lg:block">
-            <h2 className="mb-3 text-base font-bold">{tr('hubCaptionTpl')}</h2>
+            <h2 className="mb-3 w-fit text-base font-bold" data-tour="templates-captions">{tr('hubCaptionTpl')}</h2>
             {captionLibrary}
           </section>
 

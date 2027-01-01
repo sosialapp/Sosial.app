@@ -238,6 +238,8 @@ export interface CompatIssue {
 export interface CompatChannel {
   provider: string;
   metadata?: Record<string, unknown> | null;
+  /** This channel's own text for the first part, instead of the shared one. */
+  body?: string;
 }
 
 export interface CompatPart {
@@ -317,7 +319,7 @@ export function checkCompatibility(
     }
 
     parts.forEach((part, i) => {
-      const over = part.body.length - cap.limits.text;
+      const over = ((i === 0 ? ch.body : undefined) ?? part.body).length - cap.limits.text;
       if (over > 0) {
         const where = parts.length > 1 ? ` part ${i + 1}` : '';
         issues.push({

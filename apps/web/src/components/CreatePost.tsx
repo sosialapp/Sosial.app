@@ -9,6 +9,7 @@ import PublishMonitor from '@/components/PublishMonitor';
 import { channelAvatar } from '@/lib/channelAvatar';
 import PostBox, { type MediaItem, type PostAuthor, type Segment } from '@/components/PostBox';
 import AiCard from '@/components/AiCard';
+import { ChannelTextTabs } from '@/components/ChannelTexts';
 import SendIcon from '@/components/SendIcon';
 import dynamic from 'next/dynamic';
 import MediaSourcesDialog from '@/components/MediaSourcesDialog';
@@ -17,8 +18,11 @@ import { missingPhotoLogin, photoLoginUrl } from '@/lib/ttPhotoLogin';
 import { isTikTokProvider, tiktokChoiceProblem, tiktokTargetOptions } from '@/lib/ttChoice';
 import TikTokOptions, { EMPTY_TIKTOK_CHOICE, OptRow, type TikTokChoice } from '@/components/TikTokOptions';
 import type { VideoEdit } from '@/lib/videoEdit';
-import CoverOptions, { coverTargetOptions, type WebCovers } from '@/components/CoverOptions';
-import { GitBranch, Plus, WandSparkles } from '@/components/icons';
+import CoverOptions from '@/components/CoverOptions';
+import YoutubeOptions from '@/components/YoutubeOptions';
+import { EMPTY_YOUTUBE_CHOICE, youtubeTargetOptions, type YoutubeChoice } from '@/lib/youtubePost';
+import { coverTargetOptions, PICTURE_PLATFORMS, type WebCovers } from '@/lib/webCovers';
+import { GitBranch, PencilLine, Plus, WandSparkles } from '@/components/icons';
 import DateTimePicker from '@/components/DateTimePicker';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import TagPeople from '@/components/TagPeople';
@@ -37,17 +41,20 @@ import { POST_SIZES, type StudioProject } from '@/lib/studio/model';
 import { providerMeta, postTypeOptions, formatList, isPublishableProvider } from '@/lib/providers';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
 import { checkCompatibility, CAPABILITIES } from '@/lib/compat';
-import { createChain, createPost, deletePost, mediaBlock, type ComposeMode, type MediaInput } from '@/lib/posts';
+import { createChain, createPost, deletePost, mediaBlock, signAssetUrls, type ComposeMode, type MediaInput } from '@/lib/posts';
+import { captionsFor, hasOwnText, textFor, writeText, type ChannelTexts } from '@/lib/channelTexts';
 import { articleIsEmpty, articleOptions, articlePlainText, isArticleProvider } from '@/lib/article';
-import { uploadArticleImage } from '@/lib/mediaUpload';
+import { uploadArticleImage, uploadMedia } from '@/lib/mediaUpload';
 import type { TipTapDoc } from '@/lib/blogConvert';
 import { validateUpload, targetWarnings } from '@/lib/mediaLimits';
 import { minQueueTime, queueTooSoon } from '@/lib/queue';
 import { createClient } from '@/lib/supabase/client';
-import type { ConnectedChannel, WorkspaceInfo } from '@/lib/types';
+import type { ConnectedChannel, MediaAssetRow, WorkspaceInfo } from '@/lib/types';
 import { useMessages, useT } from '@/lib/i18n/client';
 import { isOneTap } from '@/lib/substack';
 import { videoEditorMessages } from '@/lib/i18n/videoEditor';
+import { channelTextMessages } from '@/lib/i18n/channelTexts';
+import XCreditNote from '@/components/XCreditNote';
 import { fill } from '@/lib/i18n/locales';
 
 /** Native reply-chains exist on these four channels only, same as the app. */
@@ -141,7 +148,9 @@ function RailPanel({
   channels,
   picked,
   segs,
+  textOf,
   tagging,
+  covers,
   ai,
 }: {
   tab: RailTab;
@@ -156,18 +165,21 @@ function RailPanel({
   channels: ConnectedChannel[];
   picked: string[];
   segs: Segment[];
+  /** What a channel posts: its own text or the shared one. */
+  textOf: (channelId: string) => string;
   /** Instagram tap-to-tag on the preview photo. */
   tagging?: PhotoTagging;
+  /** The covers that go out with the post, for the TikTok preview. */
+  covers: WebCovers;
   ai: React.ReactNode;
 }) {
   const t = useMessages();
-  const head = segs[0];
-  const body = (head?.body ?? '').trim();
-  const media = head?.media ?? [];
+  const media = segs[0]?.media ?? [];
   const shown = channels.filter((c) => picked.includes(c.id));
   return (
     <div className="card space-y-3 p-4 sm:p-5">
       <SegmentedPills
+        tour="composer-ai"
         ariaLabel={t('railPanel')}
         value={tab}
         onChange={onTab}
@@ -239,12 +251,13 @@ function RailPanel({
         <div className="space-y-3">
           {shown.length === 0 ? (
             <p className="text-sm text-muted">{t('railPickChannel')}</p>
-          ) : !body && media.length === 0 ? (
+          ) : media.length === 0 && shown.every((c) => !textOf(c.id).trim()) ? (
             <p className="text-sm text-muted">{t('railWriteSomething')}</p>
           ) : (
             <div className="max-h-[520px] space-y-4 overflow-y-auto pb-1">
               {shown.map((c) => {
-                const img = media.find((m) => m.kind === 'image');
+                const photos = media.filter((m) => m.kind === 'image');
+                const img = (isTikTokProvider(c.provider) ? photos[covers.tiktokIndex ?? 0] : undefined) ?? photos[0];
                 const vid = !img ? media.find((m) => m.kind === 'video') : undefined;
                 const handle = c.handle
                   ? `@${String(c.handle).replace(/^@/, '')}`
@@ -263,11 +276,12 @@ function RailPanel({
                           : `@${(c.display_name ?? providerMeta(c.provider).label).replace(/^@/, '')}`
                       }
                       avatarUrl={channelAvatar(c.metadata) ?? undefined}
-                      body={body}
+                      body={textOf(c.id).trim()}
                       imageUrl={img?.url}
                       videoUrl={vid?.url}
                       verified={(c.metadata as { verified?: boolean } | null)?.verified}
                       tagging={c.provider === 'instagram' && img ? tagging : undefined}
+                      cover={isTikTokProvider(c.provider) ? { atMs: covers.tiktokAtMs, imageUrl: c.provider === 'tiktok_business' ? covers.tiktok?.url : undefined } : undefined}
                     />
                   </div>
                 );
@@ -321,6 +335,9 @@ export default function CreatePost({
   initialTagSpots,
   initialMediaParts,
   initialFormats,
+  initialTexts,
+  initialCovers,
+  initialYoutube,
   editingIds,
   onEdited,
   libraryCaptions = [],
@@ -353,6 +370,12 @@ export default function CreatePost({
   initialMediaParts?: { mediaId: string; url?: string; kind: 'image' | 'video' }[][];
   /** Draft edit: the per-provider format picked last time (post+story etc.). */
   initialFormats?: Record<string, string>;
+  /** Draft edit: channels saved with their own text, by channel id. */
+  initialTexts?: ChannelTexts;
+  /** Draft edit: the covers saved on the post (stored pictures get their preview link here). */
+  initialCovers?: WebCovers;
+  /** Draft edit: the YouTube title and who can see the video, as saved. */
+  initialYoutube?: YoutubeChoice;
   /** Draft edit: previous post rows, deleted after the replacement saves. */
   editingIds?: string[];
   /** Draft edit: called after the replacement saves. */
@@ -364,6 +387,7 @@ export default function CreatePost({
   const router = useRouter();
   const t = useMessages();
   const tv = useT(videoEditorMessages);
+  const tc = useT(channelTextMessages);
   const ready = useMemo(
     () => channels.filter((c) => c.status === 'connected' && isPublishableProvider(c.provider)),
     [channels],
@@ -394,6 +418,10 @@ export default function CreatePost({
       },
     ];
   });
+  /** A different text per channel (lib/channelTexts.ts); closed, everyone gets the shared one. */
+  const [ownTexts, setOwnTexts] = useState<ChannelTexts>(initialTexts ?? {});
+  const [textsOpen, setTextsOpen] = useState(Object.keys(initialTexts ?? {}).length > 0);
+  const [textTab, setTextTab] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>(() => {
     if (initialChannelIds?.length) {
       const live = initialChannelIds.filter((id) => ready.some((c) => c.id === id));
@@ -489,6 +517,7 @@ export default function CreatePost({
   /** Rail Template/text: drop a caption into part 1, keeping its media. */
   function useRailCaption(t: { title: string; body: string }) {
     const text = [t.title.trim(), t.body.trim()].filter(Boolean).join('\n\n');
+    if (tabChannel) return setBoxText(text);
     setSegs((prev) => [{ body: text, media: prev[0]?.media ?? [] }]);
   }
 
@@ -527,10 +556,41 @@ export default function CreatePost({
   // Both TikTok connections take the same post settings (privacy, comments,
   // duet/stitch, content labels), so one panel serves them.
   const chosenTikTok = useMemo(() => chosenNow.filter((c) => isTikTokProvider(c.provider)), [chosenNow]);
+  /** YouTube's title and who can see the video; asked whenever a YouTube channel is picked. */
+  const [ytChoice, setYtChoice] = useState<YoutubeChoice>(initialYoutube ?? EMPTY_YOUTUBE_CHOICE);
+  const chosenYouTube = chosenNow.find((c) => c.provider === 'youtube');
   // Video covers (CoverOptions): a tile per network that takes one, only while
   // the post can use it (that channel is picked, the media fits, not a thread).
-  const [covers, setCovers] = useState<WebCovers>({});
+  const [covers, setCovers] = useState<WebCovers>(initialCovers ?? {});
+  // Stored pictures come without a link: sign them once so they show.
+  useEffect(() => {
+    const waiting = PICTURE_PLATFORMS.filter((p) => initialCovers?.[p]?.path && !initialCovers[p].url);
+    if (!waiting.length) return;
+    let live = true;
+    const rows = waiting.map((p) => ({ storage_path: initialCovers![p]!.path!, storage_backend: 'r2' }) as MediaAssetRow);
+    void signAssetUrls(createClient(), rows).then(() => {
+      if (!live) return;
+      setCovers((prev) => {
+        const next = { ...prev };
+        waiting.forEach((p, i) => {
+          const url = rows[i].signed_url;
+          if (url && next[p]?.path === rows[i].storage_path) next[p] = { ...next[p]!, url };
+        });
+        return next;
+      });
+    }).catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the starting covers never change (keyed remount)
+  }, []);
   const coverVideo = segs[0]?.media.find((m) => m.kind === 'video' && m.url)?.url;
+  // A picked moment belongs to the video it was picked from.
+  const lastCoverVideo = useRef(coverVideo);
+  useEffect(() => {
+    if (lastCoverVideo.current && lastCoverVideo.current !== coverVideo) setCovers((c) => (c.tiktokAtMs == null ? c : { ...c, tiktokAtMs: undefined }));
+    lastCoverVideo.current = coverVideo;
+  }, [coverVideo]);
   const coverPhotos = useMemo(() => (segs[0]?.media ?? []).filter((m) => m.kind === 'image' && m.url).map((m) => m.url), [segs]);
   const coverFor = {
     youtube: !thread && !!coverVideo && chosenNow.some((c) => c.provider === 'youtube'),
@@ -542,12 +602,15 @@ export default function CreatePost({
     // Photos with a shop link: TikTok always opens on the first one.
     tiktok: !thread && chosenTikTok.length > 0 && (!ttChoice.shop || !!coverVideo),
   };
+  /** TikTok takes an own picture on Business connections only, and never next to a shop link. */
+  const ttOwnCover = !ttChoice.shop && chosenTikTok.some((c) => c.provider === 'tiktok_business');
   /** Only the covers that still apply go out with the post. */
   const liveCovers = (): WebCovers => ({
     ...(coverFor.youtube && covers.youtube ? { youtube: covers.youtube } : {}),
     ...(coverFor.instagram && covers.instagram ? { instagram: covers.instagram } : {}),
     ...(coverFor.tiktok && coverVideo && covers.tiktokAtMs != null ? { tiktokAtMs: covers.tiktokAtMs } : {}),
-    ...(coverFor.tiktok && !coverVideo && coverPhotos.length > 1 && covers.tiktokIndex != null ? { tiktokIndex: covers.tiktokIndex } : {}),
+    ...(coverFor.tiktok && coverVideo && ttOwnCover && covers.tiktok ? { tiktok: covers.tiktok } : {}),
+    ...(coverFor.tiktok && !coverVideo && covers.tiktokIndex != null && covers.tiktokIndex < coverPhotos.length ? { tiktokIndex: covers.tiktokIndex } : {}),
   });
   /** Why Post/Schedule is disabled for TikTok, shown on hover and under the
    *  button (the guidelines want the publish button itself to refuse). */
@@ -586,10 +649,26 @@ export default function CreatePost({
   useEffect(() => {
     setSurface(articlePicked ? 'article' : 'social');
   }, [articlePicked]);
+  /* A different text per channel: single social posts only (a thread already
+     has a text per part, an article its own editor). */
+  const shared = segs[0]?.body ?? '';
+  const canSplitText = !thread && surface === 'social';
+  const texts = useMemo(() => (textsOpen && canSplitText ? ownTexts : {}), [textsOpen, canSplitText, ownTexts]);
+  const textOf = (id: string) => textFor(texts, id, shared);
+  const showTextTabs =
+    textsOpen && canSplitText && (chosenNow.length > 1 || chosenNow.some((c) => hasOwnText(texts, c.id, shared)));
+  /** The channel whose text the box edits; null = the shared text. */
+  const tabChannel = showTextTabs ? (chosenNow.find((c) => c.id === textTab) ?? null) : null;
+  function setBoxText(body: string) {
+    if (tabChannel) setOwnTexts((prev) => writeText(prev, tabChannel.id, body, shared));
+    else setSegs((prev) => prev.map((s, j) => (j === 0 ? { ...s, body } : s)));
+  }
   const limit = useMemo(() => {
-    const ls = ready.filter((c) => picked.includes(c.id)).map((c) => providerMeta(c.provider).limit);
+    const ls = tabChannel
+      ? [providerMeta(tabChannel.provider).limit]
+      : chosenNow.filter((c) => !hasOwnText(texts, c.id, shared)).map((c) => providerMeta(c.provider).limit);
     return ls.length ? Math.min(...ls) : 2200;
-  }, [ready, picked]);
+  }, [chosenNow, tabChannel, texts, shared]);
 
   /** Live per-channel verdicts, powers the grey pills + tap messages. */
   const compat = useMemo(() => {
@@ -597,14 +676,18 @@ export default function CreatePost({
     return {
       providers: Array.from(new Set(chs.map((c) => c.provider))),
       issues: checkCompatibility(
-        chs.map((c) => ({ provider: c.provider, metadata: c.metadata })),
+        chs.map((c) => ({
+          provider: c.provider,
+          metadata: c.metadata,
+          body: hasOwnText(texts, c.id, segs[0]?.body ?? '') ? texts[c.id] : undefined,
+        })),
         {
           thread,
           parts: segs.map((s) => ({ body: s.body, kinds: s.media.map((m) => m.kind) })),
         },
       ),
     };
-  }, [ready, picked, segs, thread]);
+  }, [ready, picked, segs, thread, texts]);
 
   /** Non-blocking per-platform size warnings from lib/mediaLimits. */
   const sizeWarnings = useMemo(() => {
@@ -636,6 +719,13 @@ export default function CreatePost({
         })),
     [ready, picked],
   );
+
+  /** Who gets the text in the box. No line at all when every channel has its own. */
+  const boxAuthors = tabChannel
+    ? composeAs.filter((a) => a.id === tabChannel.id)
+    : composeAs.length && composeAs.every((a) => hasOwnText(texts, a.id, shared))
+      ? undefined
+      : composeAs.filter((a) => !hasOwnText(texts, a.id, shared));
 
   const allReady = useMemo(() => {
     const totalMedia = segs.reduce((n, s) => n + s.media.length, 0);
@@ -825,7 +915,10 @@ export default function CreatePost({
     }
     const articleHasContent = surface === 'article' && !articleIsEmpty(articleDoc);
     const live = segs.filter((s) => s.body.trim() || s.media.length > 0);
-    if (live.length === 0 && !articleHasContent) {
+    // No shared text is fine once every channel has its own.
+    const allOwn = chosen.every((c) => hasOwnText(texts, c.id, shared));
+    if (live.length === 0 && !articleHasContent && !allOwn) {
+      setTextTab(null);
       setErr(t('cErrContent'));
       return;
     }
@@ -896,21 +989,25 @@ export default function CreatePost({
         const bodyText = articleMode ? articleBody || s0.body.trim() : s0.body.trim();
         const titleText = articleMode
           ? articleTitle.trim() || bodyText.split('\n')[0].slice(0, 60)
-          : bodyText.split('\n')[0].slice(0, 60);
+          : (bodyText || textOf(chosen[0].id).trim()).split('\n')[0].slice(0, 60);
         const targetOptions: Record<string, Record<string, unknown>> = {};
         if (articleMode && articleDoc && !articleIsEmpty(articleDoc)) {
           for (const c of chosen) {
             if (isArticleProvider(c.provider)) targetOptions[c.provider] = articleOptions(articleDoc);
           }
         }
-        Object.assign(targetOptions, tiktokTargetOptions(ttChoice, chosen.map((c) => c.provider)));
+        Object.assign(
+          targetOptions,
+          tiktokTargetOptions(ttChoice, chosen.map((c) => c.provider)),
+          youtubeTargetOptions(ytChoice, chosen.map((c) => c.provider)),
+        );
         if (threadsTopic.trim() && chosen.some((c) => c.provider === 'threads')) {
           targetOptions['threads'] = { ...(targetOptions['threads'] ?? {}), threadsTopic: threadsTopic.trim() };
         }
         if (liLink.trim() && chosen.some((c) => c.provider === 'linkedin')) {
           targetOptions['linkedin'] = { linkUrl: liLink.trim(), linkTitle: titleText };
         }
-        const coverOpts = await coverTargetOptions(sb, workspaceId, liveCovers(), new Set(chosen.map((c) => c.provider)));
+        const coverOpts = await coverTargetOptions(liveCovers(), new Set(chosen.map((c) => c.provider)), async (file) => (await uploadMedia(sb, workspaceId, file, 'image')).storagePath);
         for (const [provider, opts] of Object.entries(coverOpts)) {
           targetOptions[provider] = { ...(targetOptions[provider] ?? {}), ...opts };
         }
@@ -929,6 +1026,7 @@ export default function CreatePost({
           channels: chosen,
           formats: types,
           targetOptions,
+          perChannel: captionsFor(texts, chosen.map((c) => c.id), bodyText),
           media: toMediaInputs(s0.media),
           timezone: tz,
         })];
@@ -937,6 +1035,8 @@ export default function CreatePost({
           threadsTopic.trim() && chosen.some((c) => c.provider === 'threads')
             ? { threads: { threadsTopic: threadsTopic.trim() } }
             : {};
+        // A chain can only be saved as a draft with YouTube on it: keep the choice.
+        Object.assign(chainTargetOptions, youtubeTargetOptions(ytChoice, chosen.map((c) => c.provider)));
         // Tags ride on the head part (the thread's first post).
         if (tags.length) {
           for (const c of chosen) chainTargetOptions[c.provider] = { ...(chainTargetOptions[c.provider] ?? {}), tags: savedTags };
@@ -1018,6 +1118,7 @@ export default function CreatePost({
               <span className="flex-1" />
               {/* Mode pill, top, dashboard style */}
               <SegmentedPills
+                tour="composer-when"
                 ariaLabel={t('cpModeAria')}
                 value={mode}
                 onChange={setMode}
@@ -1050,7 +1151,7 @@ export default function CreatePost({
             ) : null}
 
             {/* Channel pills, dashboard style; thread narrows the cast */}
-            <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('cChannels')}>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('cChannels')} data-tour="composer-channels">
               {ready.length === 0 ? (
                 <p className="text-xs text-muted">
                   {t('cpNothingConnected')}{' '}
@@ -1116,7 +1217,7 @@ export default function CreatePost({
             {(() => {
               const seen = new Set<string>();
               const fmtChannels = chosenNow.filter((ch) => {
-                if (isTikTokProvider(ch.provider) || postTypeOptions(ch.provider).length < 2 || seen.has(ch.provider)) return false;
+                if (isTikTokProvider(ch.provider) || ch.provider === 'youtube' || postTypeOptions(ch.provider).length < 2 || seen.has(ch.provider)) return false;
                 seen.add(ch.provider);
                 return true;
               });
@@ -1145,7 +1246,7 @@ export default function CreatePost({
                   />
                 );
               };
-              if (!fmtChannels.length && !hasLi && !chosenTikTok.length) return null;
+              if (!fmtChannels.length && !hasLi && !chosenYouTube && !chosenTikTok.length) return null;
               return (
                 <div className="mt-3 divide-y divide-line-soft rounded-2xl border border-line">
                   {fmtChannels.length || hasLi ? (
@@ -1224,6 +1325,11 @@ export default function CreatePost({
                       ) : null}
                     </div>
                   ) : null}
+                  {chosenYouTube ? (
+                    <div className="px-3 py-3 sm:px-4">
+                      <YoutubeOptions value={ytChoice} onChange={setYtChoice} text={textOf(chosenYouTube.id)} format={formatPills('youtube')} />
+                    </div>
+                  ) : null}
                   {chosenTikTok.length > 0 ? (
                     <div className="px-3 py-3 sm:px-4">
                       <TikTokOptions
@@ -1260,7 +1366,7 @@ export default function CreatePost({
               onChange={setCovers}
               youtube={coverFor.youtube}
               instagram={coverFor.instagram}
-              tiktok={coverFor.tiktok}
+              tiktok={coverFor.tiktok ? { own: ttOwnCover, old: chosenTikTok.some((c) => c.provider === 'tiktok'), shop: !!ttChoice.shop } : null}
               videoUrl={coverVideo}
               photos={coverPhotos}
             />
@@ -1429,19 +1535,34 @@ export default function CreatePost({
                   </div>
                 </div>
               ) : (
+                <>
+                {showTextTabs ? (
+                  <ChannelTextTabs
+                    channels={chosenNow}
+                    texts={texts}
+                    shared={shared}
+                    active={tabChannel?.id ?? null}
+                    onPick={setTextTab}
+                    onReset={(id) => setOwnTexts((prev) => writeText(prev, id, shared, shared))}
+                  />
+                ) : null}
+                <div data-tour="composer-text">
                 <PostBox
-                  seg={segs[0] ?? { body: '', media: [] }}
-                  onChange={(body) => setSegs((prev) => prev.map((s, j) => (j === 0 ? { ...s, body } : s)))}
+                  key={tabChannel?.id ?? 'shared'}
+                  seg={{ body: tabChannel ? (texts[tabChannel.id] ?? shared) : shared, media: segs[0]?.media ?? [] }}
+                  onChange={setBoxText}
                   onAddFiles={(list) => addFilesTo(0, list)}
                   onRemoveMedia={(mi) => removeMediaFrom(0, mi)}
                   onReorderMedia={(from, to) => reorderMediaIn(0, from, to)}
                   onEditVideo={(mi) => void openVideoEditor(0, mi)}
-                  placeholder={t('cpMindPh')}
+                  placeholder={(tabChannel && shared.trim()) || t('cpMindPh')}
                   limit={limit}
                   label={t('cpPostText')}
-                  authors={composeAs}
+                  authors={boxAuthors}
                   partLabel={thread ? `1/${segs.length}` : undefined}
                 />
+                </div>
+                </>
               )}
             </div>
 
@@ -1544,6 +1665,9 @@ export default function CreatePost({
                                     {rawHandle ? `@${rawHandle}` : sub}
                                   </span>
                                 ) : null}
+                                {hasOwnText(texts, c.id, shared) ? (
+                                  <span className="mt-1 line-clamp-2 block text-xs leading-snug text-soft">{textOf(c.id).trim()}</span>
+                                ) : null}
                               </span>
                             </li>
                           );
@@ -1617,6 +1741,11 @@ export default function CreatePost({
               </div>
             ) : null}
 
+            <XCreditNote
+              className="mt-3"
+              posts={chosenNow.filter((c) => c.provider === 'x').map((c) => (thread ? segs.map((s) => s.body) : [textOf(c.id)]))}
+            />
+
             {/* One row: thread link · save draft · post, aligned */}
             <div className="mt-3 flex flex-wrap items-center gap-3">
               {surface === 'article' ? (
@@ -1632,6 +1761,20 @@ export default function CreatePost({
                   {thread ? t('threadOn') : t('threadOff')}
                 </button>
               )}
+              {canSplitText && (chosenNow.length > 1 || showTextTabs) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextsOpen(!textsOpen);
+                    setTextTab(null);
+                  }}
+                  aria-expanded={textsOpen}
+                  className="flex items-center gap-1.5 text-xs font-bold text-accent-ink transition hover:opacity-80"
+                >
+                  <PencilLine className="h-3.5 w-3.5" aria-hidden="true" />
+                  {textsOpen ? tc('close') : tc('open')}
+                </button>
+              ) : null}
               <span className="flex-1" />
               <button
                 type="button"
@@ -1680,7 +1823,9 @@ export default function CreatePost({
             channels={ready}
             picked={picked}
             segs={segs}
+            textOf={textOf}
             tagging={photoTagging}
+            covers={liveCovers()}
             ai={
               <AiCard
                 providers={chosenProviders}
@@ -1689,6 +1834,8 @@ export default function CreatePost({
                 parts={parts}
                 onPartsChange={setPartsCount}
                 onResult={(bodies) => {
+                  // One network's tab is open: the draft is for that network.
+                  if (tabChannel && bodies.length === 1) return setBoxText(bodies[0]);
                   setSegs((prev) => {
                     const next = bodies.map((b) => ({ body: b, media: [] as MediaItem[] }));
                     if (next[0]) next[0].media = prev[0]?.media ?? [];

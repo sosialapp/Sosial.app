@@ -88,6 +88,52 @@ describe('postActions', () => {
   });
 });
 
+describe('cancelling a scheduled post', () => {
+  type Row = Record<string, unknown>;
+  function world(jobs: Row[]) {
+    const tables: Record<string, Row[]> = {
+      posts: [{ id: 'p1', workspace_id: 'w1', body: 'Hi', chain_id: null, status: 'queued', scheduled_at: null, timezone: null }],
+      post_targets: ['a', 'b'].map((id) => ({ id, post_id: 'p1', status: 'queued', scheduled_at: null, sent_at: null })),
+      job_queue: jobs,
+    };
+    const admin = {
+      from(table: string) {
+        let rows = tables[table];
+        let patch: Row | null = null;
+        const run = () => {
+          if (patch) rows.forEach((r) => Object.assign(r, patch));
+          return rows.map((r) => ({ ...r }));
+        };
+        const q = {
+          select: () => q,
+          update: (p: Row) => { patch = p; return q; },
+          eq: (k: string, v: unknown) => { rows = rows.filter((r) => r[k] === v); return q; },
+          in: (k: string, v: unknown[]) => { rows = rows.filter((r) => v.includes(r[k])); return q; },
+          maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
+          then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: run(), error: null }).then(ok),
+        };
+        return q;
+      },
+    } as unknown as SupabaseClient;
+    return { admin, tables };
+  }
+
+  it('takes every channel off and makes it a draft', async () => {
+    const w = world([{ idempotency_key: 'publish_target:a', status: 'queued' }]);
+    expect(await unschedulePostAction(w.admin, 'w1', 'p1')).toEqual({ ok: true, data: { post_id: 'p1', status: 'draft' } });
+    expect(w.tables.post_targets.map((t) => t.status)).toEqual(['pending', 'pending']);
+  });
+
+  it('refuses to cancel or delete while a channel is being posted', async () => {
+    const w = world([{ idempotency_key: 'publish_target:b', status: 'running' }]);
+    vi.mocked(deletePost).mockClear();
+    expect(await unschedulePostAction(w.admin, 'w1', 'p1')).toMatchObject({ ok: false, code: 'validation_failed' });
+    expect(await deletePostAction(w.admin, 'w1', 'p1')).toMatchObject({ ok: false, code: 'validation_failed' });
+    expect(deletePost).not.toHaveBeenCalled();
+    expect(w.tables.posts[0].status).toBe('queued');
+  });
+});
+
 /** p343: a teammate's key or AI tool cannot skip approval. */
 describe('approval', () => {
   const as = (member: boolean, fail = false) => { team.member = member; team.fail = fail; vi.mocked(openApproval).mockClear(); };

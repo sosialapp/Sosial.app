@@ -23,6 +23,8 @@ import { fill } from '@/lib/i18n/locales';
 import { useMessages } from '@/lib/i18n/client';
 import { validateUpload } from '@/lib/mediaLimits';
 import { createPost, mediaBlock } from '@/lib/posts';
+import YoutubeOptions from '@/components/YoutubeOptions';
+import { EMPTY_YOUTUBE_CHOICE, youtubeTargetOptions, type YoutubeChoice } from '@/lib/youtubePost';
 import { clearSetupPicks } from '@/lib/setupPicks';
 import { createClient } from '@/lib/supabase/client';
 import { isTikTokProvider, tiktokChoiceProblem, tiktokTargetOptions } from '@/lib/ttChoice';
@@ -85,6 +87,7 @@ export default function FirstPost({
   const [done, setDone] = useState<Done | null>(null);
 
   const [ttChoice, setTtChoice] = useState<TikTokChoice>(EMPTY_TIKTOK_CHOICE);
+  const [ytChoice, setYtChoice] = useState<YoutubeChoice>(EMPTY_YOUTUBE_CHOICE);
   const [ttBlock, setTtBlock] = useState<string | null>(null);
 
   const viewed = useRef(false);
@@ -182,7 +185,7 @@ export default function FirstPost({
         scheduleIso: mode === 'schedule' ? when.toISOString() : null,
         channels: chosen,
         formats: Object.fromEntries(tiktoks.map((c) => [c.provider, isVideo ? 'video' : 'photo'])),
-        targetOptions: tiktokTargetOptions(ttChoice, providers),
+        targetOptions: { ...tiktokTargetOptions(ttChoice, providers), ...youtubeTargetOptions(ytChoice, providers) },
         files: file ? [{ file, kind: isVideo ? 'video' : 'image' }] : undefined,
       });
       clearSetupPicks();
@@ -398,6 +401,12 @@ export default function FirstPost({
         </div>
 
         {mediaFirst ? null : mediaBox}
+
+        {quick && providers.includes('youtube') ? (
+          <div className="border-t border-line pt-4">
+            <YoutubeOptions value={ytChoice} onChange={setYtChoice} text={body} />
+          </div>
+        ) : null}
 
         {quick && tiktoks.length ? (
           <div className="border-t border-line pt-4">

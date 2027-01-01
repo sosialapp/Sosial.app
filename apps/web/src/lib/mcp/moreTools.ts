@@ -1,12 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { X_INBOX } from '@/lib/xInbox';
-import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit } from '@/lib/chatAccess';
+import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit, type ChannelLimit } from '@/lib/chatAccess';
 import { getFreePlan } from '@/lib/billing/freePlan';
 import { FREE_ANALYTICS_DAYS } from '@/lib/freePlan';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { FREE_AUTO_REPLY, validateRuleInput, type RuleInput } from '@/lib/autoReply';
-import { addStats, emptyTotals, engagementRate, interactionsOf, DAY_MS } from '@/lib/analyticsMath';
+import { addStats, emptyTotals, engagementRate, interactionsOf, isYoutube, DAY_MS } from '@/lib/analyticsMath';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { BLOCK_KINDS } from '@/lib/linkBlocks';
 import { LINK_BLOCK_LIMIT } from '@/lib/linkPage';
@@ -140,6 +140,8 @@ export function extraTools(opts: {
   role: string;
   userId: string;
   guard: Guard;
+  /** Set by the pay as you go API, whose keys can be limited to some customers. */
+  channels?: ChannelLimit;
 }) {
   const { admin, workspaceId, role, userId, guard } = opts;
   const isAdmin = role === 'owner' || role === 'admin';
@@ -152,11 +154,11 @@ export function extraTools(opts: {
       shape: AnalyticsShape,
       summaryText:
         'Performance report: per channel, followers now and the change over the period, how many posts went out (from Sosial and made directly on the network), ' +
-        'likes, comments, shares, saves, clicks, views and engagement rate, plus the top posts and new comments received. Use it to see what works and plan content.',
+        'likes, comments, shares, saves, clicks, views and engagement rate, plus the top posts and new comments received. YouTube channels are reported on their own, with YouTube\'s own counts only: never add them to other channels. Use it to see what works and plan content.',
       run: async (args: z.infer<typeof AnalyticsShape>) => {
         const g = await guard('get_analytics', args, { summary: () => 'Read analytics' });
         if (g.blocked) return g.blocked;
-        const only = await channelLimit(admin, workspaceId, userId);
+        const only = opts.channels === undefined ? await channelLimit(admin, workspaceId, userId) : opts.channels;
         if (args.channel_id && !channelAllowed(only, args.channel_id)) return fail('forbidden', NO_CHANNEL_ACCESS);
         // Free plan (p324): totals for the last 7 days, no top posts.
         const basic = (await getFreePlan(workspaceId)).active;
@@ -173,7 +175,7 @@ export function extraTools(opts: {
         if (args.channel_id) chq = chq.eq('id', args.channel_id);
         else if (only) chq = chq.in('id', only);
         const { data: chRows } = await chq;
-        const channels = (chRows ?? []) as { id: string; provider: string; handle: string | null; display_name: string | null; status: string }[];
+        const channels = ((chRows ?? []) as { id: string; provider: string; handle: string | null; display_name: string | null; status: string }[]).filter((c) => c.provider !== 'whatsapp');
         if (!channels.length) return fail('not_found', args.channel_id ? 'No such channel in this team. Call get_channels.' : only ? NO_CHANNEL_ACCESS : 'No channels connected yet.');
         const ids = channels.map((c) => c.id);
 
@@ -202,22 +204,25 @@ export function extraTools(opts: {
 
         type Row = { likes?: number | null; comments?: number | null; shares?: number | null; saves?: number | null; clicks?: number | null; views?: number | null };
         const top: { source: 'sosial' | 'native'; id: string; channel_id: string; provider: string; text: string; url: string | null; date: string; interactions: number; views: number | null }[] = [];
+        // YouTube's API rules (lib/analyticsMath): no totals with other channels, no score of our own.
+        const topVideos: typeof top = [];
         const per = new Map(channels.map((c) => [c.id, { totals: emptyTotals(), posts: 0, comments_received: 0 }]));
 
         for (const t of sent) {
           const p = per.get(t.channel_id);
           if (!p) continue;
           p.posts += 1;
+          const list = isYoutube(t.provider) ? topVideos : top;
           const s = ((pstats ?? []) as (Row & { post_id: string; channel_id: string })[]).find((r) => r.post_id === t.post_id && r.channel_id === t.channel_id);
           if (s) addStats(p.totals, s);
-          top.push({ source: 'sosial', id: t.post_id, channel_id: t.channel_id, provider: t.provider, text: postText.get(t.post_id) ?? '', url: t.remote_url, date: t.sent_at, interactions: interactionsOf(s), views: s?.views ?? null });
+          list.push({ source: 'sosial', id: t.post_id, channel_id: t.channel_id, provider: t.provider, text: postText.get(t.post_id) ?? '', url: t.remote_url, date: t.sent_at, interactions: interactionsOf(s), views: s?.views ?? null });
         }
         for (const n of (native.data ?? []) as (Row & { id: string; channel_id: string; provider: string; url: string | null; body: string | null; posted_at: string })[]) {
           const p = per.get(n.channel_id);
           if (!p) continue;
           p.posts += 1;
           addStats(p.totals, n);
-          top.push({ source: 'native', id: n.id, channel_id: n.channel_id, provider: n.provider, text: (n.body ?? '').slice(0, 140), url: n.url, date: n.posted_at, interactions: interactionsOf(n), views: n.views ?? null });
+          (isYoutube(n.provider) ? topVideos : top).push({ source: 'native', id: n.id, channel_id: n.channel_id, provider: n.provider, text: (n.body ?? '').slice(0, 140), url: n.url, date: n.posted_at, interactions: interactionsOf(n), views: n.views ?? null });
         }
         for (const c of (comments.data ?? []) as { channel_id: string }[]) {
           const p = per.get(c.channel_id);
@@ -230,7 +235,31 @@ export function extraTools(opts: {
           if (!firstSeen.has(h.channel_id)) firstSeen.set(h.channel_id, h.followers);
         }
 
-        const report = channels.map((c) => {
+        const youtube = channels.filter((c) => isYoutube(c.provider)).map((c) => {
+          const p = per.get(c.id)!;
+          const now = followersNow.get(c.id) ?? null;
+          const then = firstSeen.get(c.id) ?? null;
+          const mine = topVideos.filter((v) => v.channel_id === c.id);
+          const row = {
+            channel_id: c.id,
+            provider: c.provider,
+            name: c.display_name || c.handle || c.provider,
+            status: c.status,
+            subscribers: now,
+            videos: p.posts,
+            views: p.totals.views,
+            likes: p.totals.likes,
+            comments: p.totals.comments,
+          };
+          if (basic) return row;
+          return {
+            ...row,
+            subscribers_change: now != null && then != null ? now - then : null,
+            comments_received: p.comments_received,
+            top_videos: mine.sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(0, 5).map(({ source, id, text, url, date, views }) => ({ source, id, text, url, date, views })),
+          };
+        });
+        const report = channels.filter((c) => !isYoutube(c.provider)).map((c) => {
           const p = per.get(c.id)!;
           const now = followersNow.get(c.id) ?? null;
           const then = firstSeen.get(c.id) ?? null;
@@ -264,6 +293,7 @@ export function extraTools(opts: {
                 plan_note: 'The Free plan covers the last 7 days in total. Results per channel, top posts and longer periods are on paid plans.',
               }
             : { top_posts: top.slice(0, 10) }),
+          ...(youtube.length ? { youtube, youtube_note: 'Each YouTube channel on its own, as YouTube counts it. Never add these numbers to other networks or to another YouTube channel, and never make a rate or score from them.' } : {}),
           note: 'Stats are refreshed from each network a few times a day. Networks that share no numbers show 0.',
         });
       },

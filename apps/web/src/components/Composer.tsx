@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import type { ConnectedChannel, WorkspaceInfo } from '@/lib/types';
 import { checkCompatibility, CAPABILITIES } from '@/lib/compat';
 import { createClient } from '@/lib/supabase/client';
+import YoutubeOptions from '@/components/YoutubeOptions';
+import { EMPTY_YOUTUBE_CHOICE, youtubeTargetOptions, type YoutubeChoice } from '@/lib/youtubePost';
 import { createPost, createChain, mediaBlock, type ComposeMode } from '@/lib/posts';
 import { minQueueTime, queueTooSoon } from '@/lib/queue';
 import { generateSocial, withHashtags } from '@/lib/ai';
@@ -14,6 +16,7 @@ import { CheckIcon } from '@/components/StatusIcons';
 import DateTimePicker from '@/components/DateTimePicker';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { EmojiInput, EmojiTextarea } from '@/components/Emoji';
+import XCreditNote from '@/components/XCreditNote';
 import { isPublishableProvider, providerMeta } from '@/lib/providers';
 import { useMessages } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
@@ -66,6 +69,7 @@ export default function Composer({
   const ready = channels.filter((c) => c.status === 'connected' && isPublishableProvider(c.provider));
   const [kind, setKind] = useState<Kind>('single');
   const [title, setTitle] = useState(initialTitle);
+  const [ytChoice, setYtChoice] = useState<YoutubeChoice>(EMPTY_YOUTUBE_CHOICE);
   const [body, setBody] = useState(initialBody);
   const [mode, setMode] = useState<ComposeMode>('now');
   const [whenIso, setWhenIso] = useState<string | null>(() => new Date(minQueueTime()).toISOString());
@@ -311,6 +315,7 @@ export default function Composer({
         mode,
         scheduleIso: whenIso,
         channels: chosen,
+        targetOptions: youtubeTargetOptions(ytChoice, chosen.map((c) => c.provider)),
         files,
         timezone: tz,
       });
@@ -652,6 +657,12 @@ export default function Composer({
             </p>
           ) : null}
 
+          {kind !== 'chain' && ready.some((c) => c.provider === 'youtube' && picked.includes(c.id)) ? (
+            <div className="card p-4">
+              <YoutubeOptions value={ytChoice} onChange={setYtChoice} text={body} />
+            </div>
+          ) : null}
+
           <div className="card p-4" data-tour="composer-when">
             <p className="eyebrow mb-3">{t('cWhen')}</p>
             <div className="flex flex-wrap gap-1.5">
@@ -722,6 +733,13 @@ export default function Composer({
             )}
           </div>
 
+          {mode !== 'draft' ? (
+            <XCreditNote
+              posts={ready
+                .filter((c) => c.provider === 'x' && picked.includes(c.id))
+                .map(() => (kind === 'chain' ? segments.map((s) => s.body) : [body]))}
+            />
+          ) : null}
           <p className="text-xs text-faint">
             {t('cWorkspaceNote')}
           </p>

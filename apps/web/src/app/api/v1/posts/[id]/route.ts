@@ -4,6 +4,7 @@ import { postingModeBlock, unauthorized, verifyApiKey } from '@/lib/apiAuth';
 import { deletePostAction, getPostDetail, updatePostAction, type UpdateInput } from '@/lib/postActions';
 import { actionResponse, badRequest, isPostId, needAnyScope, notFound, readJson, readTimezone } from '../shared';
 import { meterPaygCall } from '@/lib/apiPaygMeter';
+import { parseTiktokCover } from '@/lib/tiktokCover';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,7 @@ export async function GET(req: Request, { params }: Ctx) {
 }
 
 /**
- * Edit `text`, `title` and/or `scheduled_at`. Moving the time of a draft
+ * Edit `text`, `title`, `tiktok_cover` and/or `scheduled_at`. Moving the time of a draft
  * schedules it. Sent or publishing posts can't be edited.
  */
 export async function PATCH(req: Request, { params }: Ctx) {
@@ -53,12 +54,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
     if (typeof b.scheduled_at !== 'string') return badRequest('`scheduled_at` must be an ISO timestamp.');
     input.scheduled_at = b.scheduled_at;
   }
+  if (b.tiktok_cover !== undefined) {
+    const parsed = parseTiktokCover(b.tiktok_cover);
+    if ('error' in parsed) return badRequest(parsed.error);
+    input.tiktok_cover = parsed.cover;
+  }
   const tz = readTimezone(b.timezone);
   if (tz && typeof tz === 'object') return badRequest(tz.error);
   input.timezone = tz;
 
-  if (input.content === undefined && input.title === undefined && input.scheduled_at === undefined) {
-    return badRequest('Send at least one of `text`, `title` or `scheduled_at`.');
+  if (input.content === undefined && input.title === undefined && input.scheduled_at === undefined && input.tiktok_cover === undefined) {
+    return badRequest('Send at least one of `text`, `title`, `tiktok_cover` or `scheduled_at`.');
   }
   if (ctx.postingMode !== 'auto') {
     const { data: p } = await supabaseAdmin().from('posts').select('status').eq('id', id).eq('workspace_id', ctx.workspaceId).maybeSingle();

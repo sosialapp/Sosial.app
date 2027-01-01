@@ -3,7 +3,9 @@ import { getWorkspaceContext } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { getConnection, readToken, queryDatabaseRows, mapRowToDraft, getPageBodyText, safeFetchFile, type NotionMapping } from '@/lib/notion';
 import { createPost } from '@/lib/posts';
+import { loadTextTargets, splitByText, writeSharedText } from '@/lib/sharedText';
 import { extFor, mimeFor } from '@/lib/posts';
+import { isPublishableProvider } from '@/lib/providers';
 
 /**
  * Page-body content is fetched per page, so the dedupe path needs it too:
@@ -149,7 +151,7 @@ async function processChunk(
       .eq('status', 'connected');
     // Only the channels this person has in Team (p342).
     const limit = await channelLimit(admin, job.workspace_id, userId);
-    return ((data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[]).filter((c) => channelAllowed(limit, c.id));
+    return ((data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[]).filter((c) => isPublishableProvider(c.provider) && channelAllowed(limit, c.id));
   })();
 
   let processed = 0;
@@ -168,6 +170,16 @@ async function processChunk(
       }
       // Changed upstream. Update only while the post is still a draft.
       if ((prior as { posts?: { status?: string } }).posts?.status === 'draft' && res.ok && res.draft) {
+        // Networks publish the text on their own row, so it changes there too.
+        try {
+          const { data: was } = await admin.from('posts').select('body').eq('id', prior.post_id).maybeSingle();
+          const { following } = splitByText(await loadTextTargets(admin, prior.post_id), (was as { body?: string | null } | null)?.body ?? null);
+          await writeSharedText(admin, following, res.draft.body);
+        } catch (e) {
+          result.failed++;
+          result.errors.push(`Page ${row.id.slice(0, 8)}: ${String(e instanceof Error ? e.message : 'update failed').slice(0, 200)}`);
+          continue;
+        }
         await admin
           .from('posts')
           .update({ title: res.draft.title, body: res.draft.body })

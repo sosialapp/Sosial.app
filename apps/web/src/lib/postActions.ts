@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { assertTikTokTargetsReady, deletePost, friendlyLimit, openApproval, reschedulePost } from '@/lib/posts';
 import { needsApproval } from '@/lib/postApproval';
+import { takeOffSchedule, type AfterCancel } from '@/lib/cancelPost';
+import { EDITABLE, loadTextTargets, splitByText, writeSharedText, type TextTarget } from '@/lib/sharedText';
+import { coverOf, isTikTok, tiktokCoverProblem, withCover, type CoverMedia, type TiktokCover } from '@/lib/tiktokCover';
 
 /**
  * Post lifecycle actions shared by the REST API (/api/v1/posts/:id) and the
@@ -9,7 +12,8 @@ import { needsApproval } from '@/lib/postApproval';
  * reported as not found, never touched.
  */
 
-export type ActionCode = 'forbidden' | 'not_found' | 'validation_failed' | 'scheduled_in_past';
+export type ActionCode =
+  | 'forbidden' | 'not_found' | 'validation_failed' | 'scheduled_in_past';
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; code: ActionCode; message: string };
 
 const okR = <T>(data: T): ActionResult<T> => ({ ok: true, data });
@@ -35,12 +39,12 @@ export function resolveTime(iso: string, timezone?: string): { utc: string; loca
   return { utc: d.toISOString(), local, zone };
 }
 
-type PostRow = { id: string; status: string; scheduled_at: string | null; timezone: string | null };
+type PostRow = { id: string; body: string | null; chain_id: string | null; status: string; scheduled_at: string | null; timezone: string | null };
 
 async function loadPost(admin: SupabaseClient, workspaceId: string, postId: string): Promise<PostRow | null> {
   const { data } = await admin
     .from('posts')
-    .select('id, status, scheduled_at, timezone')
+    .select('id, body, chain_id, status, scheduled_at, timezone')
     .eq('id', postId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
@@ -51,12 +55,17 @@ async function loadPost(admin: SupabaseClient, workspaceId: string, postId: stri
 export async function getPostDetail(admin: SupabaseClient, workspaceId: string, postId: string) {
   const { data } = await admin
     .from('posts')
-    .select('id, title, body, status, scheduled_at, timezone, sent_at, created_at, post_targets(channel_id, provider, status, scheduled_at, sent_at, remote_url, last_error), post_media(position, media_assets(id, kind, mime_type, byte_size))')
+    .select('id, title, body, status, scheduled_at, timezone, sent_at, created_at, post_targets(channel_id, provider, status, scheduled_at, sent_at, remote_url, last_error, options), post_media(position, media_assets(id, kind, mime_type, byte_size))')
     .eq('id', postId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!data) return failR('not_found', 'Post not found in this workspace.');
-  return okR(data as Record<string, unknown>);
+  const row = data as Record<string, unknown> & { post_targets?: ({ provider: string; options?: Record<string, unknown> | null } & Record<string, unknown>)[] };
+  return okR({
+    ...row,
+    // The options stay inside; only the TikTok cover is part of the answer.
+    post_targets: (row.post_targets ?? []).map(({ options, ...t }) => (isTikTok(t.provider) ? { ...t, tiktok_cover: coverOf(options) } : t)),
+  } as Record<string, unknown>);
 }
 
 export interface ScheduledInfo {
@@ -157,24 +166,49 @@ export async function schedulePostAction(
   });
 }
 
-/** Take a queued post off the schedule; it goes back to draft. */
+/**
+ * Channels of these the server is posting at this moment: their row still says
+ * 'queued', only the job is running. null when that could not be read.
+ */
+async function postingNow(admin: SupabaseClient, targetIds: string[]): Promise<Set<string> | null> {
+  if (!targetIds.length) return new Set();
+  const key = (id: string) => `publish_target:${id}`;
+  const { data, error } = await admin.from('job_queue').select('idempotency_key').in('idempotency_key', targetIds.map(key)).eq('status', 'running');
+  if (error) return null;
+  const running = new Set(((data ?? []) as { idempotency_key: string }[]).map((j) => j.idempotency_key));
+  return new Set(targetIds.filter((id) => running.has(key(id))));
+}
+
+/** Why this post cannot be stopped any more, or null when it still can. */
+async function tooLateToStop(admin: SupabaseClient, postId: string): Promise<string | null> {
+  const { data, error } = await admin.from('post_targets').select('id').eq('post_id', postId);
+  const now = error ? null : await postingNow(admin, ((data ?? []) as { id: string }[]).map((t) => t.id));
+  if (!now) return 'Could not check whether this post is going out. Try again.';
+  return now.size ? 'This post is publishing right now. Try again in a minute.' : null;
+}
+
+/**
+ * Take a queued post off the schedule; it goes back to draft. When some of its
+ * channels already posted, the rest are skipped and the post counts as sent.
+ */
 export async function unschedulePostAction(
   admin: SupabaseClient,
   workspaceId: string,
   postId: string,
-): Promise<ActionResult<{ post_id: string; status: 'draft' }>> {
+): Promise<ActionResult<{ post_id: string; status: AfterCancel }>> {
   const post = await loadPost(admin, workspaceId, postId);
   if (!post) return failR('not_found', 'Post not found in this workspace.');
   if (SENT_STATUSES.has(post.status)) {
     return failR('validation_failed', 'This post has already been sent (or is mid-flight) and cannot be unscheduled.');
   }
-  await admin.from('posts').update({ status: 'draft', scheduled_at: null }).eq('id', postId).eq('workspace_id', workspaceId);
-  await admin
-    .from('post_targets')
-    .update({ status: 'pending', scheduled_at: null })
-    .eq('post_id', postId)
-    .in('status', ['queued', 'ready']);
-  return okR({ post_id: postId, status: 'draft' });
+  const late = await tooLateToStop(admin, postId);
+  if (late) return failR('validation_failed', late);
+  try {
+    const done = await takeOffSchedule(admin, postId);
+    return okR({ post_id: postId, status: done.status });
+  } catch (e) {
+    return failR('validation_failed', friendlyLimit(e instanceof Error ? e.message : 'Could not unschedule the post.'));
+  }
 }
 
 export interface UpdateInput {
@@ -182,6 +216,41 @@ export interface UpdateInput {
   title?: string;
   scheduled_at?: string;
   timezone?: string;
+  /** The cover on the post's TikTok channels; null = TikTok's own first frame. */
+  tiktok_cover?: TiktokCover | null;
+}
+
+/** The TikTok channels of a post that can still take this cover, or why it can't go on. */
+async function coverTargets(
+  admin: SupabaseClient,
+  postId: string,
+  cover: TiktokCover | null,
+): Promise<{ targets: TextTarget[] } | { error: string }> {
+  let targets: TextTarget[];
+  let media: CoverMedia[];
+  try {
+    targets = (await loadTextTargets(admin, postId)).filter((t) => isTikTok(t.provider));
+    const { data, error } = await admin
+      .from('post_media')
+      .select('position, media_assets(kind, duration_ms)')
+      .eq('post_id', postId)
+      .order('position');
+    if (error) throw new Error(error.message);
+    media = ((data ?? []) as unknown as { media_assets: CoverMedia | null }[]).map((m) => m.media_assets ?? { kind: '' });
+  } catch {
+    return { error: 'Could not load the channels of this post. Try again.' };
+  }
+  if (!targets.length) return { error: tiktokCoverProblem(cover, [], media)! };
+  const open = targets.filter((t) => EDITABLE.includes(t.status));
+  if (!open.length) return { error: 'TikTok already has this post. Its cover can only be changed in the TikTok app.' };
+  for (const t of open) {
+    const options = (t.options ?? {}) as Record<string, unknown>;
+    // An API post can send each channel its own part of the files.
+    const own = Array.isArray(options.mediaPositions) ? options.mediaPositions.map((i) => media[Number(i)]).filter(Boolean) : media;
+    const problem = tiktokCoverProblem(cover, [{ provider: t.provider, options }], own);
+    if (problem) return { error: problem };
+  }
+  return { targets: open };
 }
 
 /**
@@ -189,6 +258,9 @@ export interface UpdateInput {
  * schedulePostAction); posts that are sent or mid-flight can't be edited,
  * since the change would never reach the networks. When a teammate (userId)
  * changes the text of an approved post, it goes back to Approvals (p343).
+ * New text goes to every channel that follows the post's shared text; the
+ * ones with their own text keep it and are named in kept_own_text.
+ * A new TikTok cover counts as new content.
  */
 export async function updatePostAction(
   admin: SupabaseClient,
@@ -196,7 +268,7 @@ export async function updatePostAction(
   postId: string,
   input: UpdateInput,
   userId?: string | null,
-): Promise<ActionResult<{ post_id: string; updated: true; scheduled?: ScheduledInfo; status?: 'waiting_for_approval' }>> {
+): Promise<ActionResult<{ post_id: string; updated: true; scheduled?: ScheduledInfo; status?: 'waiting_for_approval'; kept_own_text?: string[] }>> {
   const post = await loadPost(admin, workspaceId, postId);
   if (!post) return failR('not_found', 'Post not found in this workspace.');
   if (SENT_STATUSES.has(post.status)) {
@@ -219,11 +291,31 @@ export async function updatePostAction(
     }
   }
 
+  let text: ReturnType<typeof splitByText> | null = null;
+  if (input.content !== undefined) {
+    try {
+      text = splitByText(await loadTextTargets(admin, postId), post.body);
+    } catch {
+      return failR('validation_failed', 'Could not load the channels of this post. Try again.');
+    }
+    // One text cannot stand in for a thread's separate parts.
+    if (text.thread || post.chain_id) {
+      return failR('validation_failed', 'This post is a thread, so its text cannot be changed here. Delete it and create it again with the new text.');
+    }
+  }
+
+  let covers: TextTarget[] = [];
+  if (input.tiktok_cover !== undefined) {
+    const found = await coverTargets(admin, postId, input.tiktok_cover);
+    if ('error' in found) return failR('validation_failed', found.error);
+    covers = found.targets;
+  }
+
   const patch: Record<string, unknown> = {};
   if (input.content !== undefined) patch.body = input.content;
   if (input.title !== undefined) patch.title = input.title;
   let hold = false;
-  if (post.status !== 'draft' && Object.keys(patch).length > 0) {
+  if (post.status !== 'draft' && (Object.keys(patch).length > 0 || covers.length > 0)) {
     try {
       hold = await needsApproval(admin, workspaceId, userId);
     } catch {
@@ -243,6 +335,22 @@ export async function updatePostAction(
     const failed = await holdForApproval(admin, workspaceId, postId, String(userId));
     if (failed) return failR('validation_failed', failed);
   }
+  if (text && input.content !== undefined) {
+    try {
+      // Channels first: if this fails, the post still matches them and a retry works.
+      await writeSharedText(admin, text.following, input.content);
+    } catch (e) {
+      return failR('validation_failed', friendlyLimit(e instanceof Error ? e.message : 'Could not save the text.'));
+    }
+  }
+  for (const t of covers) {
+    const { error } = await admin
+      .from('post_targets')
+      .update({ options: withCover(t.options as Record<string, unknown> | null, input.tiktok_cover ?? null) })
+      .eq('id', t.id)
+      .in('status', EDITABLE);
+    if (error) return failR('validation_failed', friendlyLimit(error.message));
+  }
   if (Object.keys(patch).length > 0) {
     const { error } = await admin.from('posts').update(patch).eq('id', postId).eq('workspace_id', workspaceId);
     if (error) return failR('validation_failed', friendlyLimit(error.message));
@@ -253,7 +361,8 @@ export async function updatePostAction(
     if (!r.ok) return r;
     scheduled = r.data;
   }
-  return okR({ post_id: postId, updated: true, ...(scheduled ? { scheduled } : {}), ...(hold && post.status === 'queued' ? { status: 'waiting_for_approval' as const } : {}) });
+  const kept = [...new Set((text?.own ?? []).map((t) => t.provider))];
+  return okR({ post_id: postId, updated: true, ...(kept.length ? { kept_own_text: kept } : {}), ...(scheduled ? { scheduled } : {}), ...(hold && post.status === 'queued' ? { status: 'waiting_for_approval' as const } : {}) });
 }
 
 /** Delete a post and its per-channel targets from Sosial. */
@@ -266,6 +375,10 @@ export async function deletePostAction(
   if (!post) return failR('not_found', 'Post not found in this workspace.');
   if (post.status === 'publishing') {
     return failR('validation_failed', 'This post is publishing right now. Try again in a minute.');
+  }
+  if (post.status === 'queued') {
+    const late = await tooLateToStop(admin, postId);
+    if (late) return failR('validation_failed', late);
   }
   // PAYG zero-retention: deleting a draft/queued post must also delete the
   // media attached to it instead of leaving it in the media library forever.

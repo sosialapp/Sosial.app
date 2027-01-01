@@ -8,6 +8,7 @@ import { ALL_PROVIDERS } from '@/lib/providers';
 import { createPost, fetchLiveChannels, friendlyLimit, mediaBlock } from '@/lib/posts';
 import { apiArticleOptions, nonArticleProviders, parseApiArticle } from '@/lib/apiArticle';
 import { MAX_TAGS, parseTags } from '@/lib/mentions';
+import { coverOptions, isTikTok, parseTiktokCover, tiktokCoverProblem, type TiktokCover } from '@/lib/tiktokCover';
 import { meterPaygCall } from '@/lib/apiPaygMeter';
 import { pricePostCreation } from '@/lib/apiPaygPostPricing';
 import { ingestRemoteMedia, materializeTempMedia, REMOTE_INGEST_BUDGET_MS } from '@/lib/apiPaygMediaIngest';
@@ -157,6 +158,15 @@ export async function POST(req: Request) {
   }
   if (rawUrls.length + rawTempIds.length > MAX_MEDIA_FILES) return bad('At most 5 media files per post.');
 
+  // The cover on TikTok: a moment of the video, an own picture or a photo.
+  let ttCover: TiktokCover | null = null;
+  if (b.tiktok_cover !== undefined) {
+    const parsed = parseTiktokCover(b.tiktok_cover);
+    if ('error' in parsed) return bad(parsed.error);
+    ttCover = parsed.cover;
+    if (ttCover && !providers.some(isTikTok)) return bad('`tiktok_cover` needs a TikTok channel on the post.');
+  }
+
   const admin = supabaseAdmin();
   const limit = await channelLimit(admin, ctx.workspaceId, ctx.createdBy);
   const connected = await fetchLiveChannels(admin, ctx.workspaceId);
@@ -301,6 +311,12 @@ export async function POST(req: Request) {
     return bad(blocked.message);
   }
 
+  const coverProblem = ttCover && tiktokCoverProblem(ttCover, chosen, mediaInputs);
+  if (coverProblem) {
+    await cleanupCreatedAssets();
+    return bad(coverProblem);
+  }
+
   // Optional cover image for the video networks (YouTube thumbnail today).
   // One image for every channel: the worker ignores it where the platform has
   // no custom thumbnail.
@@ -318,6 +334,7 @@ export async function POST(req: Request) {
   for (const c of chosen) {
     if (article) perProvider[c.provider] = apiArticleOptions(article);
     if (coverUrl) perProvider[c.provider] = { ...(perProvider[c.provider] ?? {}), cover_url: coverUrl };
+    if (ttCover && isTikTok(c.provider)) perProvider[c.provider] = { ...(perProvider[c.provider] ?? {}), ...coverOptions(ttCover) };
     if (tags.length) perProvider[c.provider] = { ...(perProvider[c.provider] ?? {}), tags };
   }
 

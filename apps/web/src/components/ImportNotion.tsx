@@ -13,6 +13,7 @@ import { ImportConnection, ImportSteps } from './ImportParts';
 import { useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
 import { importerMessages } from '@/lib/i18n/importer';
+import { isPublishableProvider } from '@/lib/providers';
 
 interface SchemaProp {
   name: string;
@@ -118,7 +119,7 @@ export default function ImportNotion({ workspaceId }: { workspaceId: string; can
           .eq('workspace_id', workspaceId)
           .eq('status', 'connected');
         setChannels(
-          ((data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[]).map((c) => ({
+          ((data ?? []) as { id: string; provider: string; display_name: string | null; handle: string | null }[]).filter((c) => isPublishableProvider(c.provider)).map((c) => ({
             id: c.id,
             label: `${c.display_name || c.handle || c.provider}`,
           })),
@@ -328,6 +329,7 @@ export default function ImportNotion({ workspaceId }: { workspaceId: string; can
 
   return (
     <div className="mt-5 space-y-4">
+      <div data-tour="import-connect">
       <ImportConnection
         mark="notion"
         name="Notion"
@@ -343,6 +345,7 @@ export default function ImportNotion({ workspaceId }: { workspaceId: string; can
           t('nP3'),
         ]}
       />
+      </div>
 
       {connected ? (
         <ImportSteps

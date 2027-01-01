@@ -42,6 +42,7 @@ import {
 } from '@/lib/inboxApi';
 import { NO_CHANNEL_ACCESS, channelAllowed, channelLimit } from '@/lib/chatAccess';
 import { postLocked } from '@/lib/postAccess';
+import { COVER_MAX_MS, COVER_MAX_PHOTO, coverOptions, isTikTok, parseTiktokCover, tiktokCoverProblem, type CoverMedia, type TiktokCover } from '@/lib/tiktokCover';
 import { addBankNote, BankError, exportBank, listBanksSummary, searchBank } from '@/lib/bankService';
 import { BANK_ITEM_LIMITS } from '@/lib/contentBank';
 import { getEntitlement } from '@/lib/billing/entitlement';
@@ -86,6 +87,13 @@ const CONFIRM_DESC =
   'From a prior confirmation_required response for this exact call: the confirmation_token, or the approval_id ' +
   'once the user tapped Approve in Sosial (connections set to Approve first).';
 
+/** A cover in plain words, for the approval a person reads. */
+function coverText(c: TiktokCover | null): string {
+  if (!c) return 'the first frame';
+  if (c.at_ms !== undefined) return `the frame at ${(c.at_ms / 1000).toFixed(1)} s`;
+  return c.image_url ?? `photo ${(c.photo_index ?? 0) + 1}`;
+}
+
 const SearchBankShape = z.object({
   query: z.string().min(1).max(500).describe('What you are writing about, e.g. "shipping to Singapore" or "summer sale".'),
   bank_id: z.string().uuid().optional().describe('A bank id from list_content_banks. Default: the default bank.'),
@@ -121,6 +129,12 @@ function bankFail(e: unknown) {
 // so every schema is a z.object(); tools expose `.shape` to registerTool and
 // infer arg types from the object itself.
 
+const TiktokCoverShape = z.object({
+  at_ms: z.number().int().min(0).max(COVER_MAX_MS).optional().describe('A moment of the video, in milliseconds from the start.'),
+  image_url: z.string().url().max(2048).optional().describe('A public link to an own JPEG, PNG or WebP picture. tiktok_business channels only.'),
+  photo_index: z.number().int().min(0).max(COVER_MAX_PHOTO).optional().describe('Photo posts: which photo is the cover, counted from 0.'),
+}).strict();
+
 const CreatePostShape = z.object({
   content: z.string().min(1).max(40000).describe('Post body text (plain text).'),
   title: z.string().max(200).optional().describe('Optional internal title.'),
@@ -130,6 +144,7 @@ const CreatePostShape = z.object({
   scheduled_at: z.string().optional().describe('ISO 8601 datetime. Omit to keep the post as a draft.'),
   publish_now: z.boolean().optional().describe('true posts right away (instead of a draft or scheduled_at). Follows the connection posting mode.'),
   timezone: z.string().optional().describe('IANA zone for interpreting offset-less times.'),
+  tiktok_cover: TiktokCoverShape.optional().describe('The cover on TikTok. Send exactly one of at_ms, image_url or photo_index. Without it TikTok shows the first frame. TikTok does not let a cover be changed after the post is published.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
   confirm: z.string().optional().describe(CONFIRM_DESC),
 });
@@ -149,6 +164,7 @@ const UpdatePostShape = z.object({
   title: z.string().max(200).optional(),
   scheduled_at: z.string().optional().describe('Move the schedule. Requires posts:schedule.'),
   timezone: z.string().optional(),
+  tiktok_cover: TiktokCoverShape.nullable().optional().describe('A new cover for the TikTok channels: exactly one of at_ms, image_url or photo_index, or null to go back to the first frame. Only before the post is published.'),
   idempotency_key: z.string().min(1).max(128).regex(/\S/, 'no whitespace').optional(),
   confirm: z.string().optional().describe(CONFIRM_DESC),
 });
@@ -308,6 +324,8 @@ export function createMcpTools(opts: {
   origin?: string;
   /** PAYG keys keep no post/comment/DM content after the work completes. */
   billingMode?: 'plan' | 'payg';
+  /** Accounts a pay as you go key may read, already worked out. null = all. */
+  channels?: string[] | null;
 }) {
   const { sb, admin, workspaceId, userId, keyId } = opts;
   const apiPayg = opts.billingMode === 'payg';
@@ -400,12 +418,12 @@ export function createMcpTools(opts: {
   return {
     // p258: analytics and auto-replies (moreTools.ts). They use the person's
     // real role, not the Approve-first member role.
-    ...extraTools({ admin, workspaceId, role: opts.role, userId, guard: guardTyped }),
+    ...extraTools({ admin, workspaceId, role: opts.role, userId, guard: guardTyped, channels: opts.channels }),
     create_post: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: CreatePostShape,
-      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list.',
+      summaryText: 'Create a post (draft, or scheduled when scheduled_at is provided). This targets the channels you list. tiktok_cover picks the cover on TikTok.',
       run: async (args: z.infer<typeof CreatePostShape>) => {
         // Only on the channels this person has in Team (p342).
         const limit = await channelLimit(admin, workspaceId, userId);
@@ -418,7 +436,7 @@ export function createMcpTools(opts: {
             const when = args.scheduled_at ? resolveTime(args.scheduled_at, args.timezone) : null;
             const channels = (await fetchLiveChannels(admin, workspaceId)).filter((c) => isPublishableProvider(c.provider));
             const where = channelNames(channels, args.channel_ids);
-            return `${when ? 'Schedule' : 'Create'} a post on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}:\n\n${preview(args.content)}`;
+            return `${when ? 'Schedule' : 'Create'} a post on ${where}${when ? ` at ${when.local} (${when.zone})` : ' as a draft'}:\n\n${preview(args.content)}${args.tiktok_cover ? `\n\nTikTok cover: ${coverText(args.tiktok_cover)}` : ''}`;
           },
         });
         if (g.blocked) return g.blocked;
@@ -427,6 +445,12 @@ export function createMcpTools(opts: {
         const chosen = targetChannels(channels, args.channel_ids);
         if (chosen.length === 0) {
           return fail('channel_not_connected', 'None of the listed channel ids are connected in this workspace. Call get_channels first.');
+        }
+        let cover: TiktokCover | null = null;
+        if (args.tiktok_cover) {
+          const parsed = parseTiktokCover(args.tiktok_cover);
+          if ('error' in parsed) return fail('validation_failed', parsed.error);
+          cover = parsed.cover;
         }
 
         let when: ReturnType<typeof resolveTime> = null;
@@ -453,12 +477,14 @@ export function createMcpTools(opts: {
         // with the same limits as the REST API. Videos stream via multipart,
         // so the workspace API and MCP share the 5 GB / per-platform caps.
         const media: MediaInput[] = [];
+        const lengths = new Map<string, number | null>();
         const mediaIds = args.media_ids ?? [];
         if (apiPayg && mediaIds.length) {
           return fail('payg_not_available', 'media_ids use the permanent workspace media library. On PAYG keys pass media_urls instead; post media is deleted after publishing.');
         }
         if (mediaIds.length) {
-          const { data: rows } = await admin.from('media_assets').select('id, kind').eq('workspace_id', workspaceId).in('id', mediaIds);
+          const { data: rows } = await admin.from('media_assets').select('id, kind, duration_ms').eq('workspace_id', workspaceId).in('id', mediaIds);
+          for (const m of (rows ?? []) as { id: string; duration_ms: number | null }[]) lengths.set(m.id, m.duration_ms);
           const kinds = new Map(((rows ?? []) as { id: string; kind: 'image' | 'video' }[]).map((m) => [m.id, m.kind]));
           for (const id of mediaIds) {
             const kind = kinds.get(id);
@@ -504,6 +530,12 @@ export function createMcpTools(opts: {
           await cleanupCreatedMedia();
           return fail('validation_failed', blockedMedia.message);
         }
+        const files: CoverMedia[] = media.map((m) => ({ kind: m.kind, duration_ms: 'mediaId' in m ? lengths.get(m.mediaId) : null }));
+        const coverProblem = cover && tiktokCoverProblem(cover, chosen, files);
+        if (coverProblem) {
+          await cleanupCreatedMedia();
+          return fail('validation_failed', coverProblem);
+        }
 
         const argsCompose: ComposeArgs = {
           workspaceId,
@@ -519,6 +551,7 @@ export function createMcpTools(opts: {
           clientId,
           leadCheck: false, // MCP validates past dates itself (see below)
           apiPayg,
+          ...(cover ? { targetOptions: Object.fromEntries(chosen.filter((c) => isTikTok(c.provider)).map((c) => [c.provider, coverOptions(cover)])) } : {}),
         };
         if (scheduleIso && !args.publish_now) {
           const t = new Date(scheduleIso).getTime();
@@ -549,7 +582,7 @@ export function createMcpTools(opts: {
       scope: 'posts:write' as const,
       destructive: false,
       shape: UpdatePostShape,
-      summaryText: 'Edit a post in this workspace. Editing content or time of a scheduled post is external-facing.',
+      summaryText: 'Edit a post in this workspace. New content goes to every channel that shares the post\'s text; channels with their own text keep it and are listed in kept_own_text. The text of a thread cannot be changed. tiktok_cover changes the cover on TikTok, only before the post is published. Editing content or time of a scheduled post is external-facing.',
       run: async (args: z.infer<typeof UpdatePostShape>) => {
         const locked = await postLocked(admin, workspaceId, userId, args.post_id);
         if (locked) return fromAction(locked);
@@ -564,13 +597,20 @@ export function createMcpTools(opts: {
             if (args.title) changes.push(`New title: “${args.title}”`);
             if (args.content) changes.push(`New content:\n\n${preview(args.content)}`);
             if (when) changes.push(`New time: ${when.local} (${when.zone})`);
+            if (args.tiktok_cover !== undefined) changes.push(`New TikTok cover: ${coverText(args.tiktok_cover)}`);
             return `Edit post “${name}”.\n\n${changes.join('\n\n') || 'No visible change.'}`;
           },
         });
         if (g.blocked) return g.blocked;
 
+        let cover: TiktokCover | null | undefined;
+        if (args.tiktok_cover !== undefined) {
+          const parsed = parseTiktokCover(args.tiktok_cover);
+          if ('error' in parsed) return fail('validation_failed', parsed.error);
+          cover = parsed.cover;
+        }
         return fromAction(await updatePostAction(admin, workspaceId, args.post_id, {
-          content: args.content, title: args.title, scheduled_at: args.scheduled_at, timezone: args.timezone,
+          content: args.content, title: args.title, scheduled_at: args.scheduled_at, timezone: args.timezone, tiktok_cover: cover,
         }, userId));
       },
     },
@@ -603,7 +643,7 @@ export function createMcpTools(opts: {
       scope: 'posts:schedule' as const,
       destructive: false,
       shape: { post_id: z.string().uuid(), confirm: z.string().optional().describe(CONFIRM_DESC) },
-      summaryText: 'Return a scheduled post to draft status. It will stop being published.',
+      summaryText: 'Cancel a scheduled post: it goes back to draft and is not published. Channels that already posted stay live, the rest are skipped. To remove the post instead, use delete_post.',
       run: async (args: { post_id: string; confirm?: string }) => {
         const locked = await postLocked(admin, workspaceId, userId, args.post_id);
         if (locked) return fromAction(locked);
@@ -645,7 +685,7 @@ export function createMcpTools(opts: {
       scope: 'posts:read' as const,
       destructive: false,
       shape: { post_id: z.string().uuid() },
-      summaryText: 'Read one post: status, channels, media summary.',
+      summaryText: 'Read one post: status, channels, media summary. TikTok channels carry tiktok_cover: the picked cover, or null for the first frame.',
       run: async (args: { post_id: string }) => {
         const g = await guardTyped('get_post', args, { summary: () => 'Read a post' });
         if (g.blocked) return g.blocked;

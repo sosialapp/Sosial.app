@@ -171,13 +171,17 @@ function orderChannels(rows: ConnectedChannel[]): ConnectedChannel[] {
   );
 }
 
+const postable = (rows: unknown): ConnectedChannel[] =>
+  orderChannels((rows ?? []) as ConnectedChannel[]).filter((c) => isPublishableProvider(c.provider));
+
+/** Every channel except the ones that only have chats (WhatsApp, fetchChatChannels). */
 export async function fetchChannels(sb: SupabaseClient, workspaceId: string): Promise<ConnectedChannel[]> {
   const { data, error } = await sb
     .from('connected_channels')
     .select(CHANNEL_COLUMNS)
     .eq('workspace_id', workspaceId);
   if (error) throw new Error(error.message);
-  return orderChannels((data ?? []) as unknown as ConnectedChannel[]);
+  return postable(data);
 }
 
 /**
@@ -205,7 +209,21 @@ export async function fetchLiveChannels(sb: SupabaseClient, workspaceId: string)
     .eq('workspace_id', workspaceId)
     .eq('status', 'connected');
   if (error) throw new Error(error.message);
-  return orderChannels((data ?? []) as unknown as ConnectedChannel[]);
+  return postable(data);
+}
+
+/**
+ * The channels for the Messages inbox: the live ones, and WhatsApp numbers
+ * (p364). A number that lost its connection stays, so its chats can be read.
+ */
+export async function fetchChatChannels(sb: SupabaseClient, workspaceId: string): Promise<ConnectedChannel[]> {
+  const { data, error } = await sb
+    .from('connected_channels')
+    .select(CHANNEL_COLUMNS)
+    .eq('workspace_id', workspaceId)
+    .neq('status', 'revoked');
+  if (error) throw new Error(error.message);
+  return orderChannels((data ?? []) as unknown as ConnectedChannel[]).filter((c) => c.status === 'connected' || c.provider === 'whatsapp');
 }
 
 /**
@@ -223,7 +241,7 @@ export async function fetchPostingChannels(
 }
 
 /** The channels a teammate has in Team. null: no limit, or the lookup failed. */
-async function usableChannelIds(sb: SupabaseClient, role: WorkspaceInfo['role']): Promise<Set<string> | null> {
+export async function usableChannelIds(sb: SupabaseClient, role: WorkspaceInfo['role']): Promise<Set<string> | null> {
   if (role !== 'member') return null;
   const { data, error } = await sb.rpc('my_channel_ids');
   return error ? null : new Set((data ?? []) as string[]);

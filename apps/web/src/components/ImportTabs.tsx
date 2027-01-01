@@ -13,7 +13,7 @@ export default function ImportTabs({ workspaceId }: { workspaceId: string }) {
   const t = useT(importerMessages);
   return (
     <div className="mt-5">
-      <div className="flex items-start gap-4 rounded-3xl border border-line bg-card p-5">
+      <div className="flex items-start gap-4 rounded-3xl border border-line bg-card p-5" data-tour="import-source">
         <SourceMark
           id="notion"
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-line bg-white p-2.5 [&_svg]:h-full [&_svg]:w-full"

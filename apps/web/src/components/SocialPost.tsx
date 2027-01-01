@@ -268,7 +268,7 @@ export default function SocialPost({
           </p>
         ) : null}
         {stackOwnRow ? (
-          // Same 32px, same overlap, but free to wrap: up to 17 channels never
+          // Same 32px, same overlap, but free to wrap: up to 18 channels never
           // run past the card on a phone. pl offsets every line's first -10.
           <div className="mb-1.5 flex flex-wrap gap-y-1 pl-[10px]" title={channelTitle} aria-label={`Posted to ${channelTitle}`}>
             {channels.map((c, i) => (

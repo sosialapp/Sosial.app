@@ -21,7 +21,7 @@ export function needAnyScope(ctx: ApiKeyContext, anyOf: string[]): Response | nu
   );
 }
 
-const STATUS: Record<string, number> = { forbidden: 403, not_found: 404, validation_failed: 400, scheduled_in_past: 400 };
+const STATUS: Record<string, number> = { forbidden: 403, not_found: 404, validation_failed: 400, scheduled_in_past: 400, insufficient_balance: 402, daily_spend_limit: 402, monthly_spend_limit: 402 };
 
 /** A shared post action as an HTTP response: data on success, {error, code} otherwise. */
 export function actionResponse<T>(r: ActionResult<T>): Response {

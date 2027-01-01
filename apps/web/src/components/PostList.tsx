@@ -28,6 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ConnectedChannel, MediaAssetRow, PostWithTargets, PostStatus, WorkspaceInfo } from '@/lib/types';
 import { channelAvatar } from '@/lib/channelAvatar';
 import SafeImg from '@/components/SafeImg';
+import CancelPostDialog, { canCancel } from '@/components/CancelPostDialog';
 import { createClient } from '@/lib/supabase/client';
 import {
   approvePost,
@@ -44,12 +45,16 @@ import { requiresTitle } from '@/lib/compat';
 import { readyTarget } from '@/lib/substack';
 import { mediaThumbUrl, imageThumb, THUMB_WIDTHS } from '@/lib/media';
 import { formatDateTime } from '@/lib/format';
+import { savedTexts } from '@/lib/channelTexts';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import SocialPost from '@/components/SocialPost';
+import { OwnTexts } from '@/components/ChannelTexts';
 import { ShopPostSales } from '@/components/TikTokShopSales';
 import OneTapDialog, { oneTapOf, startOneTap, type OneTap } from '@/components/OneTapPost';
 import { ShopPostStats } from '@/components/TikTokShopSeller';
 import { useMessages, useT } from '@/lib/i18n/client';
+import { isYoutube } from '@/lib/analyticsMath';
+import { cancelPostMessages } from '@/lib/i18n/cancelPost';
 import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { CHANNEL_POST_COLUMNS, DELETE_PROVIDERS, deleteInApp, type ChannelPostRow } from '@/lib/channelPosts';
@@ -394,8 +399,12 @@ function PreviewDialog({
    *  photo/text post with no title simply shows its body. */
   const needsTitle = requiresTitle(targets.map((tg) => tg.provider));
   const hasBody = parts.some((p) => (p.body ?? '').trim().length > 0);
-  /** Every sent channel's numbers summed, for the feed-style action bar. */
-  const totals = Object.values(stats).reduce(
+  /** Every sent channel's numbers summed, for the feed-style action bar. YouTube's
+   *  are never added to others (lib/analyticsMath): it has its own row below. */
+  const allTargets = parts.flatMap((p) => p.post_targets);
+  const single = allTargets.length === 1;
+  const summed = Object.values(stats).filter((r) => single || !isYoutube(allTargets.find((tt) => tt.id === r.post_target_id)?.provider ?? ''));
+  const totals = summed.reduce(
     (acc, r) => ({
       comments: acc.comments + (r.comments ?? 0),
       reposts: acc.reposts + (r.shares ?? 0),
@@ -470,6 +479,9 @@ function PreviewDialog({
                 />
               );
             })}
+            <div className="mt-3 empty:hidden">
+              <OwnTexts post={head} open />
+            </div>
           </div>
 
           {sent ? (
@@ -587,6 +599,9 @@ export default function PostList({
   const [srcSel, setSrcSel] = useState<Source>('all');
   const [direct, setDirect] = useState<ChannelPostRow[]>([]);
   const [delAsk, setDelAsk] = useState<DelAsk | null>(null);
+  /** The scheduled post (or thread) whose "Cancel post" question is open. */
+  const [cancelAsk, setCancelAsk] = useState<PostWithTargets[] | null>(null);
+  const tc = useT(cancelPostMessages);
   const [, startTransition] = useTransition();
   /** The post being finished on its network with one tap (Substack). */
   const [oneTap, setOneTap] = useState<OneTap | null>(null);
@@ -879,7 +894,7 @@ export default function PostList({
       <header className="border-b border-line px-6 py-4">
         <p className="eyebrow">{t('qEyebrow')}</p>
         <h1 className="font-display text-xl font-extrabold tracking-tight">{t('qPosts')}</h1>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap gap-1.5" data-tour="posts-tabs">
           {TABS.map((tb) => {
             const count = posts.filter((p) => TAB_MATCH[tb.id](p.status)).length;
             return (
@@ -911,6 +926,7 @@ export default function PostList({
       <div className={`hidden items-center gap-2 lg:flex ${hideChrome ? 'mt-4' : ''}`}>
         {hideChrome ? null : (
           <SegmentedPills
+            tour="posts-tabs"
             ariaLabel={t('filters')}
             value={tab}
             onChange={setTab}
@@ -935,6 +951,7 @@ export default function PostList({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('searchPh')}
           aria-label={t('searchPh')}
+          data-tour="posts-search"
           className="h-9 w-36 rounded-[10px] border border-line bg-card xl:w-56 px-3 text-[13px] text-ink placeholder:text-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         />
         <button type="button" onClick={() => setFiltersOpen((v) => !v)} aria-expanded={filtersOpen} className="btn btn-ghost btn-sm !h-9 shrink-0 whitespace-nowrap">
@@ -1099,7 +1116,7 @@ export default function PostList({
           </button>
         </div>
         {groups.length === 0 && <p className="text-sm text-muted lg:rounded-2xl lg:bg-card lg:py-16 lg:text-center">{t('nothingHere')}</p>}
-        <div className="space-y-4 empty:hidden lg:space-y-0 lg:divide-y lg:divide-[var(--line-soft-real)] lg:overflow-hidden lg:rounded-2xl lg:bg-card">
+        <div className="space-y-4 empty:hidden lg:space-y-0 lg:divide-y lg:divide-[var(--line-soft-real)] lg:overflow-hidden lg:rounded-2xl lg:bg-card" data-tour="posts-list">
         {pageGroups.map((g) => {
           if (g.direct) {
             const d = g.direct;
@@ -1220,8 +1237,9 @@ export default function PostList({
                   })).filter((m) => m.src)}
                   onOpen={openPreview}
                   notes={
-                    comment || targetErrs.length > 0 ? (
+                    comment || targetErrs.length > 0 || (!isChain && Object.keys(savedTexts(head.post_targets, head.body)).length > 0) ? (
                       <>
+                        <OwnTexts post={head} open={head.status === 'approval'} />
                         {comment ? (
                           <p className="rounded-xl bg-accent-soft px-3 py-2 text-xs text-ink">
                             {fill(t('changesReq'), { c: comment })}
@@ -1293,19 +1311,24 @@ export default function PostList({
                           onClick={() => runMany(g.key, ids, (sb, id) => retryFailedTargets(sb, id).then(() => undefined))}
                         />
                       )}
-                      <CardAction
-                        icon={Trash2}
-                        label={isChain ? fill(t('deleteN'), { n: ids.length }) : t('deleteLbl')}
-                        danger
-                        disabled={busy}
-                        onClick={() =>
-                          // Live somewhere: ask whether it goes from the networks too.
-                          // Never sent: nothing out there, delete as before.
-                          liveTargets(g.parts).length
-                            ? setDelAsk({ key: g.key, ids, parts: g.parts })
-                            : runMany(g.key, ids, (sb, id) => deletePost(sb, id))
-                        }
-                      />
+                      {g.parts.some(canCancel) ? (
+                        // Not out yet: back to drafts, or delete it.
+                        <CardAction icon={X} label={tc('cancel')} danger disabled={busy} onClick={() => setCancelAsk(g.parts)} />
+                      ) : (
+                        <CardAction
+                          icon={Trash2}
+                          label={isChain ? fill(t('deleteN'), { n: ids.length }) : t('deleteLbl')}
+                          danger
+                          disabled={busy}
+                          onClick={() =>
+                            // Live somewhere: ask whether it goes from the networks too.
+                            // Never sent: nothing out there, delete as before.
+                            liveTargets(g.parts).length
+                              ? setDelAsk({ key: g.key, ids, parts: g.parts })
+                              : runMany(g.key, ids, (sb, id) => deletePost(sb, id))
+                          }
+                        />
+                      )}
                     </>
                   }
                 />
@@ -1391,6 +1414,17 @@ export default function PostList({
           onClose={() => setOneTap(null)}
           onSettled={() => {
             setOneTap(null);
+            startTransition(() => router.refresh());
+          }}
+        />
+      ) : null}
+
+      {cancelAsk ? (
+        <CancelPostDialog
+          parts={cancelAsk}
+          onClose={() => setCancelAsk(null)}
+          onDone={() => {
+            setCancelAsk(null);
             startTransition(() => router.refresh());
           }}
         />

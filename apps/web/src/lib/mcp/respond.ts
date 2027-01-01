@@ -24,7 +24,10 @@ export function fail(
     | 'confirmation_required'
     | 'rate_limited'
     | 'internal_error'
-    | 'payg_not_available',
+    | 'payg_not_available'
+    | 'insufficient_balance'
+    | 'daily_spend_limit'
+    | 'monthly_spend_limit',
   message: string,
   extra?: Json,
 ): Json {

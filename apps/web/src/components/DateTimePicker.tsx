@@ -62,7 +62,9 @@ function tzOffsetMs(utcMs: number, tz: string): number {
     const parts = dtf.formatToParts(new Date(utcMs));
     const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
     const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    return asUtc - utcMs;
+    // The clock parts carry no milliseconds, so leave them out here too: with
+    // them GMT+8 came out as 7 h 59.99 min and was written "GMT+7:60".
+    return asUtc - Math.floor(utcMs / 1000) * 1000;
   } catch {
     return 0;
   }
