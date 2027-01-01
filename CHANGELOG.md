@@ -5,6 +5,82 @@ New features land here in regular releases. Versions are dated
 (`vYYYY.MM.DD`). After updating, run `selfhost/setup.sh` again: it applies new
 database migrations and installs new edge functions.
 
+## v2027.01.01
+
+After updating, run `selfhost/setup.sh`, then `docker compose up -d --build`.
+There are 25 new database migrations and three new edge functions
+(`whatsapp-connect`, `whatsapp-templates` and `whatsapp-webhook`).
+
+### Please read first
+
+- **Removed teammates lose access at once.** Removing someone now revokes the
+  API keys and connected AI apps they made in that team. Posts they had queued
+  are not published. The update also revokes keys of people removed earlier.
+- **LinkedIn asks for two more permissions**, `r_organization_social_feed` and
+  `w_organization_social_feed`. Your LinkedIn app needs the Community
+  Management API product. Reconnect LinkedIn to get comments on Page posts.
+- **YouTube data is kept for 30 days at most** unless it is read again, as
+  Google's rules ask. YouTube numbers are now shown on their own and are no
+  longer added to other networks' totals.
+- **Deleting really deletes the files.** When an account, workspace or channel
+  is deleted, its uploaded media and profile pictures go too.
+- **Building needs 4 GB RAM.** The web app runs out of memory at 2 GB.
+
+### New
+
+- **CRM.** A new menu with Home, Leads and Customers, sales on the person's
+  card, and a board you can drag. Form answers on link pages become leads, and
+  sales become customers.
+- **WooCommerce.** Connect a shop under CRM > Apps. Orders become customers and
+  leads.
+- **WhatsApp Business.** Chats with quotes, reactions and files, auto replies,
+  message templates, and campaigns with results and follow-ups. It is hidden
+  until you set up your own Meta app, see "WhatsApp" in SELF_HOSTING.md. This
+  part is new, so try it with one number first.
+- **A text for each network.** One post can say something different on each
+  channel.
+- **Cancel a scheduled post** with one button.
+- **TikTok covers.** Pick a moment of the video, or your own picture on a TikTok
+  Business account.
+- **YouTube title and visibility.** Public, unlisted or private.
+- **Zap in the chat.** Zap draws the flow while you talk, shows each step, keeps
+  past chats, and writes the way you write (needs an AI key).
+- **Page tours.** A short walkthrough on every main page, in all app languages.
+
+### Improved
+
+- **Lost logins are noticed sooner.** LinkedIn, Pinterest and Threads logins
+  that end early are found within about 6 hours, or at the first refused post.
+- **TikTok videos that are too small or too large** are resized before posting.
+- **Comments on LinkedIn Page posts** come in, can be answered, and are counted.
+- **YouTube's daily allowance lasts.** Background reads stop at 70% of it, so
+  connecting and posting keep working.
+- **Posts and replies go first** when the worker is busy.
+- **Connect forms say what went wrong** instead of showing an error code.
+- **Links and media on WordPress.com sites** are no longer refused.
+
+### REST API and MCP
+
+- Editing a post's text now changes what every network publishes. Channels with
+  their own text keep it and are listed in `kept_own_text`. The text of a thread
+  cannot be edited this way.
+- `tiktok_cover` on posts sets the cover of TikTok videos and photo posts.
+- A post that is going out at that moment can no longer be unscheduled or
+  deleted.
+
+### Settings
+
+All optional:
+
+- `WHATSAPP_CONFIG_ID`, `WHATSAPP_OPEN`, `WHATSAPP_TESTERS`,
+  `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_ID`, `WHATSAPP_APP_SECRET`
+- `YT_DAILY_QUOTA`: your Google project's daily YouTube units (10,000)
+- `X_CLIENT_SECRET`: only if your X app is a confidential client
+
+### Database
+
+- p355 to p393. Numbers that are missing belong to the hosted service.
+
 ## v2026.12.27
 
 After updating, run `selfhost/setup.sh`, then `docker compose up -d --build`.
