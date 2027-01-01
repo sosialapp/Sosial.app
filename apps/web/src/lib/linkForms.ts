@@ -25,6 +25,7 @@ export const FORM_FIELD_TYPES = [
   { value: 'multi', label: 'Multiple choice', hint: 'Tick any number of options' },
   { value: 'dropdown', label: 'Dropdown', hint: 'Pick one from a list' },
   { value: 'file', label: 'File upload', hint: 'A photo, video or document' },
+  { value: 'consent', label: 'Promotions box', hint: 'People tick it to get your offers' },
 ] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number]['value'];
 
@@ -64,6 +65,11 @@ export interface FormAnswer {
   type: FormFieldType;
   value: FormAnswerValue;
 }
+
+/** What the promotions box says until the creator writes their own words (p380). */
+export const FORM_CONSENT_LABEL = 'Yes, send me offers and news on WhatsApp or email';
+/** What a ticked box is saved as. Not ticked saves nothing: they were asked and did not agree. */
+export const FORM_CONSENT_YES = 'Yes';
 
 export const FORM_FIELDS_MAX = 20;
 export const FORM_OPTIONS_MAX = 20;
@@ -114,7 +120,7 @@ export function newFieldId(): string {
 
 /** A new question of a type, ready to fill in. */
 export function newField(type: FormFieldType = 'short'): FormField {
-  return { id: newFieldId(), type, label: '', ...(isChoice(type) ? { options: ['', ''] } : {}) };
+  return { id: newFieldId(), type, label: type === 'consent' ? FORM_CONSENT_LABEL : '', ...(isChoice(type) ? { options: ['', ''] } : {}) };
 }
 
 /** What a new, empty form block starts with: name and email, the two most forms ask. */
@@ -135,6 +141,7 @@ export function emptyForm(): { fields: FormField[] } {
 export function cleanFields(raw: unknown): FormField[] {
   const seen = new Set<string>();
   let files = 0;
+  let boxes = 0;
   const out: FormField[] = [];
   for (const x of Array.isArray(raw) ? raw : []) {
     if (!x || typeof x !== 'object') continue;
@@ -143,11 +150,13 @@ export function cleanFields(raw: unknown): FormField[] {
     const label = str(r.label, FORM_LABEL_MAX);
     if (!type || !label) continue;
     if (type === 'file' && ++files > FORM_FILE_FIELDS_MAX) continue;
+    if (type === 'consent' && ++boxes > 1) continue;
     let id = typeof r.id === 'string' && ID.test(r.id) ? r.id : '';
     while (!id || seen.has(id)) id = newFieldId();
     seen.add(id);
     const f: FormField = { id, type, label };
-    if (r.required === true) f.required = true;
+    // Agreeing to promotions is a free choice, so that box can't be required.
+    if (r.required === true && type !== 'consent') f.required = true;
     const help = typeof r.help === 'string' ? r.help.replace(/\r\n?/g, '\n').trim().slice(0, FORM_HELP_MAX) : '';
     if (help) f.help = help;
     const media = cleanFieldMedia(r.media);
@@ -156,7 +165,7 @@ export function cleanFields(raw: unknown): FormField[] {
       const opts = [...new Set((Array.isArray(r.options) ? r.options : []).map((o) => str(o, FORM_OPTION_MAX)).filter(Boolean))].slice(0, FORM_OPTIONS_MAX);
       if (opts.length < 2) continue;
       f.options = opts;
-    } else if (type !== 'file' && type !== 'date') {
+    } else if (type !== 'file' && type !== 'date' && type !== 'consent') {
       const ph = str(r.placeholder, FORM_PLACEHOLDER_MAX);
       if (ph) f.placeholder = ph;
     }
@@ -177,6 +186,7 @@ export function fieldsProblem(raw: unknown): string | null {
       if (opts.size < 2) return `Question ${i + 1} needs at least two different options.`;
     }
   }
+  if (list.filter((f) => f?.type === 'consent').length > 1) return 'A form can have one promotions box.';
   if (list.filter((f) => f?.type === 'file').length > FORM_FILE_FIELDS_MAX) return `A form can ask for up to ${FORM_FILE_FIELDS_MAX} files.`;
   return null;
 }
@@ -194,6 +204,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export function checkAnswer(f: FormField, raw: unknown): { value: FormAnswerValue | null } | { error: string } {
   const need = () => (f.required ? { error: 'Please answer this.' } : { value: null });
   switch (f.type) {
+    case 'consent':
+      return { value: raw === FORM_CONSENT_YES ? FORM_CONSENT_YES : null };
     case 'multi': {
       const picked = (Array.isArray(raw) ? raw : []).filter((v): v is string => typeof v === 'string' && !!f.options?.includes(v));
       const unique = [...new Set(picked)];

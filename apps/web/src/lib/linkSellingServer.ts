@@ -178,5 +178,6 @@ export async function recordRefund(admin: SupabaseClient, charge: Stripe.Charge)
   const pi = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
   if (!pi) return;
   const status = charge.amount_refunded >= charge.amount ? 'refunded' : 'partially_refunded';
-  await admin.from('link_orders').update({ status }).eq('payment_intent_id', pi);
+  // The CRM takes what went back off the sale (p380).
+  await admin.from('link_orders').update({ status, refunded_amount: charge.amount_refunded }).eq('payment_intent_id', pi);
 }

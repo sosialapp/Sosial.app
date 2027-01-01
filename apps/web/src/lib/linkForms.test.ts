@@ -142,3 +142,16 @@ describe('form exports', () => {
     }
   });
 });
+
+describe('promotions box (p380)', () => {
+  const box = { id: 'promo1', type: 'consent' as const, label: 'Send me offers' };
+  it('is one free choice', () => {
+    expect(cleanFields([{ ...box, required: true, placeholder: 'x' }, { ...box, id: 'promo2' }])).toEqual([box]);
+    expect(fieldsProblem([box, box])).toMatch(/one promotions box/);
+  });
+  it('saves a yes only when it was ticked', () => {
+    const phone: FormField = { id: 'phone1', type: 'phone', label: 'Phone' };
+    expect(checkSubmission([phone, box], { phone1: '012-345 6789', promo1: 'Yes' })).toEqual({ answers: [{ ...phone, value: '012-345 6789' }, { ...box, value: 'Yes' }] });
+    for (const v of [undefined, '', false, true, 'No', ['Yes']]) expect(checkSubmission([phone, box], { phone1: '012-345 6789', promo1: v })).toEqual({ answers: [{ ...phone, value: '012-345 6789' }] });
+  });
+});

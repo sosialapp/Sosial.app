@@ -8,7 +8,7 @@
  */
 
 import { Fragment, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { User, MessageCircle } from '@/components/icons';
+import { ChevronDown, User, MessageCircle } from '@/components/icons';
 import SafeImg from '@/components/SafeImg';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import ChannelAvatar from '@/components/ChannelAvatar';
@@ -48,6 +48,15 @@ export function dayLabel(iso: string): string {
   });
 }
 
+/** The time beside a chat in the list: today's clock, Yesterday, the weekday, or the date. */
+export function chatTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const day = dayLabel(iso);
+  if (day === 'Today') return clock(iso);
+  const days = (Date.now() - new Date(iso).getTime()) / 86_400_000;
+  return day === 'Yesterday' ? day : new Date(iso).toLocaleDateString(undefined, days < 6 ? { weekday: 'long' } : { day: 'numeric', month: 'numeric', year: 'numeric' });
+}
+
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
@@ -73,17 +82,24 @@ export function commenterName(name: string | null | undefined, platform?: string
   return label;
 }
 
+/** WhatsApp never gives a customer's picture to anyone, so their initial gets a colour of its own. */
+const TINTS = ['#2f8bf0', '#8b5cf6', '#d9467f', '#e0752d', '#1f9d57', '#0f97a8'];
+const tintOf = (name: string): string => TINTS[[...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+
 export function Face({
   name,
   avatar,
   size = 40,
   platform,
+  tint = false,
 }: {
   name: string | null;
   avatar: string | null | undefined;
   size?: number;
   platform?: string;
+  tint?: boolean;
 }) {
+  const color = tint && !avatar ? tintOf(name ?? '') : null;
   const letter = isAnonymous(name) ? '' : (name ?? '').trim().replace('@', '').charAt(0).toUpperCase();
   const badge = Math.max(14, Math.round(size * 0.42));
   const initial = letter ? (
@@ -97,8 +113,9 @@ export function Face({
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }} aria-hidden="true">
       <span
         className={`flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-surface text-soft ${
-          avatar ? '' : 'border border-line'
+          avatar || color ? '' : 'border border-line'
         }`}
+        style={color ? { background: `color-mix(in srgb, ${color} 24%, var(--color-card))`, color: `color-mix(in srgb, ${color} 62%, var(--color-ink))` } : undefined}
       >
         {avatar ? (
           <SafeImg
@@ -115,15 +132,21 @@ export function Face({
       </span>
       {platform ? (
         <span
-          className="absolute -right-0.5 -bottom-0.5 flex items-center justify-center rounded-full ring-2 ring-[var(--face-ring,var(--color-card))]"
-          style={{ width: badge, height: badge, background: providerMeta(platform).color }}
+          className="absolute -right-1 -bottom-1 flex rounded-full bg-[var(--face-ring,var(--color-card))] p-0.5"
+          style={{ width: badge + 4, height: badge + 4 }}
         >
-          <BrandIcon
-            provider={platform as BrandProvider}
-            mono
-            className="block text-white"
-            style={{ width: badge - 6, height: badge - 6 }}
-          />
+          {platform === 'link' ? (
+            // Not a network: met on the link page (p380). Disc and mark in one drawing.
+            <svg viewBox="0 0 24 24" className="block h-full w-full" fill="#fff">
+              <circle cx="12" cy="12" r="12" fill="#8A5A00" />
+              <path transform="translate(4.2 4.2) scale(.65)" d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z" />
+            </svg>
+          ) : platform === 'shop' ? (
+            <svg viewBox="0 0 24 24" className="block h-full w-full" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="12" fill="#7F54B3" stroke="none" />
+              <path transform="translate(5.4 5) scale(.55)" d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />
+            </svg>
+          ) : <BrandIcon provider={platform as BrandProvider} mark={(badge - 6) / badge} className="h-full w-full" />}
         </span>
       ) : null}
     </span>
@@ -218,6 +241,33 @@ export function Segmented<T extends string>({
   return <SegmentedPills ariaLabel={label} value={value} onChange={onChange} options={options} size="sm" />;
 }
 
+/** A small menu that looks like the other pills. */
+export function PillSelect<T extends string>({
+  label, value, options, onChange, active = false,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  active?: boolean;
+}) {
+  return (
+    <span className="relative shrink-0">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className={`appearance-none rounded-full border bg-card py-1 pr-6 pl-2.5 text-[11px] font-bold outline-none transition hover:border-ink focus-visible:ring-2 focus-visible:ring-accent/40 ${active ? 'border-ink text-ink' : 'border-line text-soft'}`}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+      <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3 w-3 -translate-y-1/2 text-faint" aria-hidden="true" />
+    </span>
+  );
+}
+
 /**
  * Phone chat sizing. On iOS the keyboard shrinks only the *visual* viewport
  * (100dvh stays put), so a pane sized in dvh runs under the keyboard and the
@@ -263,16 +313,19 @@ export function InboxShell({
   detail,
   detailOpen,
   aside,
+  tall = false,
 }: {
   list: ReactNode;
   detail: ReactNode;
   detailOpen: boolean;
   /** Third column at xl+ (the customer card). Below xl the caller shows it another way. */
   aside?: ReactNode;
+  /** Nothing sits between the page title and this frame (the CRM's Chats). */
+  tall?: boolean;
 }) {
   const phone = usePhonePane(detailOpen);
   return (
-    <div className={`grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-13.5rem)] min-h-[420px] overflow-hidden rounded-[var(--radius-card)] border border-line bg-card lg:h-[calc(100dvh-12.5rem)] lg:min-h-[460px] lg:grid-cols-[minmax(320px,400px)_1fr] ${aside ? 'xl:grid-cols-[320px_minmax(0,1fr)_280px]' : ''}`}>
+    <div className={`grid grid-cols-[minmax(0,1fr)] ${tall ? 'h-[calc(100dvh-10.25rem)] lg:h-[calc(100dvh-8.25rem)]' : 'h-[calc(100dvh-13.5rem)] lg:h-[calc(100dvh-12.5rem)]'} min-h-[420px] overflow-hidden rounded-[var(--radius-card)] border border-line bg-card lg:min-h-[460px] lg:grid-cols-[minmax(320px,400px)_1fr] ${aside ? 'xl:grid-cols-[320px_minmax(0,1fr)_280px]' : ''}`}>
       <section
         aria-label="List"
         className={`min-h-0 flex-col border-line lg:flex lg:border-r ${detailOpen ? 'hidden' : 'flex'}`}

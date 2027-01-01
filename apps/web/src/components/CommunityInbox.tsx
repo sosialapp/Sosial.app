@@ -13,12 +13,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Search, X } from '@/components/icons';
 import CommentsFeed from '@/components/CommentsFeed';
-import MessagesInbox from '@/components/MessagesInbox';
+import MessagesInbox, { type CrmStart } from '@/components/MessagesInbox';
 import CommunitySections from '@/components/CommunitySections';
 import { createClient } from '@/lib/supabase/client';
 import { usePostgresChanges } from '@/lib/realtime';
 import { requestScan } from '@/lib/scan';
 import { SEARCH_MAX, searchTerm } from '@/lib/communitySearch';
+import { isPublishableProvider } from '@/lib/providers';
 import type { ConnectedChannel } from '@/lib/types';
 
 type InboxTab = 'comments' | 'messages';
@@ -29,6 +30,7 @@ export default function CommunityInbox({
   workspaceId,
   plan,
   initialTab = 'comments',
+  crm,
 }: {
   channels: ConnectedChannel[];
   /** The channels this person has in Team: their comments and chats. */
@@ -37,6 +39,8 @@ export default function CommunityInbox({
   plan: string;
   /** ?tab=messages lands straight on the DM inbox (section pills link here). */
   initialTab?: InboxTab;
+  /** The CRM's Chats page: messages only, no way to the other sections. */
+  crm?: CrmStart;
 }) {
   const [tab, setTab] = useState<InboxTab>(initialTab);
   const [unseen, setUnseen] = useState<{ comments: number; messages: number }>({ comments: 0, messages: 0 });
@@ -145,44 +149,55 @@ export default function CommunityInbox({
     }
   }, [scanning, workspaceId, fetchUnseen]);
 
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <CommunitySections value={tab} unseen={unseen} onPick={setTab} />
+  const search = (
+    <label className={`flex h-10 items-center gap-2 rounded-full px-3.5 focus-within:ring-2 ${crm ? 'min-w-0 flex-1 bg-surface focus-within:ring-[var(--wa-green)]/40' : 'border border-line bg-card focus-within:ring-accent/40'}`} htmlFor="community-search" data-tour="community-search">
+      <Search className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
+      <input
+        id="community-search"
+        type="search"
+        value={typed}
+        maxLength={SEARCH_MAX}
+        onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setTyped('');
+        }}
+        placeholder={tab === 'comments' ? 'Search comments and names' : 'Search messages and names'}
+        aria-label={tab === 'comments' ? 'Search comments' : 'Search messages'}
+        className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-faint focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+      />
+      {typed ? (
+        <button type="button" onClick={() => setTyped('')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink" aria-label="Clear search">
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      ) : null}
+    </label>
+  );
+
+  const refresh = (
         <button
           type="button"
           onClick={() => void refreshAll()}
           disabled={scanning}
           title="Refreshes comments and messages in one sweep"
           aria-label="Refresh comments and messages"
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 text-xs font-bold text-soft transition hover:bg-surface disabled:opacity-60 sm:px-4"
+          className={`flex h-10 shrink-0 items-center gap-1.5 rounded-full text-xs font-bold text-soft transition hover:bg-surface disabled:opacity-60 ${crm ? 'w-10 justify-center' : 'border border-line bg-card px-3 sm:px-4'}`}
         >
           <RefreshCw className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span className="hidden sm:inline">{scanning ? 'Refreshing…' : 'Refresh'}</span>
+          {crm ? null : <span className="hidden sm:inline">{scanning ? 'Refreshing…' : 'Refresh'}</span>}
         </button>
-      </div>
+  );
 
-      <label className="flex h-10 items-center gap-2 rounded-full border border-line bg-card px-3.5 focus-within:ring-2 focus-within:ring-accent/40" htmlFor="community-search">
-        <Search className="h-4 w-4 shrink-0 text-faint" aria-hidden="true" />
-        <input
-          id="community-search"
-          type="search"
-          value={typed}
-          maxLength={SEARCH_MAX}
-          onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setTyped('');
-          }}
-          placeholder={tab === 'comments' ? 'Search comments and names' : 'Search messages and names'}
-          aria-label={tab === 'comments' ? 'Search comments' : 'Search messages'}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-faint focus:outline-none [&::-webkit-search-cancel-button]:hidden"
-        />
-        {typed ? (
-          <button type="button" onClick={() => setTyped('')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-faint hover:bg-surface hover:text-ink" aria-label="Clear search">
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        ) : null}
-      </label>
+  return (
+    <div className="space-y-3">
+      {crm ? null : (
+        <>
+          <div className="flex items-center gap-2">
+            <CommunitySections value={tab} unseen={unseen} onPick={setTab} />
+            {refresh}
+          </div>
+          {search}
+        </>
+      )}
 
       {err ? (
         <p className="rounded-xl bg-[#FDEBEC] px-3.5 py-2.5 text-xs font-bold text-[#9F2F2D] dark:bg-[#2c1b1b] dark:text-[#f2a8a8]">
@@ -191,7 +206,7 @@ export default function CommunityInbox({
       ) : null}
 
       {tab === 'comments' ? (
-        <CommentsFeed channels={mine} limited={mine.length < channels.length} workspaceId={workspaceId} reloadKey={reloadKey} query={query} />
+        <CommentsFeed channels={mine.filter((c) => isPublishableProvider(c.provider))} limited={mine.length < channels.length} workspaceId={workspaceId} reloadKey={reloadKey} query={query} />
       ) : (
         <MessagesInbox
           workspaceId={workspaceId}
@@ -200,6 +215,8 @@ export default function CommunityInbox({
           paid={plan !== 'free'}
           reloadKey={reloadKey}
           query={query}
+          crm={crm}
+          tools={crm ? <>{search}{refresh}</> : undefined}
         />
       )}
     </div>

@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import CommunityInbox from '@/components/CommunityInbox';
-import { fetchLiveChannels } from '@/lib/posts';
+import { fetchChatChannels } from '@/lib/posts';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
@@ -24,7 +24,7 @@ export default async function CommunityPage({
   const initialTab = sp?.tab === 'messages' ? 'messages' : 'comments';
   const sb = await createClient();
   const [channels, ent, allowed] = await Promise.all([
-    fetchLiveChannels(sb, ctx.workspace.id),
+    fetchChatChannels(sb, ctx.workspace.id),
     getEntitlement(ctx.workspace.id),
     ctx.workspace.role === 'member' ? sb.rpc('my_channel_ids') : null,
   ]);

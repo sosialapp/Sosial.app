@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Image from 'next/image';
-import { checkAnswer, formStatus, FORM_FILE_MAX, FORM_LONG_MAX, FORM_SHORT_MAX, timeLeft, type FormAnswerValue, type FormField, type FormFileAnswer, type FormGate, type FormStatus } from '@/lib/linkForms';
+import { FORM_CONSENT_YES, checkAnswer, formStatus, FORM_FILE_MAX, FORM_LONG_MAX, FORM_SHORT_MAX, timeLeft, type FormAnswerValue, type FormField, type FormFileAnswer, type FormGate, type FormStatus } from '@/lib/linkForms';
 
 /** A date and time in the visitor's own words: "Dec 24, 6:00 PM". */
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -294,6 +294,19 @@ export default function LinkForm({
           );
           const common = { id, 'aria-invalid': err ? true : undefined, 'aria-describedby': described, 'aria-required': f.required ? true : undefined } as const;
           let control;
+          if (f.type === 'consent') {
+            // Never ticked at first: they have to agree themselves.
+            const on = v === FORM_CONSENT_YES;
+            return (
+              <div key={f.id} data-q={f.id} className="lp-form-q">
+                <QuestionExtras f={f} media={media[f.id]} />
+                <label className="lp-form-opt" data-on={on ? '' : undefined}>
+                  <input type="checkbox" name={id} checked={on} onChange={(e) => set(f.id, e.target.checked ? FORM_CONSENT_YES : undefined)} />
+                  <span className="min-w-0 flex-1">{f.label}</span>
+                </label>
+              </div>
+            );
+          }
           if (f.type === 'single' || f.type === 'multi') {
             const many = f.type === 'multi';
             const picked = many ? (Array.isArray(v) ? v : []) : typeof v === 'string' ? v : '';

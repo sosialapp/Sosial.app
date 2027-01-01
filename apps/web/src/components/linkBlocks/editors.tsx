@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { ChevronDown, Film, FlipHorizontal, GripVertical, HelpCircle, ImagePlus, LayoutGrid, Link2, Megaphone, Music, Plus, ShoppingBag, Trash2, Type, Users } from '@/components/icons';
 import { ClipboardList, MapPin, Timer } from 'lucide-react';
 import { BANNER_CTA_MAX, BANNER_SLIDES_MAX, type BannerLook, type BannerSlide, BLOCK_ITEMS_MAX, blockSpot, COUNTDOWN_DONE_MAX, COUNTDOWN_SPOTS, COUNTDOWN_STYLES, type CountdownStyle, type PageSpot, isShortMapsLink, MAP_ASPECTS, MAP_PLACE_MAX, mapEmbedSrc, placeFromInput, SHOP_CTA_MAX, SHOP_LAYOUTS, VIDEO_ASPECTS, FAQ_A_MAX, FAQ_Q_MAX, type FlipSide, type LinkBlockKind } from '@/lib/linkBlocks';
-import { cleanFormGate, formStatus, gateProblem, responsesCount, FORM_LIMIT_MAX, FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
+import { FORM_CONSENT_LABEL, cleanFormGate, formStatus, gateProblem, responsesCount, FORM_LIMIT_MAX, FORM_FIELD_TYPES, FORM_FIELDS_MAX, FORM_FILE_FIELDS_MAX, FORM_HELP_MAX, FORM_LABEL_MAX, FORM_OPTION_MAX, FORM_OPTIONS_MAX, FORM_PLACEHOLDER_MAX, FORM_SUBMIT_MAX, FORM_THANKS_MAX, isChoice, newField, type FormField, type FormFieldType } from '@/lib/linkForms';
 import { embedFor, isShortSoundcloud, type LinkBlock } from '@/lib/linkPage';
 import { Checkbox } from '@/components/linkEditor/controls';
 import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
@@ -1119,9 +1119,11 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
     const { options: _o, placeholder: _p, ...rest } = f;
     void _o;
     void _p;
+    if (type === 'consent') return change(i, { type, label: f.label.trim() || FORM_CONSENT_LABEL, options: undefined, placeholder: undefined, required: undefined });
     change(i, { ...rest, type, ...(opts ? { options: opts } : {}), ...(!isChoice(type) && type !== 'file' && type !== 'date' && f.placeholder ? { placeholder: f.placeholder } : {}) });
   };
   const files = fields.filter((f) => f.type === 'file').length;
+  const hasBox = fields.some((f) => f.type === 'consent');
   const pic = edit.media_id ? images[edit.media_id] : undefined;
   return (
     <div className="space-y-3">
@@ -1203,7 +1205,7 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
                     className={FIELD}
                   >
                     {FORM_FIELD_TYPES.map((t) => (
-                      <option key={t.value} value={t.value} disabled={t.value === 'file' && f.type !== 'file' && files >= FORM_FILE_FIELDS_MAX}>
+                      <option key={t.value} value={t.value} disabled={(t.value === 'file' && f.type !== 'file' && files >= FORM_FILE_FIELDS_MAX) || (t.value === 'consent' && f.type !== 'consent' && hasBox)}>
                         {t.label} · {t.hint}
                       </option>
                     ))}
@@ -1231,6 +1233,11 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
                         </button>
                       ) : null}
                     </div>
+                  ) : f.type === 'consent' ? (
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      People tick this themselves. It is never ticked at first and can’t be required.
+                      {fields.some((x) => x.type === 'phone') ? '' : ' Add a Phone question too, so you know which number agreed.'}
+                    </p>
                   ) : f.type !== 'file' && f.type !== 'date' ? (
                     <input
                       value={f.placeholder ?? ''}
@@ -1242,7 +1249,7 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
                   ) : f.type === 'file' ? (
                     <p className="text-[11px] text-muted">Visitors can attach one photo, video or document, up to 10 MB. You download it from Responses.</p>
                   ) : null}
-                  <Checkbox checked={!!f.required} onChange={(on) => change(i, { required: on ? true : undefined })} label="Required" />
+                  {f.type === 'consent' ? null : <Checkbox checked={!!f.required} onChange={(on) => change(i, { required: on ? true : undefined })} label="Required" />}
                 </div>
               ) : null}
             </li>
@@ -1251,11 +1258,11 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
       </ol>
       {fields.length < FORM_FIELDS_MAX ? (
         <div className="flex flex-wrap gap-1.5">
-          {([['short', 'Text'], ['long', 'Paragraph'], ['single', 'Single choice'], ['multi', 'Multiple choice'], ['email', 'Email'], ['phone', 'Phone'], ['file', 'File']] as const).map(([type, label]) => (
+          {([['short', 'Text'], ['long', 'Paragraph'], ['single', 'Single choice'], ['multi', 'Multiple choice'], ['email', 'Email'], ['phone', 'Phone'], ['file', 'File'], ['consent', 'Promotions box']] as const).map(([type, label]) => (
             <button
               key={type}
               type="button"
-              disabled={type === 'file' && files >= FORM_FILE_FIELDS_MAX}
+              disabled={(type === 'file' && files >= FORM_FILE_FIELDS_MAX) || (type === 'consent' && hasBox)}
               onClick={() => {
                 const f = newField(type);
                 putFields([...fields, f]);
@@ -1280,7 +1287,7 @@ function FormFields({ edit, set, images, onPhoto, onQuestionMedia }: BlockEditor
       </div>
       <p className="-mt-1 px-1 text-[11px] text-muted">Give the button its own colour and shape in the Style tab.</p>
       <FormGateFields blockId={edit.id} data={d} put={put} />
-      <p className="px-1 text-xs text-faint">Answers land in this block’s Responses tab once your page is published. More types (number, date, dropdown) are in each question’s type menu.</p>
+      <p className="px-1 text-xs text-faint">Answers land in this block’s Responses tab once your page is published. On Ultimate, people who leave an email or phone number also show up in your CRM. More types (number, date, dropdown) are in each question’s type menu.</p>
     </div>
   );
 }

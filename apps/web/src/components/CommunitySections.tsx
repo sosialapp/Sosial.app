@@ -69,6 +69,7 @@ export default function CommunitySections({
   const near: CommunitySection[] = value === 'auto' || value === 'api' ? [] : ['comments', 'messages'];
   const row = (keys: CommunitySection[], wide: boolean) => (
     <SegmentedPills
+      tour={value === 'comments' || value === 'messages' ? 'community-tabs' : undefined}
       ariaLabel={t('secAria')}
       role="tablist"
       size={wide ? 'md' : 'lg'}

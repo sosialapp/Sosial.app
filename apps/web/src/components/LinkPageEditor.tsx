@@ -398,6 +398,19 @@ export default function LinkPageEditor({
       setLibrary(list);
       await signIds(list);
     });
+  // The list of pages opens a page on its picture (?picture=1): the Header section with the picker open.
+  useEffect(() => {
+    if (search.get('picture') !== '1' || !page) return;
+    const q = new URLSearchParams(window.location.search);
+    q.delete('picture');
+    window.history.replaceState(null, '', `/link-page/edit${q.size ? `?${q}` : ''}`);
+    setView('header');
+    void openPicker('avatar');
+    // Once the section is drawn: the picture sits below the header layouts.
+    const t = setTimeout(() => document.getElementById('lp-picture')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const closePicker = () => {
     setPickFor(null);
     setLibrary(null);
@@ -2069,7 +2082,7 @@ export default function LinkPageEditor({
       ) : null}
 
       <GroupLabel>Profile image</GroupLabel>
-      <div className="flex items-center gap-4 rounded-3xl bg-surface p-3">
+      <div id="lp-picture" className="flex scroll-mt-20 items-center gap-4 rounded-3xl bg-surface p-3">
         <button type="button" onClick={() => void openPicker('avatar')} className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-full bg-card" aria-label="Change profile image">
           {page.avatar_media_id && images[page.avatar_media_id] ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -3062,7 +3075,7 @@ export default function LinkPageEditor({
         <Link href="/link-page" className="inline-flex h-10 items-center gap-1 rounded-full bg-card pl-2.5 pr-3.5 text-sm font-semibold text-ink hover:ring-1 hover:ring-line" title="All your link pages">
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />All pages
         </Link>
-        <nav aria-label="Editor" className="flex min-w-0 items-center gap-0.5 rounded-full bg-card p-1 ring-1 ring-ink/[0.05] max-lg:hidden">
+        <nav aria-label="Editor" data-tour="editor-sections" className="flex min-w-0 items-center gap-0.5 rounded-full bg-card p-1 ring-1 ring-ink/[0.05] max-lg:hidden">
           {RAIL.map((r) => {
             const on = view === r.id;
             return (
@@ -3098,7 +3111,7 @@ export default function LinkPageEditor({
         <button type="button" onClick={copy} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-card px-4 text-sm font-semibold text-ink hover:ring-1 hover:ring-line max-lg:w-10 max-lg:px-0" title={`${host}${pagePath(page)}`}>
           {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}<span className="max-lg:sr-only">{copied ? 'Copied' : 'Copy link'}</span>
         </button>
-        <button type="button" onClick={() => void publish()} disabled={busy || !dirty} className="btn btn-bolt h-10 !px-5 max-lg:ml-auto max-sm:!px-4">
+        <button type="button" onClick={() => void publish()} disabled={busy || !dirty} data-tour="editor-publish" className="btn btn-bolt h-10 !px-5 max-lg:ml-auto max-sm:!px-4">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}Publish
         </button>
       </div>
@@ -3134,7 +3147,7 @@ export default function LinkPageEditor({
 
       <div className={`grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] ${wide ? '' : 'lg:grid-cols-[minmax(20rem,36rem)_minmax(21rem,1fr)]'}`}>
         {/* Phones: the sections as a row that stays at the top. Wide screens have them in the top bar. */}
-        <nav aria-label="Editor" className="sticky top-[4.3rem] z-20 flex gap-0.5 rounded-[1.75rem] bg-card p-1.5 ring-1 ring-ink/[0.05] lg:hidden">
+        <nav aria-label="Editor" data-tour="editor-sections" className="sticky top-[4.3rem] z-20 flex gap-0.5 rounded-[1.75rem] bg-card p-1.5 ring-1 ring-ink/[0.05] lg:hidden">
           {RAIL.map((r) => {
             const on = view === r.id;
             return (
@@ -3178,7 +3191,7 @@ export default function LinkPageEditor({
 
         {/* The live phone */}
         {!wide ? (
-          <section aria-label="Preview" className={`${mobilePreview ? '' : 'max-lg:hidden'} relative min-w-0 overflow-hidden rounded-[2rem] bg-surface hex-paper lg:flex lg:h-full lg:min-h-0 lg:flex-col`}>
+          <section aria-label="Preview" data-tour="editor-preview" className={`${mobilePreview ? '' : 'max-lg:hidden'} relative min-w-0 overflow-hidden rounded-[2rem] bg-surface hex-paper lg:flex lg:h-full lg:min-h-0 lg:flex-col`}>
             <div className="flex items-center gap-2 px-4 pt-3 lg:shrink-0">
               {statusPill('shadow-sm max-lg:hidden')}
               <span className="ml-auto inline-flex shrink-0 rounded-full bg-card p-1 shadow-sm" role="radiogroup" aria-label="Preview size">
@@ -3228,6 +3241,7 @@ export default function LinkPageEditor({
         <button
           type="button"
           onClick={() => setMobilePreview((p) => !p)}
+          data-tour="editor-preview"
           className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-[calc(50%+30px)] z-40 inline-flex h-11 -translate-x-1/2 sm:left-[calc(50%+36px)] items-center gap-2 rounded-full bg-ink px-5 text-sm font-bold text-card shadow-[0_14px_30px_-10px_rgba(0,0,0,0.55)] lg:hidden"
         >
           {mobilePreview ? <><Pencil className="h-4 w-4" aria-hidden="true" />Edit</> : <><Eye className="h-4 w-4" aria-hidden="true" />Preview</>}
