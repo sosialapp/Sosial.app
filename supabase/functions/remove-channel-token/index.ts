@@ -25,11 +25,12 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { googleLoginsToCancel } from "../_shared/googleRevoke.ts";
 
 const PROVIDERS = new Set([
   "facebook", "instagram", "threads", "tiktok", "tiktok_business", "x",
   "bluesky", "linkedin", "mastodon", "pinterest", "youtube",
-  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack",
+  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack", "whatsapp",
 ]);
 
 // Browser preflight must pass before supabase-js can POST at all.
@@ -59,6 +60,45 @@ function addCounts(acc: Counts, data: unknown): void {
   for (const k of COUNT_KEYS) {
     const v = (data as Record<string, unknown>)[k];
     if (typeof v === "number") acc[k] += v;
+  }
+}
+
+/**
+ * WhatsApp keeps sending an account's messages until it is told to stop. Told
+ * once per account, and only when no other number of it is still connected
+ * here. Best effort: the webhook ignores numbers it does not know.
+ */
+async function stopWhatsapp(admin: any, ids: string[]): Promise<void> {
+  const { data } = await admin
+    .from("connected_channels")
+    .select("id, metadata, channel_tokens(access_token_secret_id)")
+    .in("id", ids);
+  const done = new Set<string>();
+  for (const ch of (data ?? []) as any[]) {
+    const waba = String(ch.metadata?.wabaId ?? "");
+    const tok = Array.isArray(ch.channel_tokens) ? ch.channel_tokens[0] : ch.channel_tokens;
+    if (!/^\d{5,25}$/.test(waba) || !tok?.access_token_secret_id || done.has(waba)) continue;
+    done.add(waba);
+    const { data: others } = await admin
+      .from("connected_channels")
+      .select("id")
+      .eq("provider", "whatsapp")
+      .neq("status", "revoked")
+      .eq("metadata->>wabaId", waba)
+      .not("id", "in", `(${ids.join(",")})`)
+      .limit(1);
+    if (others?.length) continue;
+    try {
+      const { data: token } = await admin.rpc("vault_read_secret", { secret_id: tok.access_token_secret_id });
+      if (typeof token !== "string" || !token) continue;
+      await fetch(`https://graph.facebook.com/v27.0/${waba}/subscribed_apps`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      /* the number is still disconnected here */
+    }
   }
 }
 
@@ -147,6 +187,11 @@ serve(async (req: Request): Promise<Response> => {
     return Response.json({ removed: false, counts }, { headers: CORS });
   }
 
+  // Before the login is deleted below.
+  if (provider === "whatsapp") await stopWhatsapp(admin, ids);
+  // Read now, told to Google once the channel is really disconnected.
+  const cancelGoogle = provider === "youtube" ? await googleLoginsToCancel(admin, ids) : async () => {};
+
   // Forget the account entirely: one transaction per channel row.
   if (mode === "purge") {
     const counts = zeroCounts();
@@ -162,6 +207,7 @@ serve(async (req: Request): Promise<Response> => {
       }
       addCounts(counts, data);
     }
+    await cancelGoogle();
     return Response.json({ removed: any, purged: true, counts }, { headers: CORS });
   }
 
@@ -192,5 +238,6 @@ serve(async (req: Request): Promise<Response> => {
     await admin.rpc("vault_delete_secret", { secret_id: sid });
   }
 
+  await cancelGoogle();
   return Response.json({ removed: true }, { headers: CORS });
 });

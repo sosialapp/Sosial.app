@@ -11,7 +11,7 @@
  * files from before the store was set up still load (rest.ts).
  */
 import { Readable } from 'node:stream';
-import { S3Client, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, AbortMultipartUploadCommand } from '@aws-sdk/client-s3';
+import { S3Client, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, AbortMultipartUploadCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from './env';
 
@@ -98,6 +98,17 @@ export async function r2PutObject(key: string, body: Buffer, contentType: string
   await r2().send(new PutObjectCommand({ Bucket: bucketName, Key: key, Body: body, ContentType: contentType }));
 }
 
+/** A whole (small) object, or null when it is not there. */
+export async function r2GetObject(key: string): Promise<Buffer | null> {
+  try {
+    const out = await r2().send(new GetObjectCommand({ Bucket: bucketName, Key: key }));
+    return out.Body ? Buffer.from(await out.Body.transformToByteArray()) : null;
+  } catch (e: any) {
+    if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  }
+}
+
 /** Presigned GET for a private object. */
 export function r2GetUrl(key: string, expiresIn = 300): Promise<string> {
   return getSignedUrl(r2(), new GetObjectCommand({ Bucket: bucketName, Key: key }), { expiresIn });
@@ -106,6 +117,13 @@ export function r2GetUrl(key: string, expiresIn = 300): Promise<string> {
 /** Delete an object. R2 treats a missing key as success, so this is idempotent. */
 export async function r2Remove(key: string): Promise<void> {
   await r2().send(new DeleteObjectCommand({ Bucket: bucketName, Key: key }));
+}
+
+/** The first page (up to 1000) of object keys under a prefix. */
+export async function r2ListKeys(prefix: string): Promise<string[]> {
+  const store = r2(); // also sets bucketName
+  const out = await store.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix }));
+  return (out.Contents ?? []).map((o) => String(o.Key ?? '')).filter(Boolean);
 }
 
 /** Size of an object in bytes, or null when it isn't there. Also warms the

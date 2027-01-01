@@ -22,11 +22,14 @@ export default function DisconnectChannel({
   provider,
   externalId,
   label,
+  compact = false,
 }: {
   workspaceId: string;
   provider: string;
   externalId: string;
   label: string;
+  /** The three dots on phones too, where there is no room for two buttons. */
+  compact?: boolean;
 }) {
   const t = useMessages();
   const router = useRouter();
@@ -71,7 +74,7 @@ export default function DisconnectChannel({
         </span>
       ) : null}
       {/* Computers: both live behind the three dots, so the row stays one line. */}
-      <span className="hidden lg:block">
+      <span className={compact ? 'block' : 'hidden lg:block'}>
       <Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild>
           <button type="button" className="icon-btn" disabled={busy} aria-label={`${t('wcDisconnect')}, ${t('wcDeleteData')}: ${label}`}>
@@ -92,7 +95,7 @@ export default function DisconnectChannel({
         </PopoverContent>
       </Popover>
       </span>
-      <button
+      {compact ? null : <><button
         type="button"
         onClick={() => setPurgeOpen(true)}
         disabled={busy}
@@ -107,7 +110,7 @@ export default function DisconnectChannel({
         className="shrink-0 lg:hidden rounded-full border border-line px-3 py-1 text-xs font-bold text-muted transition hover:border-[#9F2F2D] hover:text-[#9F2F2D] disabled:opacity-50 dark:hover:border-[#f2a8a8] dark:hover:text-[#f2a8a8]"
       >
         {busy ? t('wcDisconnecting') : t('wcDisconnect')}
-      </button>
+      </button></>}
       {purgeOpen ? (
         <PurgeChannelDialog
           workspaceId={workspaceId}

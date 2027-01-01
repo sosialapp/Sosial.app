@@ -18,6 +18,7 @@
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { googleLoginsToCancel } from "../_shared/googleRevoke.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -142,10 +143,12 @@ serve(async (req: Request): Promise<Response> => {
             if (typeof v === "string" && v) secretIds.add(v);
           }
         }
+        const cancelGoogle = await googleLoginsToCancel(admin, channelIds);
         await admin.from("connected_channels").delete().eq("workspace_id", wsId);
         for (const sid of secretIds) {
           await admin.rpc("vault_delete_secret", { secret_id: sid });
         }
+        await cancelGoogle();
       }
 
       // Uploaded media bytes (rows cascade, bytes do not).
