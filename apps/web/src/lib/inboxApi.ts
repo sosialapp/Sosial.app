@@ -77,6 +77,7 @@ export async function listConversations(
     .select('id, channel_id, platform, participant_name, last_message_at, unread_count')
     .eq('workspace_id', workspaceId)
     .neq('platform', X_INBOX || opts.allowX ? '' : 'x')
+    .neq('platform', 'whatsapp') // not in the API yet
     .order('last_message_at', { ascending: false })
     .range(off, off + limit - 1);
   if (opts.channels) q = q.in('channel_id', opts.channels);

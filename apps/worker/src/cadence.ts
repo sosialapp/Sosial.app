@@ -52,6 +52,24 @@ export function statsDue(sentAt: string | null | undefined, fetchedAt: string | 
 }
 
 /**
+ * X bills every post it returns, so a plan customer's X post is read about
+ * three times in all: after a day, after three days and after two weeks. That
+ * keeps the reads inside what the post cost in credits.
+ */
+const X_READS = [DAY, 3 * DAY, 14 * DAY];
+
+export function xStatsDue(sentAt: string | null | undefined, fetchedAt: string | null | undefined, now = Date.now()): boolean {
+  const sent = ms(sentAt);
+  const fetched = ms(fetchedAt);
+  if (sent === null) return fetched === null;
+  const age = now - sent;
+  if (age > STATS_MAX_AGE) return false;
+  const passed = X_READS.filter((d) => age >= d - SLACK);
+  if (!passed.length) return false;
+  return fetched === null || fetched < sent + passed[passed.length - 1] - SLACK;
+}
+
+/**
  * Minimum gap between comment reads of one thread when the platform gives no
  * usable change signal (Threads only says "has replies"; Bluesky and Mastodon
  * count direct replies only, so a reply under a commenter never moves it).
@@ -112,22 +130,53 @@ export const RECHECK_EVERY = 15 * MINUTE;
 /** Sweeps run every 5 minutes and drift a little; still far from two sweeps in one gap. */
 const RECHECK_SLACK = MINUTE;
 
+/** Threads only exposes has_replies, so young posts need a short recheck window. */
+export const THREAD_RECHECK_POSTS = 3;
+export const THREAD_RECHECK_MAX_AGE = 2 * HOUR;
+export const THREAD_RECHECK_EVERY = 5 * MINUTE;
+
+type RecheckPost = { id: string; postedAt: string | null | undefined; syncedAt: string | null | undefined };
+
+function recentDue(
+  posts: RecheckPost[],
+  opts: { maxPosts: number; maxAge: number; every: number; slack: number },
+  now: number,
+): string[] {
+  return posts
+    .map((p) => ({ id: p.id, posted: ms(p.postedAt), synced: ms(p.syncedAt) }))
+    .filter((p): p is { id: string; posted: number; synced: number | null } =>
+      p.posted !== null && now - p.posted < opts.maxAge)
+    .sort((a, b) => b.posted - a.posted)
+    .slice(0, opts.maxPosts)
+    .filter((p) => p.synced === null || now - p.synced >= opts.every - opts.slack)
+    .map((p) => p.id);
+}
+
 /**
  * Posts to read although their comment count has not moved. Instagram's count
  * can trail the comment itself, and an auto-reply cannot wait for it. Only the
  * newest few young posts, spaced out, so the extra reads stay capped (about
  * RECHECK_POSTS per RECHECK_EVERY for an account).
  */
-export function recheckDue(
-  posts: { id: string; postedAt: string | null | undefined; syncedAt: string | null | undefined }[],
-  now = Date.now(),
-): string[] {
-  return posts
-    .map((p) => ({ id: p.id, posted: ms(p.postedAt), synced: ms(p.syncedAt) }))
-    .filter((p): p is { id: string; posted: number; synced: number | null } =>
-      p.posted !== null && now - p.posted < RECHECK_MAX_AGE)
-    .sort((a, b) => b.posted - a.posted)
-    .slice(0, RECHECK_POSTS)
-    .filter((p) => p.synced === null || now - p.synced >= RECHECK_EVERY - RECHECK_SLACK)
-    .map((p) => p.id);
+export function recheckDue(posts: RecheckPost[], now = Date.now()): string[] {
+  return recentDue(posts, {
+    maxPosts: RECHECK_POSTS,
+    maxAge: RECHECK_MAX_AGE,
+    every: RECHECK_EVERY,
+    slack: RECHECK_SLACK,
+  }, now);
+}
+
+/**
+ * Threads reports only "has replies", so a new reply under a fresh post may
+ * wait for the age cadence. Read the newest few young posts every 5 minutes
+ * to catch early replies while keeping reads bounded.
+ */
+export function threadRecheckDue(posts: RecheckPost[], now = Date.now()): string[] {
+  return recentDue(posts, {
+    maxPosts: THREAD_RECHECK_POSTS,
+    maxAge: THREAD_RECHECK_MAX_AGE,
+    every: THREAD_RECHECK_EVERY,
+    slack: MINUTE,
+  }, now);
 }

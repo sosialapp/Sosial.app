@@ -30,9 +30,10 @@ import { reconnectMessage } from './channelAuth';
 import { autoDmAllowed, autoReplySendAllowed, hasCommentRule, isGenericAuthorName } from './autoReply';
 import { aiAutoSendAllowed } from './aiReply';
 import { zapSendAllowed } from './zap';
-import { recheckDue, threadNeedsRead } from './cadence';
+import { recheckDue, threadNeedsRead, threadRecheckDue } from './cadence';
 import { budgetSpent, inBackoff } from './usage';
 import { xInboxEnabled } from './xInbox';
+import { reactWhatsapp, sendTemplate, sendWhatsapp, type ChatFile, type TemplateJob } from './whatsapp';
 
 /* ----------------------------- channel loading ---------------------------- */
 
@@ -47,6 +48,7 @@ interface DbChannel {
   status?: string;
   metadata: Record<string, any> | null;
   oauth_app_id?: string | null;
+  api_profile_id?: string | null;
   api_backoff_until?: string | null;
   comments_cursor?: string | null;
   workspaces?: { is_payg?: boolean } | { is_payg?: boolean }[] | null;
@@ -68,7 +70,7 @@ const UNIFIED_PROVIDERS = [
 async function loadChannel(channelId: string): Promise<DbChannel | null> {
   const rows = await rest<DbChannel[]>(
     `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}` +
-      `&select=id,workspace_id,provider,external_id,instance_url,handle,display_name,status,metadata,oauth_app_id,api_backoff_until,comments_cursor,workspaces(is_payg),channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)`,
+      `&select=id,workspace_id,provider,external_id,instance_url,handle,display_name,status,metadata,oauth_app_id,api_profile_id,api_backoff_until,comments_cursor,workspaces(is_payg),channel_tokens(access_token_secret_id,refresh_token_secret_id,expires_at)`,
   );
   return rows?.[0] ?? null;
 }
@@ -661,6 +663,36 @@ async function backfillCommentAuthors(c: DbChannel, rows: NormalizedComment[]): 
   }
 }
 
+/** YouTube text may be kept 30 days since we last read it (youtubeRefresh.ts):
+ *  a comment seen again takes its current text, and its time starts over. */
+async function markCommentsRead(c: DbChannel, rows: NormalizedComment[]): Promise<void> {
+  const where = (ids: string[]) =>
+    `/rest/v1/comments?workspace_id=eq.${encodeURIComponent(c.workspace_id)}&platform=eq.youtube&external_id=in.(${quoteIn(ids)})`;
+  try {
+    for (let i = 0; i < rows.length; i += 50) {
+      const part = rows.slice(i, i + 50);
+      const ids = part.map((r) => r.externalId);
+      const byExt = new Map(part.map((r) => [r.externalId, r]));
+      const saved = await rest<{ id: string; external_id: string; body: string; author_name: string | null }[]>(
+        `${where(ids)}&select=id,external_id,body,author_name`,
+      );
+      for (const s of saved ?? []) {
+        const cm = byExt.get(String(s.external_id));
+        if (cm && (cm.body !== s.body || cm.authorName !== s.author_name)) {
+          await restPatch('comments', s.id, { body: cm.body, author_name: cm.authorName });
+        }
+      }
+      await rest(where(ids), {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ synced_at: new Date().toISOString() }),
+      });
+    }
+  } catch (e: any) {
+    warn(`youtube comments of channel ${c.id}: could not save the read time (${String(e?.message ?? e).slice(0, 120)})`);
+  }
+}
+
 /** Store one thread's comments; returns how many were genuinely new. */
 async function storeComments(c: DbChannel, remoteId: string, rows: NormalizedComment[]): Promise<number> {
   if (!rows.length) return 0;
@@ -692,6 +724,8 @@ async function storeComments(c: DbChannel, remoteId: string, rows: NormalizedCom
   await backfillCommentAuthors(c, rows);
   await refreshAvatars('comments', 'author_avatar', c.provider,
     rows.map((cm) => ({ externalId: cm.externalId, avatar: cm.authorAvatar })));
+
+  if (c.provider === 'youtube') await markCommentsRead(c, rows);
 
   // Badges replace the old per-comment bell, so nothing is inserted into
   // notifications here; community_unseen() counts these rows directly.
@@ -838,12 +872,24 @@ export async function handleSyncComments(job: Job): Promise<void> {
       warn(`sync_comments channel ${channelId}: own posts unavailable (${String(e?.message ?? e).slice(0, 120)})`);
     }
   }
+  // An on-demand refresh may name one post. Read it even if its normal
+  // cadence would skip it, but never resurrect a post deleted in Sosial.
+  const focusPost = String(job.payload?.post_id ?? '').trim().slice(0, 200);
+  if (focusPost && !deletedRemoteIds.has(focusPost) && !isTikTokPublishIdOnly(focusPost)) {
+    remoteIds.add(focusPost);
+  }
   // Instagram's count can trail a new comment, so an account with an
   // auto-reply rule also has its newest posts read when the count sits still.
-  const recheckable = c.provider === 'instagram' && fromPlatform.size > 0
+  const instagramRecheckable = c.provider === 'instagram' && fromPlatform.size > 0
     && (await hasCommentRule(c.workspace_id, c.id).catch(() => false))
     ? [...fromPlatform.keys()].filter((id) => !deletedRemoteIds.has(id))
     : [];
+  // Threads only says "has replies", so keep the newest young posts on a
+  // tighter 5-minute recheck.
+  const threadRecheckable = c.provider === 'threads'
+    ? [...fromPlatform.keys()].filter((id) => !deletedRemoteIds.has(id))
+    : [];
+  const recheckable = [...new Set([...instagramRecheckable, ...threadRecheckable])];
   if (!remoteIds.size && !recheckable.length) { debug(`sync_comments channel ${channelId}: no posts`); return; }
 
   // Read only threads that can have changed: the count moved, or (where the
@@ -853,6 +899,7 @@ export async function handleSyncComments(job: Job): Promise<void> {
   const covers = COUNT_COVERS_REPLIES.has(c.provider);
   const onDemand = job.payload?.on_demand === true;
   const due = [...remoteIds].filter((id) => {
+    if (focusPost && id === focusPost) return true;
     const row = stored.get(id);
     return threadNeedsRead({
       count: counts.has(id) ? counts.get(id)! : null,
@@ -864,14 +911,21 @@ export async function handleSyncComments(job: Job): Promise<void> {
     });
   });
   const rechecks = new Set(
-    recheckDue(recheckable.map((id) => ({
-      id,
-      postedAt: postedAt.get(id),
-      syncedAt: stored.get(id)?.comments_synced_at,
-    }))).filter((id) => !due.includes(id)),
+    [
+      ...recheckDue(instagramRecheckable.map((id) => ({
+        id,
+        postedAt: postedAt.get(id),
+        syncedAt: stored.get(id)?.comments_synced_at,
+      }))),
+      ...threadRecheckDue(threadRecheckable.map((id) => ({
+        id,
+        postedAt: postedAt.get(id),
+        syncedAt: stored.get(id)?.comments_synced_at,
+      }))),
+    ].filter((id) => !due.includes(id)),
   );
   due.push(...rechecks);
-  debug(`sync_comments channel ${channelId}: ${remoteIds.size} threads, ${due.length} to read${onDemand ? ' (refresh)' : ''}`);
+  debug(`sync_comments channel ${channelId}: ${remoteIds.size} threads, ${due.length} to read${onDemand || focusPost ? ' (refresh)' : ''}`);
   if (!due.length) return;
 
   // What each thread is about, cached before the per-thread reads so a
@@ -986,7 +1040,10 @@ export async function handleSendMessage(job: Job): Promise<void> {
   const channelId = String(job.payload?.channel_id ?? '');
   const conversationId = String(job.payload?.conversation_id ?? '');
   const text = String(job.payload?.text ?? '');
-  if (!channelId || !conversationId || !text) {
+  const file = job.payload?.file as ChatFile | undefined;
+  const template = job.payload?.template as TemplateJob | undefined;
+  const reaction = job.payload?.reaction as { message: string; emoji: string } | undefined;
+  if (!channelId || !conversationId || (!text && !file && !reaction)) {
     throw new Error(`job ${job.id}: send_message needs channel_id + conversation_id + text`);
   }
   if (!(await passAutoSendGate(job, 'send_message'))) return;
@@ -997,6 +1054,12 @@ export async function handleSendMessage(job: Job): Promise<void> {
   );
   const conv = rows?.[0];
   if (!conv) throw new Error('Conversation no longer exists.');
+  if (conv.platform === 'whatsapp') {
+    if (reaction) return reactWhatsapp(String(conv.channel_id), reaction);
+    if (template) return sendTemplate(job, conversationId, String(conv.channel_id), text, template, file);
+    return sendWhatsapp(job, conversationId, String(conv.channel_id), text, file, typeof job.payload?.reply_to === 'string' ? job.payload.reply_to : undefined);
+  }
+  if (!text || template) throw new Error('Files, templates and reactions can only be sent on WhatsApp.');
   const c = await loadChannel(String(conv.channel_id));
   if (!c) throw new Error('Channel disconnected.');
   if (c.status && c.status !== 'connected') {
@@ -1052,16 +1115,32 @@ export async function handleReplyComment(job: Job): Promise<void> {
   const adapter = adapterFor(c.provider);
   if (cm.kind === 'mention' && adapter.mentionReplyUnavailable) {
     warn(`reply_comment ${commentId}: ${adapter.mentionReplyUnavailable}`);
+    await restPatch('comments', cm.id, {
+      reply_status: 'failed',
+      reply_error: String(adapter.mentionReplyUnavailable).slice(0, 500),
+    }).catch(() => undefined);
     return;
   }
   const account = accountOf(c, await channelToken(c));
 
-  const res = await adapter.replyToComment(
-    account,
-    String(cm.external_id),
-    { text },
-    cm.external_post_id ? String(cm.external_post_id) : null,
-  );
+  let res: { externalId?: string | null; sentAt: string };
+  try {
+    res = await adapter.replyToComment(
+      account,
+      String(cm.external_id),
+      { text },
+      cm.external_post_id ? String(cm.external_post_id) : null,
+    );
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (Number(job.attempts) >= Number(job.max_attempts)) {
+      await restPatch('comments', cm.id, {
+        reply_status: 'failed',
+        reply_error: message.slice(0, 500),
+      }).catch(() => undefined);
+    }
+    throw e;
+  }
   // Store our reply in the same thread so the feed shows what was sent (and
   // it survives the next sweep, which sees it as an is_own comment).
   if (res.externalId) {
@@ -1088,7 +1167,15 @@ export async function handleReplyComment(job: Job): Promise<void> {
       ).catch(() => undefined);
     }
   }
-  await restPatch('comments', cm.id, { status: 'replied', synced_at: new Date().toISOString() });
+  const sentAt = res.sentAt || new Date().toISOString();
+  await restPatch('comments', cm.id, {
+    status: 'replied',
+    synced_at: new Date().toISOString(),
+    reply_status: 'sent',
+    reply_sent_at: sentAt,
+    reply_external_id: res.externalId ?? null,
+    reply_error: null,
+  });
   info(`reply_comment comment ${cm.id}: replied on ${c.provider}`);
 }
 

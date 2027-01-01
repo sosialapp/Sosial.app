@@ -25,7 +25,8 @@ import { assertMediaAllowed } from './mediaLimits';
 import { fitImagesForTarget, removeFitted } from './fitImages';
 import { publishBlueskyTarget, blueskyPostUrl } from './bsky';
 import { publishThreadsTarget } from './threads';
-import { publishXTarget } from './x';
+import { publishXTarget, XThreadStopped } from './x';
+import { chargeXPost, keepXThreadCharge } from './xCredits';
 import { publishYouTubeTarget } from './youtube';
 import { publishTikTokTarget } from './tiktok';
 import { publishTikTokBusinessTarget } from './tiktokBusinessPublish';
@@ -45,7 +46,7 @@ import { publishVkTarget } from './vk';
 import { publishGmbTarget } from './gmb';
 import { syncWorkspaceAvatars } from './avatars';
 import { verifyIdentities } from './identity';
-import { refreshChannelToken } from './refresh';
+import { checkRefusedLogin, refreshChannelToken } from './refresh';
 import { ensureMetaWebhook } from './metaSubscribe';
 import { sendPushBroadcast, sendPushToUser } from './push';
 import { composeResultPush, type ResultKind, type ResultNote } from './pushResults';
@@ -66,12 +67,18 @@ import {
 import { handleAutoReply } from './autoReply';
 import { handleZapChatPost, handleZapDaily, handleZapReport } from './zap';
 import { handleLearnBank } from './bankLearn';
+import { handleCleanupFiles } from './cleanupFiles';
+import { handleWhatsappAuto, handleWhatsappCheck, handleWhatsappMedia } from './whatsapp';
+import { handleWhatsappCampaign } from './whatsappCampaign';
 import { handleSyncShopOrders } from './tiktokShopOrders';
+import { handleSyncCrmShop } from './crmShops';
 import { handleDeliverWebhook } from './webhooks';
 import { RateLimited } from './adapters/http';
 import { restPatch } from './rest';
 import { recordTagResult, textOnlyTags, type TagResult } from './tags';
 import { holdMetaApp, metaAppHeldUntil, runTracked } from './usage';
+import { youtubeBudget } from './youtubeQuota';
+import { handleYoutubeRefresh } from './youtubeRefresh';
 import { isMetaAppLimit, META_PROVIDERS, publishErrorKind, RATE_GIVE_UP_MS, RATE_WAIT_MS } from './publishErrors';
 import { info, debug, warn } from './logger';
 
@@ -135,6 +142,31 @@ async function handlePublishTarget(job: Job): Promise<void> {
     info(`target ${targetId} already published (${storedRemoteId}), settling without re-posting`);
     await markTargetSent(targetId, storedRemoteId, String(bundle?.target?.remote_url ?? ''));
     return;
+  }
+
+  // A queued or scheduled post created by someone who has since left or been
+  // removed must not publish in the team's name. The workspace owner always
+  // passes; an old key with no maker was attributed to the owner on creation.
+  const postCreatedBy = String(bundle?.post?.created_by ?? '').trim();
+  const workspaceOwner = String(bundle?.workspace?.owner_id ?? '').trim();
+  const postWorkspaceId = String(bundle?.post?.workspace_id ?? '').trim();
+  if (postCreatedBy && postWorkspaceId && postCreatedBy !== workspaceOwner) {
+    let memberRows: { status?: string }[];
+    try {
+      memberRows = await rest<{ status?: string }[]>(
+        `/rest/v1/workspace_members?workspace_id=eq.${encodeURIComponent(postWorkspaceId)}&user_id=eq.${encodeURIComponent(postCreatedBy)}&status=eq.active&select=status&limit=1`,
+      );
+    } catch (e) {
+      throw new Error(`Could not verify the post creator's team membership: ${e instanceof Error ? e.message : 'database error'}`);
+    }
+    if (!memberRows?.[0]) {
+      info(`target ${targetId} failed, creator ${postCreatedBy} is no longer an active member of ${postWorkspaceId}`);
+      await markTargetFailed(
+        targetId,
+        'The person who created this post is no longer a member of this team, so it was not published. Ask an owner or admin to create a new post.',
+      );
+      return;
+    }
   }
 
   // Gate B, daily anti-abuse guard. The provider caps posts per rolling 24h;
@@ -246,6 +278,14 @@ async function handlePublishTarget(job: Job): Promise<void> {
       return;
     }
     if (provider === 'x') {
+      // X bills Sosial per post, so it costs credits (p356). The database gives
+      // them back when the post fails or is deleted before it went out.
+      const paid = await chargeXPost(targetId);
+      if (!paid.ok) {
+        info(`target ${targetId} not posted to X, no credits or still in trial (job ${job.id})`);
+        await markTargetFailed(targetId, paid.message);
+        return;
+      }
       const { tweetId, tweetUrl } = await publishXTarget(pub);
       await settle(tweetId, tweetUrl);
       debug(`target ${targetId} sent → ${tweetId}`);
@@ -360,7 +400,8 @@ async function handlePublishTarget(job: Job): Promise<void> {
       return;
     }
     const message = String(e?.message ?? e ?? 'publish failed').slice(0, 500);
-    const kind = e instanceof ShopPostError ? e.kind : publishErrorKind(message);
+    const kind = e instanceof ShopPostError ? e.kind : e instanceof XThreadStopped ? 'permanent' : publishErrorKind(message);
+    if (e instanceof XThreadStopped) await keepXThreadCharge(targetId, e.sent);
 
     if (kind === 'rate') {
       // Throttled: wait the window out without using an attempt, and stop
@@ -382,6 +423,7 @@ async function handlePublishTarget(job: Job): Promise<void> {
       try {
         await markTargetFailed(targetId, message);
       } catch {}
+      await checkRefusedLogin(channelId, provider, message);
       throw e;
     }
 
@@ -420,6 +462,11 @@ async function handleMetaSubscribe(job: Job): Promise<void> {
 async function handleSnapshotAnalytics(job: Job): Promise<void> {
   const channelId = String(job.payload?.channel_id ?? '');
   if (!channelId) throw new Error(`job ${job.id}: missing channel_id`);
+  const rows = await rest<{ id: string; provider: string }[]>(
+    `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}&select=id,provider`,
+  );
+  // WhatsApp has chats, not posts or followers.
+  if (!rows?.[0] || rows[0].provider === 'whatsapp') return;
   if (job.payload?.followers_only) {
     const { ok, skipped } = await snapshotChannelFollowers(channelId);
     debug(`snapshot_analytics followers ${channelId}: ${ok ? 'saved' : skipped ?? 'failed'} (job ${job.id})`);
@@ -598,6 +645,7 @@ async function handleCleanupMedia(job: Job): Promise<void> {
   // Object first, then the row: a crash between the two leaves an orphan row
   // the next sweep re-enqueues, never an orphan object with no way to find it.
   if (asset.storage_path) await storageRemove(MEDIA_BUCKET, asset.storage_path);
+  if (asset.thumb_path) await storageRemove(MEDIA_BUCKET, asset.thumb_path);
   await deleteMediaAsset(mediaId);
   debug(`media ${mediaId} deleted, object + row removed`);
 }
@@ -649,16 +697,36 @@ async function tracked(job: Job, run: (job: Job) => Promise<void>): Promise<void
   // Meta's app-wide limit is near or hit: Meta background reads wait, so
   // publishing keeps the budget. Other providers carry on.
   const appHeld = metaAppHeldUntil();
-  if (appHeld && channelId) {
-    const rows = await rest<{ provider: string }[]>(
-      `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}&select=provider`,
-    ).catch(() => null);
-    if (rows?.[0] && META_PROVIDERS.has(rows[0].provider)) {
+  // YouTube's allowance is one pot for every customer (youtubeQuota.ts): sweeps
+  // stop at their share, so connecting an account and replying keep working.
+  // sync_channel_posts and on_demand are a person pressing refresh.
+  const asked = job.payload?.on_demand === true || job.kind === 'sync_channel_posts';
+  const ytHeld = youtubeBudget.heldUntil(asked);
+  const lookUp = async () =>
+    (await rest<{ provider: string; oauth_app_id: string | null }[]>(
+      `/rest/v1/connected_channels?id=eq.${encodeURIComponent(channelId)}&select=provider,oauth_app_id`,
+    ).catch(() => null))?.[0];
+  if ((appHeld || ytHeld) && channelId) {
+    const ch = await lookUp();
+    if (appHeld && ch && META_PROVIDERS.has(ch.provider)) {
       debug(`${job.kind} channel ${channelId}: Meta app limit, background read skipped until ${new Date(appHeld).toISOString()}`);
+      return;
+    }
+    if (ytHeld && ch?.provider === 'youtube' && !ch.oauth_app_id) {
+      debug(`${job.kind} channel ${channelId}: YouTube share for background reads is used up until ${new Date(ytHeld).toISOString()}`);
       return;
     }
   }
   const { tracker, error } = await runTracked(() => run(job));
+  // A customer's own Google app has its own allowance, so it never counts here.
+  if (channelId && tracker.youtubeUnits && !(await lookUp())?.oauth_app_id) {
+    const before = youtubeBudget.heldUntil(false);
+    youtubeBudget.spend(tracker.youtubeUnits, tracker.youtubeEmpty);
+    const now = youtubeBudget.heldUntil(false);
+    if (!before && now) {
+      warn(`YouTube: ${tracker.youtubeEmpty ? 'the daily allowance is used up' : 'background reads used their share of the daily allowance'}, sweeps wait until ${new Date(now).toISOString()}`);
+    }
+  }
   if (channelId && tracker.until !== null) {
     const until = new Date(tracker.until).toISOString();
     info(`${job.kind} channel ${channelId}: ${tracker.reason}, background reads paused until ${until}`);
@@ -683,6 +751,10 @@ export async function dispatch(job: Job): Promise<void> {
     case 'meta_subscribe': return handleMetaSubscribe(job);
     case 'snapshot_analytics': return tracked(job, handleSnapshotAnalytics);
     case 'cleanup_media': return handleCleanupMedia(job);
+    case 'cleanup_files': return handleCleanupFiles(job);
+    case 'whatsapp_media': return handleWhatsappMedia(job);
+    case 'whatsapp_check': return handleWhatsappCheck(job);
+    case 'whatsapp_campaign': return handleWhatsappCampaign(job);
     case 'cleanup_payg_post': return handleCleanupPaygPost(job);
     case 'deliver_webhook': return handleDeliverWebhook(job);
     case 'send_invite': return handleSendInvite(job);
@@ -691,6 +763,7 @@ export async function dispatch(job: Job): Promise<void> {
     case 'delete_post_target': return handleDeletePostTarget(job);
     case 'delete_channel_post': return handleDeleteChannelPost(job);
     case 'sync_channel_posts': return tracked(job, handleSyncChannelPosts);
+    case 'youtube_refresh': return tracked(job, handleYoutubeRefresh);
     case 'sync_inbox': return tracked(job, handleSyncInbox);
     case 'sync_comments':
       return tracked(job, async (j) => {
@@ -705,10 +778,11 @@ export async function dispatch(job: Job): Promise<void> {
     case 'send_private_reply': return handleSendPrivateReply(job);
     case 'start_conversation': return handleStartConversation(job);
     case 'moderate_comment': return handleModerateComment(job);
-    case 'auto_reply': return handleAutoReply(job);
+    case 'auto_reply': return job.payload?.target_kind === 'whatsapp' ? handleWhatsappAuto(job) : handleAutoReply(job);
     case 'push_user': return handlePushUser(job);
     case 'learn_bank': return handleLearnBank(job);
     case 'sync_shop_orders': return handleSyncShopOrders(job);
+    case 'sync_crm_shop': return handleSyncCrmShop(job);
     case 'zap_daily': return handleZapDaily(job);
     case 'zap_report': return handleZapReport(job);
     case 'zap_chat_post': return handleZapChatPost(job);

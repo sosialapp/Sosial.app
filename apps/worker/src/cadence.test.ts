@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAY, HOUR, MINUTE, recheckDue, statsDue, statsEvery, threadNeedsRead, type ThreadState } from './cadence';
+import { DAY, HOUR, MINUTE, recheckDue, statsDue, statsEvery, threadNeedsRead, threadRecheckDue, xStatsDue, type ThreadState } from './cadence';
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -42,6 +42,28 @@ describe('statsDue', () => {
     expect(statsDue(null, ago(2 * HOUR), NOW)).toBe(false);
     expect(statsDue(null, ago(DAY), NOW)).toBe(true);
     expect(statsDue(null, null, NOW)).toBe(true);
+  });
+});
+
+describe('xStatsDue', () => {
+  it('reads a post three times in a month, however often the tick runs', () => {
+    const sent = NOW;
+    let fetched: string | null = null;
+    const reads: number[] = [];
+    for (let at = sent; at < sent + 40 * DAY; at += 15 * MINUTE) {
+      if (!xStatsDue(new Date(sent).toISOString(), fetched, at)) continue;
+      fetched = new Date(at).toISOString();
+      reads.push(Math.round((at - sent) / DAY));
+    }
+    expect(reads).toEqual([1, 3, 14]);
+  });
+
+  it('catches up once after a gap, and never reads old posts', () => {
+    expect(xStatsDue(ago(20 * DAY), null, NOW)).toBe(true);
+    expect(xStatsDue(ago(20 * DAY), ago(1 * DAY), NOW)).toBe(false);
+    expect(xStatsDue(ago(31 * DAY), null, NOW)).toBe(false);
+    expect(xStatsDue(null, null, NOW)).toBe(true);
+    expect(xStatsDue(null, ago(9 * DAY), NOW)).toBe(false);
   });
 });
 
@@ -133,5 +155,19 @@ describe('recheckDue', () => {
       for (const id of recheckDue(posts, t)) { last.set(id, new Date(t).toISOString()); reads++; }
     }
     expect(reads).toBe(288);
+  });
+});
+
+describe('threadRecheckDue', () => {
+  const post = (id: string, age: number, read: number | null) => ({ id, postedAt: ago(age), syncedAt: read === null ? null : ago(read) });
+
+  it('reads the newest three posts under 2 hours every 5 minutes', () => {
+    const posts = [post('a', 4 * HOUR, null), post('b', 30 * MINUTE, 6 * MINUTE), post('c', HOUR, 2 * MINUTE), post('d', 10 * MINUTE, null)];
+    expect(threadRecheckDue(posts, NOW).sort()).toEqual(['b', 'd']);
+    expect(threadRecheckDue([post('b', 30 * MINUTE, 3 * MINUTE), post('d', 10 * MINUTE, 60 * 1000)], NOW)).toEqual([]);
+  });
+
+  it('leaves posts of 2 hours and older, and undated ones, alone', () => {
+    expect(threadRecheckDue([post('old', 2 * HOUR, null), { id: 'x', postedAt: null, syncedAt: null }], NOW)).toEqual([]);
   });
 });

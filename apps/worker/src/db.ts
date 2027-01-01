@@ -9,6 +9,7 @@ export interface Job {
   id: number;
   kind:
     | 'publish_target'
+    | 'youtube_refresh'
     | 'refresh_token'
     | 'snapshot_analytics'
     | 'cleanup_media'
@@ -20,6 +21,7 @@ export interface Job {
     | 'sync_inbox'
     | 'sync_comments'
     | 'send_message'
+    | 'whatsapp_campaign'
     | 'reply_comment'
     | 'moderate_comment'
     | 'meta_subscribe'
@@ -31,6 +33,8 @@ export interface Job {
     | 'learn_bank'
     // TikTok Shop orders and commission (p331, see src/tiktokShopOrders.ts)
     | 'sync_shop_orders'
+    // orders of a WooCommerce shop for the CRM (p381, see src/crmShops.ts)
+    | 'sync_crm_shop'
     // Posts view (p248): refresh the latest 50, delete any of them on the network
     | 'sync_channel_posts'
     | 'delete_channel_post'
@@ -42,6 +46,11 @@ export interface Job {
     | 'zap_report'
     | 'zap_chat_post'
     | 'cleanup_payg_post'
+    // files of a deleted workspace, account or channel (p355, see src/cleanupFiles.ts)
+    | 'cleanup_files'
+    // WhatsApp (p364, see src/whatsapp.ts): files from customers, daily number check
+    | 'whatsapp_media'
+    | 'whatsapp_check'
     | 'deliver_webhook';
   payload: Record<string, any>;
   status: string;
@@ -204,6 +213,7 @@ export interface MediaAssetRow {
   id: string;
   workspace_id: string;
   storage_path: string;
+  thumb_path: string | null;
   status: string;
   pinned: boolean;
   storage_backend: string;
@@ -212,7 +222,7 @@ export interface MediaAssetRow {
 /** Media row for cleanup/delete flows, null when already deleted. */
 export async function getMediaAsset(mediaId: string): Promise<MediaAssetRow | null> {
   const rows = await rest<MediaAssetRow[]>(
-    `/rest/v1/media_assets?id=eq.${encodeURIComponent(mediaId)}&select=id,workspace_id,storage_path,status,pinned,storage_backend`,
+    `/rest/v1/media_assets?id=eq.${encodeURIComponent(mediaId)}&select=id,workspace_id,storage_path,thumb_path,status,pinned,storage_backend`,
   );
   return rows?.[0] ?? null;
 }

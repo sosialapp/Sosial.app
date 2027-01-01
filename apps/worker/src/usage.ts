@@ -17,6 +17,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MINUTE } from './cadence';
 import { info } from './logger';
+import { isDailyQuotaError, isYoutubeCall, quotaResetAt } from './youtubeQuota';
 
 /** Back off once any window is this full (percent). */
 export const SOFT_PCT = 80;
@@ -180,8 +181,22 @@ export class Tracker {
   until: number | null = null;
   reason: string | null = null;
   limited = false;
+  /** YouTube reads this job spent, and whether Google said the day is used up
+   *  (youtubeQuota.ts; dispatch.ts adds them to the shared count). */
+  youtubeUnits = 0;
+  youtubeEmpty = false;
 
-  observe(status: number, headers: HeaderLike, body?: any, now = Date.now()): void {
+  observe(status: number, headers: HeaderLike, body?: any, now = Date.now(), url?: string): void {
+    if (isYoutubeCall(url)) {
+      this.youtubeUnits += 1;
+      if (isDailyQuotaError(body)) {
+        this.youtubeEmpty = true;
+        this.limited = true;
+        this.until = Math.max(this.until ?? 0, quotaResetAt(now));
+        this.reason = "YouTube's daily allowance is used up";
+        return;
+      }
+    }
     notePeak(headers, now);
     const app = appLevelHold(status, headers, body, now);
     if (app !== null) holdMetaApp(app);
@@ -216,8 +231,8 @@ export async function runTracked<T>(fn: () => Promise<T>): Promise<{ tracker: Tr
 }
 
 /** Record a platform response. A no-op outside tracked jobs. */
-export function noteResponse(status: number, headers: HeaderLike, body?: any): void {
-  store.getStore()?.observe(status, headers, body);
+export function noteResponse(status: number, headers: HeaderLike, body?: any, url?: string): void {
+  store.getStore()?.observe(status, headers, body, Date.now(), url);
 }
 
 /** True inside a tracked (background) job. */

@@ -95,6 +95,40 @@ async function supabaseRemove(bucket: string, path: string): Promise<void> {
   if (!r.ok && r.status !== 400 && r.status !== 404) await fail(r, 'storage remove');
 }
 
+/** Every object under a folder of a Supabase Storage bucket, subfolders included.
+ *  The list call shows one level at a time; a folder is an entry without an id. */
+export async function supabaseListFolder(bucket: string, folder: string): Promise<string[]> {
+  const files: string[] = [];
+  const PAGE = 1000;
+  for (let offset = 0; ; offset += PAGE) {
+    const r = await fetch(`${base()}/storage/v1/object/list/${bucket}`, {
+      method: 'POST',
+      headers: { apikey: key(), Authorization: `Bearer ${key()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: folder, limit: PAGE, offset }),
+    });
+    if (!r.ok) await fail(r, 'storage list');
+    const rows = (await r.json()) as { name: string; id: string | null }[];
+    for (const e of rows) {
+      const path = `${folder}/${e.name}`;
+      if (e.id) files.push(path);
+      else files.push(...(await supabaseListFolder(bucket, path)));
+    }
+    if (rows.length < PAGE) return files;
+  }
+}
+
+/** Delete objects from a Supabase Storage bucket. Already-gone paths are fine. */
+export async function supabaseRemoveMany(bucket: string, paths: string[]): Promise<void> {
+  for (let i = 0; i < paths.length; i += 500) {
+    const r = await fetch(`${base()}/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      headers: { apikey: key(), Authorization: `Bearer ${key()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefixes: paths.slice(i, i + 500) }),
+    });
+    if (!r.ok) await fail(r, 'storage remove');
+  }
+}
+
 /** Store a small object (a converted image) in R2, or in Supabase Storage on
  *  self-hosted setups without R2. */
 export async function storageUpload(bucket: string, path: string, body: Buffer, contentType: string): Promise<void> {
