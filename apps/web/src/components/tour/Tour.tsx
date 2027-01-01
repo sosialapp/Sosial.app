@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { useMessages } from '@/lib/i18n/client';
-import { TOURS, storageKey, tourFor, type TourId, type TourStep } from './steps';
+import { MAX_STEPS, TOURS, midTask, storageKey, tourFor, type TourId, type TourStep } from './steps';
 import Welcome, { markWelcomeBackSeen, markWelcomeSeen, noteReturning, welcomeBackPending, welcomePending } from './Welcome';
 
 /**
@@ -11,8 +10,8 @@ import Welcome, { markWelcomeBackSeen, markWelcomeSeen, noteReturning, welcomeBa
  * card. Four hops at most, once per page per device (localStorage), skipped
  * with Esc or the Skip button. Settings can replay it.
  *
- * Targets are plain `[data-tour="..."]` attributes, so the copy lives here and
- * the pages only carry a name. A step whose element is not on screen right now
+ * Targets are plain `[data-tour="..."]` attributes, so the steps live in
+ * steps.ts, the copy in lib/i18n/tour.ts, and the pages only carry a name. A step whose element is not on screen right now
  * is dropped instead of pointing at nothing.
  *
  * A new account (`newUser`, see Welcome) first gets the one-time "What Sosial
@@ -26,6 +25,11 @@ type Rect = { top: number; left: number; width: number; height: number };
 const RING_PAD = 8;
 const CARD_W = 312;
 const EDGE = 16;
+/** Room to keep for the card when placing it (the longest text in the longest language). */
+const CARD_H = 248;
+/** Pages stream in: look every POLL ms, stop waiting for missing spots after PATIENCE. */
+const POLL = 300;
+const PATIENCE = 6000;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
@@ -39,9 +43,10 @@ function findTarget(name: string): Element | undefined {
   return [...document.querySelectorAll(`[data-tour="${name}"]`)].find((el) => el.getClientRects().length > 0);
 }
 
-export default function Tour({ newUser = false, returning = false }: { newUser?: boolean; returning?: boolean }) {
+/** `text`: lib/i18n/tour.ts for this visitor's language, resolved on the server. */
+export default function Tour({ text, newUser = false, returning = false }: { text: Record<string, string>; newUser?: boolean; returning?: boolean }) {
   const pathname = usePathname();
-  const t = useMessages();
+  const t = (key: string) => text[key] ?? key;
   const [tour, setTour] = useState<TourId | null>(null);
   /** The walkthrough waiting behind the welcome card, while it is open. */
   const [welcome, setWelcome] = useState<TourId | null>(null);
@@ -70,7 +75,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
   );
 
   const begin = useCallback((id: TourId) => {
-    const present = TOURS[id].filter((s) => findTarget(s.target));
+    const present = TOURS[id].filter((s) => findTarget(s.target)).slice(0, MAX_STEPS);
     if (!present.length) return false;
     setSteps(present);
     setIndex(0);
@@ -104,7 +109,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
   // (a brand-new account sees the welcome card first).
   useEffect(() => {
     const id = tourFor(pathname);
-    if (!id || tour || welcome || back || welcomeBackPending()) return;
+    if (!id || tour || welcome || back || welcomeBackPending() || midTask(window.location.search)) return;
     let seen = false;
     try {
       seen = window.localStorage.getItem(storageKey(id)) === '1';
@@ -112,10 +117,16 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
       seen = true;
     }
     if (seen) return;
-    const timer = window.setTimeout(() => {
-      if (welcomePending(newUser)) setWelcome(id);
-      else begin(id);
-    }, 900);
+    let timer = 0;
+    let waited = 0;
+    const look = () => {
+      if (welcomePending(newUser)) return setWelcome(id);
+      const ready = TOURS[id].every((s) => s.maybe || findTarget(s.target));
+      if (ready || waited >= PATIENCE) return void begin(id);
+      waited += POLL;
+      timer = window.setTimeout(look, POLL);
+    };
+    timer = window.setTimeout(look, 900);
     return () => window.clearTimeout(timer);
   }, [pathname, tour, welcome, back, begin, newUser]);
 
@@ -141,7 +152,9 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
     const el = findTarget(step.target);
     if (!el) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    // Taller than the screen: start at its top instead of its middle.
+    const block = el.getBoundingClientRect().height > window.innerHeight - EDGE * 2 ? 'start' : 'center';
+    el.scrollIntoView({ block, inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
     let raf = 0;
     let last = '';
     const track = () => {
@@ -184,15 +197,22 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
     const rightRoom = vw - (rect.left + rect.width) - EDGE * 2;
     const leftRoom = rect.left - EDGE * 2;
     if (rightRoom >= CARD_W) {
-      cardTop = clamp(rect.top - 8, EDGE, vh - 220);
+      cardTop = clamp(rect.top - 8, EDGE, vh - CARD_H);
       cardLeft = rect.left + rect.width + EDGE;
     } else if (leftRoom >= CARD_W) {
-      cardTop = clamp(rect.top - 8, EDGE, vh - 220);
+      cardTop = clamp(rect.top - 8, EDGE, vh - CARD_H);
       cardLeft = rect.left - CARD_W - EDGE;
     } else {
       const below = rect.top + rect.height + EDGE;
-      cardTop = below + 210 < vh ? below : Math.max(EDGE, rect.top - 215);
+      const above = rect.top - CARD_H - EDGE;
       cardLeft = clamp(rect.left, EDGE, vw - CARD_W - EDGE);
+      if (below + CARD_H < vh) cardTop = below;
+      else if (above >= EDGE) cardTop = above;
+      else {
+        // Fills the screen (the calendar): sit inside its bottom right corner.
+        cardTop = clamp(rect.top + rect.height - CARD_H - EDGE, EDGE, vh - CARD_H - EDGE);
+        cardLeft = clamp(rect.left + rect.width - CARD_W - EDGE, EDGE, vw - CARD_W - EDGE);
+      }
     }
   } else {
     cardTop = vh / 2 - 100;
@@ -200,7 +220,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
   }
 
   return (
-    <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={t(step.title)}>
+    <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={t(`${step.target}.t`)}>
       {/* Blocks the page underneath: the walkthrough is the only thing to do. */}
       <div className="absolute inset-0" onClick={() => void 0} aria-hidden="true" />
       {rect ? (
@@ -224,17 +244,17 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
         aria-live="polite"
       >
         <p className="eyebrow mb-1.5">
-          {t('tourOf').replace('{n}', String(index + 1)).replace('{total}', String(steps.length))}
+          {t('of').replace('{n}', String(index + 1)).replace('{total}', String(steps.length))}
         </p>
-        <p className="text-[15px] font-extrabold leading-snug">{t(step.title)}</p>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-soft">{t(step.body)}</p>
+        <p className="text-[15px] font-extrabold leading-snug">{t(`${step.target}.t`)}</p>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-soft">{t(`${step.target}.b`)}</p>
         <div className="mt-3.5 flex items-center gap-2">
           <button
             type="button"
             onClick={() => finish(true)}
             className="rounded-full px-2 py-1.5 text-[13px] font-semibold text-muted transition hover:text-ink"
           >
-            {t('tourSkip')}
+            {t('skip')}
           </button>
           <span className="flex-1" />
           {index > 0 ? (
@@ -243,7 +263,7 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
               onClick={() => setIndex((i) => Math.max(0, i - 1))}
               className="rounded-full border border-line px-2.5 py-1.5 text-[13px] font-semibold text-soft transition hover:bg-bone"
             >
-              {t('tourBack')}
+              {t('back')}
             </button>
           ) : null}
           <button
@@ -252,14 +272,14 @@ export default function Tour({ newUser = false, returning = false }: { newUser?:
             onClick={() => (last ? finish(true) : setIndex((i) => i + 1))}
             className="rounded-full bg-accent px-3 py-1.5 text-[13px] font-bold text-[#0b1220] transition hover:bg-accent-bright"
           >
-            {last ? t('tourDone') : t('tourNext')}
+            {last ? t('done') : t('next')}
           </button>
         </div>
         <div className="mt-3 flex items-center gap-1" aria-hidden="true">
           {steps.map((s, i) => (
             <span
               key={s.target}
-              className={`h-1 rounded-full transition-all ${i === index ? 'w-4 bg-accent' : 'w-1 bg-line'}`}
+              className={`h-1 rounded-full transition-all ${i === index ? 'w-4 bg-accent' : 'w-1 bg-ink/25'}`}
             />
           ))}
         </div>
