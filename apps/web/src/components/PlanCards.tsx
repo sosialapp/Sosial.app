@@ -35,7 +35,7 @@ export function channelsLine(key: PlanKey, t: T): string {
 }
 function creditsLine(key: PlanKey, t: T): string {
   const c = PLANS[key].limits.aiCredits;
-  return c === null ? t('prUnlimitedCredits') : fill(t('prCreditsMo'), { n: fmt(c) });
+  return c === null ? t('prUnlimitedCredits') : fill(t(key === 'free' ? 'prCreditsMo' : 'prCreditsMoX'), { n: fmt(c) });
 }
 function membersLine(key: PlanKey, t: T): string {
   const u = PLANS[key].limits.users;
@@ -132,7 +132,7 @@ export default function PlanCards({
           const hot = !!p.featured;
           const on = current === k;
           // Channels, credits and (where a point covers them) members have their own lines.
-          const points = p.points.filter((x) => !/connected channels|AI credits/.test(x) && !(hideFreePosts && x === FREE_POSTS_POINT));
+          const points = p.points.filter((x) => !/connected channels|credits a month/.test(x) && !(hideFreePosts && x === FREE_POSTS_POINT));
           const members = points.some((x) => /team members/.test(x)) ? null : membersLine(k, t);
           return (
             <article key={k} id={`pl-${k}`} data-plan={k} data-shown={shown === k ? '' : undefined} data-current={on ? '' : undefined} aria-labelledby={`pl-name-${k}`} className={`pl-card ${hot ? 'pl-hot on-light' : ''}`}>

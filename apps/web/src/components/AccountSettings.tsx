@@ -97,9 +97,9 @@ const CHANGELOG = [
 ];
 
 /** A labelled group of rows: small heading, then one card with hairlines. */
-function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+function Section({ title, tour, children }: { title?: string; tour?: string; children: React.ReactNode }) {
   return (
-    <section className="mt-6">
+    <section className="mt-6" data-tour={tour}>
       {title ? <p className="eyebrow px-1">{title}</p> : null}
       <Card className="mt-2 divide-y divide-line-soft overflow-hidden">{children}</Card>
     </section>
@@ -799,13 +799,13 @@ export default function AccountSettings({
             </div>
           ) : null}
 
-          <Section title={t('asSecAccount')}>
+          <Section title={t('asSecAccount')} tour="settings-account">
             <Row icon={<Bell aria-hidden="true" />} label={t('asRowNotif')} sub={t('asRowNotifSub')} onClick={() => setView('notif')} />
             <Row icon={<Mail aria-hidden="true" />} label={t('asRowEmailWs')} sub={`${email || t('asSetEmail')} · ${workspaceName}`} onClick={() => { setDraftName(workspaceName); setView('email'); }} />
             <Row icon={<KeyRound aria-hidden="true" />} label={t('asRowPassword')} onClick={() => { setPw1(''); setPw2(''); setView('password'); }} />
           </Section>
 
-          <Section title={t('asSecWorkspace')}>
+          <Section title={t('asSecWorkspace')} tour="settings-workspace">
             <Row icon={<CreditCard aria-hidden="true" />} label={t('asRowPlan')} sub={t('asRowPlanSub')} href="/billing" />
             {role === 'owner' || role === 'admin' ? (
               <Row icon={<Users aria-hidden="true" />} label={t('asRowTeam')} sub={t('asRowTeamSub')} href="/team" />
@@ -824,7 +824,7 @@ export default function AccountSettings({
             ) : null}
           </Section>
 
-          <Section title={t('asSecPrefs')}>
+          <Section title={t('asSecPrefs')} tour="settings-prefs">
             <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-bold">{t('asAppearance')}</span>
@@ -855,7 +855,7 @@ export default function AccountSettings({
             </div>
           </Section>
 
-          <Section title={t('asSecHelp')}>
+          <Section title={t('asSecHelp')} tour="settings-help">
             <Row icon={<Flag aria-hidden="true" />} label={t('asRowSupport')} sub={openTicket ? t('asSupportOpen') : t('asSupportNew')} onClick={() => { setErr(null); setNote(null); setView('ticket'); void loadTickets(); }} />
             <Row icon={<Star aria-hidden="true" />} label={t('asRowRate')} sub={t('asRowRateSub')} onClick={() => setView('report')} />
             <Row icon={<Sparkles aria-hidden="true" />} label={t('asRowNew')} sub={t('asRowChangelog')} onClick={() => setView('changelog')} />

@@ -10,6 +10,9 @@ import { fetchChannels } from '@/lib/posts';
 import { FIRST_POST_SKIP_COOKIE, goToFirstPost } from '@/lib/firstPost';
 import { isPublishableProvider } from '@/lib/providers';
 import { getEntitlement } from '@/lib/billing/entitlement';
+import type { ChatChannelsData } from '@/components/ChatChannels';
+import type { WhatsappOverview } from '@/lib/whatsapp';
+import { whatsappOpenTo } from '@/lib/whatsappServer';
 import { createClient, getWorkspaceContext } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Channels' };
@@ -77,6 +80,20 @@ export default async function ChannelsPage({
     }
   } catch {
     channelPool = null;
+  }
+
+  // WhatsApp Business: only on Ultimate, where the CRM is. Other plans see it
+  // with "Included in Ultimate" once WhatsApp is open to everyone. When it
+  // cannot be read the group is left out, and the page still works.
+  let chats: ChatChannelsData | null = null;
+  if (whatsappOpenTo(ctx.user)) {
+    const [allowed, overview] = await Promise.all([
+      sb.rpc('crm_allowed', { p_workspace: ctx.workspace.id }),
+      sb.rpc('whatsapp_overview', { p_workspace: ctx.workspace.id }),
+    ]);
+    if (allowed.data === true) {
+      if (!overview.error) chats = { whatsapp: overview.data as WhatsappOverview };
+    } else if (!allowed.error && process.env.WHATSAPP_OPEN === '1') chats = { whatsapp: null };
   }
 
   // Facebook Page pick pending from the OAuth callback (httpOnly cookie).
@@ -158,6 +175,7 @@ export default async function ChannelsPage({
           canManage={ctx.workspace.role === 'owner' || ctx.workspace.role === 'admin'}
           plan={entitlement.plan}
           channelPool={channelPool}
+          chats={chats}
           setup={(params.setup ?? '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 30)}
         />
       </div>

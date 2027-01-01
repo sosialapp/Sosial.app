@@ -23,12 +23,16 @@ import {
   Send,
   Settings,
   ShoppingBag,
-  Zap,
+  SquareKanban,
+  Users,
+  Smartphone,
 } from '@/components/icons';
+import SosialBolt from '@/components/SosialBolt';
 import type { AppMode } from '@/lib/appMode';
 import { useAppMode } from './useAppMode';
 import PostIcon from '@/components/PostIcon';
-import { useMessages } from '@/lib/i18n/client';
+import { useMessages, useT } from '@/lib/i18n/client';
+import { navMessages } from '@/lib/i18n/nav';
 import { createClient } from '@/lib/supabase/client';
 
 type DockItem = {
@@ -113,7 +117,7 @@ const MENU_PATHS = ['/post-templates', '/post-ideas', '/post-import', '/post-ban
  * (lib/appMode): opening the link page is Profile link mode, and that rail's
  * Social media tile goes back to Home.
  */
-export default function Dock({ workspaceId, initialMode = 'social', zap = false, zapPreview = false, live = true }: {
+export default function Dock({ workspaceId, initialMode = 'social', zap = false, zapPreview = false, crm = false, whatsapp = false, live = true }: {
   workspaceId: string;
   /** The last mode used (cookie), for pages both modes share. */
   initialMode?: AppMode;
@@ -121,6 +125,10 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
   zap?: boolean;
   /** The Zap preview (p304): the item shows, with no waiting badge. */
   zapPreview?: boolean;
+  /** This team has the CRM (p360). */
+  crm?: boolean;
+  /** The WhatsApp page is open to this person (p364). */
+  whatsapp?: boolean;
   /** On screen now, so its counts keep up. */
   live?: boolean;
 }) {
@@ -129,7 +137,10 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
   const zapWaiting = useZapWaiting(workspaceId, zap && live);
   const pathname = usePathname();
   const search = useSearchParams();
-  const { mode } = useAppMode(initialMode);
+  const nav = useT(navMessages);
+  const { mode: last } = useAppMode(initialMode);
+  // The CRM was the last mode, but this team doesn't have it.
+  const mode = last === 'crm' && !crm ? 'social' : last;
   const dockRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
@@ -171,7 +182,7 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
           match: (p: string) => p === '/zap' || p.startsWith('/zap/'),
           tint: '#F5B700',
           badge: zapWaiting,
-          icon: <Zap className="h-6 w-6" aria-hidden="true" />,
+          icon: <SosialBolt className="h-6 w-6" />,
         } satisfies DockItem]
       : []),
     {
@@ -219,7 +230,17 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
     { href: '/link-page/edit?view=settings', label: t('dockLinkSettings'), match: onLink('settings'), tint: '#6C9BF5', icon: <Settings className="h-6 w-6" aria-hidden="true" /> },
     ITEMS[ITEMS.length - 1],
   ];
-  const items = mode === 'link' ? LINK_ITEMS : ITEMS;
+  const CRM_ITEMS: DockItem[] = [
+    LINK_ITEMS[0],
+    { href: '/crm', label: nav('home'), match: (p) => p === '/crm', tint: '#E6B422', icon: <Home className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/crm/chats', label: nav('chats'), match: (p) => p.startsWith('/crm/chats'), tint: '#3FB8C9', icon: <MessageCircle className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/crm/leads', label: nav('leads'), match: (p) => p.startsWith('/crm/leads'), tint: '#4CAF7D', icon: <SquareKanban className="h-6 w-6" aria-hidden="true" /> },
+    { href: '/crm/customers', label: nav('customers'), match: (p) => p.startsWith('/crm/customers'), tint: '#9B7EDE', icon: <Users className="h-6 w-6" aria-hidden="true" /> },
+    ...(whatsapp ? [{ href: '/crm/whatsapp', label: 'WhatsApp', match: (p: string) => p.startsWith('/crm/whatsapp'), tint: '#25D366', icon: <Smartphone className="h-6 w-6" aria-hidden="true" /> }] : []),
+    { href: '/crm/apps', label: 'Apps', match: (p) => p.startsWith('/crm/apps'), tint: '#F0924E', icon: <LayoutGrid className="h-6 w-6" aria-hidden="true" /> },
+    ITEMS[ITEMS.length - 1],
+  ];
+  const items = mode === 'link' ? LINK_ITEMS : mode === 'crm' ? CRM_ITEMS : ITEMS;
 
   const MENU_OPTIONS = [
     {
@@ -252,6 +273,9 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
       desc: t('dockLinkPageDesc'),
       icon: <Link2 className="h-4 w-4" aria-hidden="true" />,
     },
+    ...(crm
+      ? [{ href: '/crm', label: nav('crm'), desc: `${nav('leads')}, ${nav('customers')}`, icon: <SquareKanban className="h-4 w-4" aria-hidden="true" /> }]
+      : []),
   ];
 
   useEffect(() => {
@@ -322,7 +346,7 @@ export default function Dock({ workspaceId, initialMode = 'social', zap = false,
   }, [pathname]);
 
   return (
-    <nav aria-label="Primary" className="pointer-events-none fixed inset-y-0 left-0 z-40 flex items-center pl-3 lg:hidden">
+    <nav aria-label="Primary" className="pointer-events-none fixed inset-y-0 left-0 z-40 flex items-center pl-1.5 sm:pl-3 lg:hidden">
       {menuOpen ? (
         <button
           type="button"

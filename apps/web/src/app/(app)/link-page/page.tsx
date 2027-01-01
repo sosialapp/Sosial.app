@@ -58,7 +58,7 @@ export default async function LinkPagesRoute({ searchParams }: { searchParams: P
   return (
     <LinkPagesDashboard
       workspaceId={ctx.workspace.id}
-      pages={pages.map((p) => ({ id: p.id, handle: p.handle, title: p.title, published: p.published, avatar: p.avatar_media_id ? (avatars as Record<string, string>)[p.avatar_media_id] ?? null : null, form: isFormPage(cleanProfile(p.profile)), path: pagePath(p) }))}
+      pages={pages.map((p) => ({ id: p.id, handle: p.handle, title: p.title, published: p.published, avatarId: p.avatar_media_id, avatar: p.avatar_media_id ? (avatars as Record<string, string>)[p.avatar_media_id] ?? null : null, form: isFormPage(cleanProfile(p.profile)), path: pagePath(p) }))}
       stats={stats}
       responses={responses}
       plan={plan}

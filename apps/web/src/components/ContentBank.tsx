@@ -515,7 +515,7 @@ export default function ContentBank({
       ) : null}
 
       {/* Weekly auto-learn (p213): best posts become style examples. */}
-      <div className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
+      <div className="card flex flex-col gap-3 p-4 lg:flex-row lg:items-center" data-tour="bank-learn">
         <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink sm:grid">
           <Sparkles className="h-4 w-4" aria-hidden="true" />
         </span>
@@ -580,7 +580,7 @@ export default function ContentBank({
           {fill(t('bankFull'), { max: itemLimit ?? 0 })} <Link href="/billing" className="font-semibold text-ink underline underline-offset-2">{t('bankUpgrade')}</Link>
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" data-tour="bank-save">
           {SAVE_BUTTONS.map((b) => (
             <button
               key={b.key}
@@ -723,7 +723,7 @@ export default function ContentBank({
       ) : null}
 
       {/* Folders as chips */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5" data-tour="bank-folders">
         {folderId ? (
           <>
             <button type="button" onClick={() => setFolderId(null)} className="text-sm font-semibold text-soft hover:text-ink">{bank.name}</button>

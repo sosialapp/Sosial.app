@@ -28,8 +28,8 @@ export default function ChannelAvatar({
 }) {
   const meta = providerMeta(provider);
   const badgeSize = Math.max(14, Math.round(size * 0.54));
-  // Integer, even pixel sizes everywhere: at 14px badges a fractional glyph
-  // rounds asymmetrically and reads as off-center. Border is 2px a side.
+  // Glyph sizes. BrandIcon draws disc and glyph as one picture, so the logo
+  // stays centered on any screen. The ring round a badge is 2px a side.
   const even = (n: number): number => Math.max(8, Math.round(n / 2) * 2);
   const badgeGlyph = even(badgeSize - 6);
   const discGlyph = even(size * 0.6);
@@ -39,12 +39,8 @@ export default function ChannelAvatar({
   useEffect(() => setDead(false), [avatar]);
   if (!avatar || dead) {
     return (
-      <span
-        className="flex shrink-0 items-center justify-center overflow-hidden rounded-full"
-        style={{ width: size, height: size, background: meta.color }}
-        title={meta.label}
-      >
-        <BrandIcon provider={provider as BrandProvider} mono className="block text-white" style={{ width: discGlyph, height: discGlyph }} />
+      <span className="flex shrink-0" style={{ width: size, height: size }} title={meta.label}>
+        <BrandIcon provider={provider as BrandProvider} mark={discGlyph / size} className="h-full w-full" />
       </span>
     );
   }
@@ -63,17 +59,11 @@ export default function ChannelAvatar({
       />
       {badge ? (
         <span
-          className="absolute flex items-center justify-center rounded-full border-2 border-card"
-          style={{
-            right: -2,
-            bottom: -2,
-            width: badgeSize,
-            height: badgeSize,
-            background: meta.color,
-          }}
+          className="absolute flex rounded-full bg-card p-0.5"
+          style={{ right: -2, bottom: -2, width: badgeSize, height: badgeSize }}
           aria-hidden="true"
         >
-          <BrandIcon provider={provider as BrandProvider} mono className="block text-white" style={{ width: badgeGlyph, height: badgeGlyph }} />
+          <BrandIcon provider={provider as BrandProvider} mark={badgeGlyph / (badgeSize - 4)} className="h-full w-full" />
         </span>
       ) : null}
     </span>
@@ -115,9 +105,10 @@ export function ChannelAvatarStack({
       {extra > 0 ? (
         <span
           // Same size as the avatars; outlined so it reads as a circle on a
-          // white card (bg-surface alone almost vanished there).
+          // white card (bg-surface alone almost vanished there). It sits beside
+          // the last avatar, not under it: an overlap hid the "+".
           className={`flex items-center justify-center rounded-full border border-line bg-surface font-bold text-ink ring-2 ${ringClass}`}
-          style={{ marginLeft: overlap, width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.38)) }}
+          style={{ marginLeft: 1, width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.38)) }}
         >
           +{extra}
         </span>

@@ -57,7 +57,7 @@ export default function ThemeToggle({ quiet = false, labels }: { quiet?: boolean
       className={
         quiet
           ? 'icon-btn'
-          : 'flex h-9 w-9 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:bg-bone'
+          : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-soft transition hover:bg-bone'
       }
     >
       {dark ? <Sun className="h-[18px] w-[18px]" aria-hidden="true" /> : <Moon className="h-[18px] w-[18px]" aria-hidden="true" />}

@@ -25,9 +25,17 @@ export interface ChannelScheduledUsage {
 export interface UsageSnapshot {
   /** calendar-month bucket 'YYYY-MM' (UTC) */
   month: string;
+  /** monthly credits used by all workspaces of the paying account (p356) */
   aiCreditsUsed: number;
   aiCreditsLimit: number | null;
+  /** what is left in all: monthly credits plus bought ones */
   aiCreditsRemaining: number | null;
+  /** bought credits left; they never expire */
+  creditsBought: number;
+  /** false when X posts are paid elsewhere (pay as you go, self-hosted) */
+  xUsesCredits: boolean;
+  /** free trial: X posts start after the first payment */
+  xWaitsForPayment: boolean;
   scheduledPerChannelLimit: number | null;
   /** non-published scheduled posts, per channel */
   channels: ChannelScheduledUsage[];
@@ -55,6 +63,9 @@ export async function getUsage(workspaceId: string, plan: PlanKey): Promise<Usag
     aiCreditsUsed: 0,
     aiCreditsLimit: limit,
     aiCreditsRemaining: limit === null ? null : limit,
+    creditsBought: 0,
+    xUsesCredits: false,
+    xWaitsForPayment: false,
     scheduledPerChannelLimit: effective.limits.scheduledPostsPerChannel,
     channels: [],
     scheduledTotal: 0,
@@ -65,14 +76,13 @@ export async function getUsage(workspaceId: string, plan: PlanKey): Promise<Usag
   const admin = supabaseAdmin();
 
   try {
-    const { data } = await admin
-      .from('usage_counters')
-      .select('ai_credits')
-      .eq('workspace_id', workspaceId)
-      .eq('month', month)
-      .maybeSingle();
-    out.aiCreditsUsed = data?.ai_credits ?? 0;
-    out.aiCreditsRemaining = limit === null ? null : Math.max(0, limit - out.aiCreditsUsed);
+    const { data } = await admin.rpc('credit_status', { p_workspace_id: workspaceId });
+    const s = (data ?? {}) as { used?: number; bought?: number; x_uses_credits?: boolean; x_waits_for_payment?: boolean };
+    out.aiCreditsUsed = Number(s.used ?? 0);
+    out.creditsBought = Number(s.bought ?? 0);
+    out.xUsesCredits = s.x_uses_credits === true;
+    out.xWaitsForPayment = s.x_waits_for_payment === true;
+    out.aiCreditsRemaining = limit === null ? null : Math.max(0, limit - out.aiCreditsUsed) + out.creditsBought;
   } catch {
     // usage read failing must never break the page, treat as zero
   }
@@ -122,14 +132,13 @@ export async function getUsage(workspaceId: string, plan: PlanKey): Promise<Usag
   return out;
 }
 
-/** Does `cost` more credits fit within the monthly allowance? */
+/** Does `cost` more credits fit in what is left? */
 export function hasAiCredits(u: UsageSnapshot, cost: number): boolean {
-  if (u.aiCreditsLimit === null) return true;
-  return u.aiCreditsUsed + cost <= u.aiCreditsLimit;
+  return u.aiCreditsRemaining === null || cost <= u.aiCreditsRemaining;
 }
 
 export function overAiLimit(u: UsageSnapshot): boolean {
-  return u.aiCreditsLimit !== null && u.aiCreditsUsed >= u.aiCreditsLimit;
+  return u.aiCreditsRemaining !== null && u.aiCreditsRemaining <= 0;
 }
 
 /** Channels that have hit (or passed) the per-channel scheduled-post cap. */

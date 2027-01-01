@@ -20,6 +20,7 @@ describe('locale routing', () => {
     expect(localizedPath('/pricing', 'de')).toBe('/de/pricing');
     expect(localizedPath('/blog', 'de')).toBe('/blog');
     expect(isLocalizedPath('/features')).toBe(true);
+    expect(isLocalizedPath('/trust')).toBe(true);
     expect(isLocalizedPath('/about')).toBe(false);
   });
 

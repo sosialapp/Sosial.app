@@ -28,7 +28,7 @@ const MARGIN = 8;
 const HEADER_H = 40;
 
 /** Insert `text` at the caret of a text field; returns the next value, restoring the caret. */
-function insertAtCaret(el: HTMLTextAreaElement | HTMLInputElement | null, text: string): string | null {
+export function insertAtCaret(el: HTMLTextAreaElement | HTMLInputElement | null, text: string): string | null {
   if (!el) return null;
   const start = el.selectionStart ?? el.value.length;
   const end = el.selectionEnd ?? start;

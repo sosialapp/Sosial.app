@@ -15,6 +15,7 @@ export default function SettingsSection({
   description,
   aside,
   action,
+  tour,
   children,
 }: {
   title: string;
@@ -23,11 +24,13 @@ export default function SettingsSection({
   aside?: ReactNode;
   /** The section's single primary control. */
   action?: ReactNode;
+  /** Spot a page walkthrough can point at (components/tour): the title and description. */
+  tour?: string;
   children: ReactNode;
 }) {
   return (
     <section className="grid gap-5 border-t border-line-soft py-8 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)] sm:gap-10">
-      <header className="min-w-0">
+      <header className="min-w-0 self-start" data-tour={tour}>
         <div className="flex items-center justify-between gap-3 sm:block">
           <h2 className="font-display text-[15px] font-extrabold leading-tight tracking-tight text-ink">
             {title}

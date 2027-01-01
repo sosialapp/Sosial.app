@@ -42,6 +42,8 @@ export type SegmentedPillsProps<T extends string | number> = {
   className?: string;
   trackClassName?: string;
   buttonClassName?: string;
+  /** Spot a page walkthrough can point at (components/tour). */
+  tour?: string;
 };
 
 /**
@@ -63,6 +65,7 @@ export default function SegmentedPills<T extends string | number>({
   className,
   trackClassName,
   buttonClassName,
+  tour,
 }: SegmentedPillsProps<T>) {
   const trackRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef(new Map<string, HTMLButtonElement | null>());
@@ -109,6 +112,7 @@ export default function SegmentedPills<T extends string | number>({
   return (
     <div
       ref={trackRef}
+      data-tour={tour}
       role={role}
       aria-label={ariaLabel}
       className={cn(

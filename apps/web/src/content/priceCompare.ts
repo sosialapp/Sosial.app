@@ -20,7 +20,7 @@
  */
 import { PLANS } from '@/lib/billing/plans';
 
-export const CHECKED = '2026-11-24';
+export const CHECKED = '2026-12-27';
 /** Sosial's plan sizes: Solo, Team, Business. */
 export const CHANNEL_STEPS = [10, 25, 100] as const;
 export type ChannelStep = (typeof CHANNEL_STEPS)[number];

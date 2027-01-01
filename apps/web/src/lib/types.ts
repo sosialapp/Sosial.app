@@ -18,7 +18,9 @@ export type ProviderKey =
   | 'ghost'
   | 'vk'
   | 'gmb'
-  | 'substack';
+  | 'substack'
+  /** Chats only (p364): never a place to post. */
+  | 'whatsapp';
 
 export type PostStatus =
   | 'draft'

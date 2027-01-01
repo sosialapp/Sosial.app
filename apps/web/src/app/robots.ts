@@ -50,6 +50,7 @@ const DISALLOW = [
   '/composer',
   '/connect',
   '/create',
+  '/crm',
   '/content-bank',
   '/dashboard',
   '/import',

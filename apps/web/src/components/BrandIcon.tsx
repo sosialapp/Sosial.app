@@ -249,6 +249,7 @@ export function BrandIcon({
   title,
   mono = false,
   badge = true,
+  mark,
   style,
 }: {
   provider: BrandProvider;
@@ -258,6 +259,13 @@ export function BrandIcon({
   mono?: boolean;
   /** Circular brand-colour disc + white mark (default). */
   badge?: boolean;
+  /**
+   * How much of the box the glyph takes, 0 to 1. Inside your own disc or tile,
+   * give a mono icon the whole box (h-full w-full) and set this: a smaller svg
+   * placed in the middle gets rounded to whole screen pixels on its own, and
+   * at 125% or 150% scaling the logo then sits off center.
+   */
+  mark?: number;
   style?: CSSProperties;
 }) {
   const label = title ?? BRAND_NAMES[provider];
@@ -274,7 +282,7 @@ export function BrandIcon({
         data-brand={provider}
       >
         <title>{label}</title>
-        <Pad>
+        <Pad mark={mark}>
           <Glyph provider={provider} />
         </Pad>
       </svg>
@@ -282,16 +290,20 @@ export function BrandIcon({
   }
 
   if (badge) {
+    // Disc and glyph are one drawing, so no screen scaling can pull them apart.
+    // The empty ::before keeps the disc at its height in a line of text: it
+    // gives the baseline the smaller glyph used to give.
     return (
       <span
         role="img"
         aria-label={label}
         data-brand={provider}
-        className={`inline-flex shrink-0 items-center justify-center rounded-full ${className}`}
-        style={{ background: brandColor(provider), ...style }}
+        className={`inline-flex shrink-0 items-center rounded-full before:h-[62%] before:content-[''] ${className}`}
+        style={style}
       >
-        <svg viewBox="0 0 24 24" className="h-[62%] w-[62%]" fill={glyphInk(provider)} aria-hidden="true">
-          <Pad>
+        <svg viewBox="0 0 24 24" className="block h-full w-full shrink-0 overflow-visible" fill={glyphInk(provider)} aria-hidden="true">
+          <circle cx="12" cy="12" r="12" fill={brandColor(provider)} />
+          <Pad mark={mark ?? 0.62}>
             <Glyph provider={provider} />
           </Pad>
         </svg>
@@ -350,8 +362,10 @@ export function BrandIcon({
  * the svg viewport and read as "cut", worst at small sizes. A 2-unit inset
  * stops the clip everywhere the mark renders.
  */
-function Pad({ children }: { children: ReactNode }) {
-  return <g transform="translate(2 2) scale(0.8333)">{children}</g>;
+function Pad({ mark = 1, children }: { mark?: number; children: ReactNode }) {
+  const k = mark * 0.8333;
+  const at = 12 * (1 - k);
+  return <g transform={`translate(${at.toFixed(4)} ${at.toFixed(4)}) scale(${k.toFixed(4)})`}>{children}</g>;
 }
 
 /** Path data for places that need to compose a custom SVG (e.g. a gradient). */

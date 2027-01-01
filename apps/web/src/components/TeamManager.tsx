@@ -418,7 +418,7 @@ export default function TeamManager({
   /* ------------------------------ team identity ------------------------------ */
 
   const identity = (
-    <section className="flex flex-wrap items-start gap-4 pb-7" aria-label={t('tmTeamNameAria')}>
+    <section className="flex flex-wrap items-start gap-4 pb-7" aria-label={t('tmTeamNameAria')} data-tour="team-name">
       <span className="relative shrink-0">
         {teamAvatarUrl && !teamAvatarFailed ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -676,6 +676,7 @@ export default function TeamManager({
             type="button"
             onClick={() => setInviteOpen((v) => !v)}
             aria-expanded={inviteOpen}
+            data-tour="team-invite"
             className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition ${
               inviteOpen ? 'bg-surface text-ink' : 'bg-ink text-bone hover:opacity-90'
             }`}
@@ -687,7 +688,7 @@ export default function TeamManager({
       }
     >
       {invitePanel}
-      <ul className="divide-y divide-line-soft">
+      <ul className="divide-y divide-line-soft" data-tour="team-members">
         {members.map((m) => {
           const self = m.user_id === myUserId;
           const open = assigning === m.id;

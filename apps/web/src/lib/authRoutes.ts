@@ -28,6 +28,7 @@ export const GATED_PREFIXES = [
   '/composer',
   '/content-bank',
   '/create',
+  '/crm',
   '/dashboard',
   '/import',
   '/link-page',

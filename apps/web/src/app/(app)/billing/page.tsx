@@ -16,7 +16,7 @@ export const metadata = { title: 'Billing' };
 export const dynamic = 'force-dynamic';
 
 /** Billing: current plan, interval, price, period, usage, changes + cancellation. */
-export default async function BillingPage() {
+export default async function BillingPage({ searchParams }: { searchParams: Promise<{ credits?: string }> }) {
   const ctx = await getWorkspaceContext();
   if (!ctx) redirect('/login');
 
@@ -48,6 +48,7 @@ export default async function BillingPage() {
           failedPayment={failed}
           usage={usage}
           stripeReady={pricesConfigured()}
+          creditsAdded={(await searchParams).credits === 'added'}
           trialEligible={!entitlement.active && (await trialAvailable(ctx.workspace.id))}
         />
       </div>

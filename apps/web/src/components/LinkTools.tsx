@@ -46,7 +46,7 @@ export default function LinkTools({ workspaceId, siteUrl, onQr, onForm, onInsigh
   return (
     <section className="mt-6" aria-labelledby="lp-tools">
       <h2 id="lp-tools" className="text-xs font-bold uppercase tracking-[0.08em] text-faint">Tools</h2>
-      <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4" data-tour="link-tools">
         {tiles.map((t) => (
           <button
             key={t.id}

@@ -30,8 +30,11 @@ import {
   Send,
   Settings,
   ShoppingBag,
-  Zap,
+  SquareKanban,
+  Users,
+  Smartphone,
 } from '@/components/icons';
+import SosialBolt from '@/components/SosialBolt';
 import Dock from '@/components/Dock';
 import { foldMotion } from '@/components/foldMotion';
 import ThemeToggle from '@/components/ThemeToggle';
@@ -99,6 +102,8 @@ export default function Sidebar({
   workspaceId,
   zap = false,
   zapPreview = false,
+  crm = false,
+  whatsapp = false,
   reconnect = 0,
   initialMini = false,
   initialMode,
@@ -109,6 +114,10 @@ export default function Sidebar({
   zap?: boolean;
   /** The Zap preview (p304): the item shows, with no waiting badge. */
   zapPreview?: boolean;
+  /** This team has the CRM (p360). */
+  crm?: boolean;
+  /** The WhatsApp page is open to this person (p364). */
+  whatsapp?: boolean;
   /** Accounts that lost their connection. */
   reconnect?: number;
   /** Folded to the icon dock last time (cookie). */
@@ -168,8 +177,9 @@ export default function Sidebar({
       links: [
         { href: '/community/automations', label: t('auto'), icon: Bot, tint: '#5CB88A', match: under('/community/automations') },
         ...(zap || zapPreview
-          ? [{ href: '/zap', label: t('zap'), icon: Zap, tint: '#F5B700', match: under('/zap'), badge: zapWaiting } satisfies NavLink]
+          ? [{ href: '/zap', label: t('zap'), icon: SosialBolt, tint: '#F5B700', match: under('/zap'), badge: zapWaiting } satisfies NavLink]
           : []),
+        ...(crm ? [{ href: '/crm', label: t('crm'), icon: SquareKanban, tint: '#4CAF7D', match: under('/crm') } satisfies NavLink] : []),
         { href: '/link-page', label: t('link'), icon: Link2, tint: '#8E86E8', match: under('/link-page') },
         { href: '/community/api', label: t('api'), icon: Code, tint: '#E08A5F', match: under('/community/api') },
       ],
@@ -177,7 +187,9 @@ export default function Sidebar({
   ];
   // On the profile link pages the menu is that page's own sections, as the
   // phone's rail does (Dock), with the way back to everything else on top.
-  const onLinkPages = modeForPath(pathname) === 'link';
+  // The CRM does the same.
+  const area = modeForPath(pathname);
+  const onLinkPages = area === 'link';
   const view = search.get('view') ?? 'content';
   const section = (v: string) => (p: string) => p === '/link-page/edit' && view === v;
   const linkGroups: typeof groups = [
@@ -194,7 +206,21 @@ export default function Sidebar({
       ],
     },
   ];
-  const shown = onLinkPages ? linkGroups : groups;
+  const crmGroups: typeof groups = [
+    linkGroups[0],
+    {
+      title: t('crm'),
+      links: [
+        { href: '/crm', label: t('home'), icon: Home, tint: '#E6B422', match: (p) => p === '/crm' },
+        { href: '/crm/chats', label: t('chats'), icon: MessageCircle, tint: '#3FB8C9', match: under('/crm/chats') },
+        { href: '/crm/leads', label: t('leads'), icon: SquareKanban, tint: '#4CAF7D', match: under('/crm/leads') },
+        { href: '/crm/customers', label: t('customers'), icon: Users, tint: '#9B7EDE', match: under('/crm/customers') },
+        ...(whatsapp ? [{ href: '/crm/whatsapp', label: 'WhatsApp', icon: Smartphone, tint: '#25D366', match: under('/crm/whatsapp') } satisfies NavLink] : []),
+        { href: '/crm/apps', label: 'Apps', icon: LayoutGrid, tint: '#F0924E', match: under('/crm/apps') },
+      ],
+    },
+  ];
+  const shown = onLinkPages ? linkGroups : area === 'crm' ? crmGroups : groups;
   const foot: NavLink[] = [
     {
       href: '/channels',
@@ -262,7 +288,7 @@ export default function Sidebar({
 
   return (
     <>
-      <Dock workspaceId={workspaceId} initialMode={initialMode} zap={zap} zapPreview={zapPreview} live={!wide} />
+      <Dock workspaceId={workspaceId} initialMode={initialMode} zap={zap} zapPreview={zapPreview} crm={crm} whatsapp={whatsapp} live={!wide} />
       <div ref={menu} id="side-menu" className="side max-lg:hidden" data-mini={mini} data-demo={demo || undefined} data-tour="dock" onMouseOver={name} onMouseLeave={() => setTip(null)} onFocus={name} onBlur={() => setTip(null)}>
         <span aria-hidden="true" className="side-bg" />
         <div className="side-quick">
@@ -282,7 +308,7 @@ export default function Sidebar({
             <Search className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
         </div>
-          <nav key={onLinkPages ? 'link' : 'main'} aria-label="Primary" className="side-nav">
+          <nav key={area === 'link' || area === 'crm' ? area : 'main'} aria-label="Primary" className="side-nav">
             {shown.map((g, i) => (
               <div key={g.title ?? i} className="side-group">
                 {g.title ? <p className="side-title">{g.title}</p> : null}

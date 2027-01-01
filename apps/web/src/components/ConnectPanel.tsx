@@ -8,6 +8,8 @@ import { announceChannelsChanged } from '@/components/ChannelWatch';
 import { AlertTriangle, ChevronDown, ChevronRight, CircleCheck, CircleX, TriangleAlert } from '@/components/icons';
 import { BrandIcon, type BrandProvider } from './BrandIcon';
 import ChannelAvatar from './ChannelAvatar';
+import ChatChannels, { type ChatChannelsData } from './ChatChannels';
+import { matchesWhatsapp } from '@/lib/whatsapp';
 import { channelAvatar } from '@/lib/channelAvatar';
 import { commentsBlocked } from '@/lib/channelReconnect';
 import DisconnectChannel from './DisconnectChannel';
@@ -104,7 +106,10 @@ export default function ConnectPanel({
   plan,
   setup = [],
   channelPool = null,
+  chats = null,
 }: {
+  /** WhatsApp Business. Null: not open to this person yet. */
+  chats?: ChatChannelsData | null;
   /** Channels picked on /start (?setup=a,b): shown first, with progress. */
   setup?: string[];
   /** Shared pool snapshot (p85/p266): stored vs active slots. */
@@ -380,6 +385,12 @@ export default function ConnectPanel({
   });
   const picksDone = picks.filter((p) => byProvider(p as ProviderId).length > 0).length;
   const visible = ordered.filter(matchesQuery);
+  const showChats = chats !== null && matchesWhatsapp(chats.whatsapp?.numbers ?? [], query);
+  // With the CRM and a channel connected it comes right after the connected
+  // ones, where it is seen. Otherwise last: posting channels come first.
+  const firstNew = visible.findIndex((p) => byProvider(p).length === 0);
+  const chatsAt = showChats && chats?.whatsapp && firstNew > 0 ? firstNew : -1;
+  const chatCard = chats && showChats ? <ChatChannels data={chats} canManage={canManage} /> : null;
 
   const startHref = (p: OAuthProvider, popup = true): string =>
     `/api/oauth/start?provider=${p}&workspace_id=${encodeURIComponent(workspaceId)}${popup ? '&popup=1' : ''}`;
@@ -1003,6 +1014,7 @@ export default function ConnectPanel({
       ) : null}
 
       <SegmentedPills
+        tour="channels-tabs"
         ariaLabel={t('cChannels')}
         role="tablist"
         className="w-fit"
@@ -1047,7 +1059,7 @@ export default function ConnectPanel({
         <IntegrationsTab />
       ) : (
       <>
-      <div className="mb-3 flex gap-2 lg:mb-0">
+      <div className="mb-3 flex gap-2 lg:mb-0" data-tour="channels-search">
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -1107,7 +1119,7 @@ export default function ConnectPanel({
           read as a short card instead of a page-wide strip; items-start keeps
           the tiles beside it their own height. */}
       <section aria-label={t('cnTabChannels')} className="grid items-start gap-3 sm:grid-cols-2">
-        {visible.length === 0 ? (
+        {visible.length === 0 && !showChats ? (
           <p className="col-span-full rounded-2xl border border-line bg-card px-4 py-6 text-center text-sm text-muted">
             {fill(t('cnNoMatch'), { q: query.trim() })}
           </p>
@@ -1171,12 +1183,14 @@ export default function ConnectPanel({
 
           return (
             <Fragment key={p}>
+            {i === chatsAt ? chatCard : null}
             {starts ? (
-              <h2 className={`col-span-full hidden text-sm font-medium lg:block ${i ? 'mt-6' : 'mt-2'}`}>
+              <h2 className={`col-span-full text-sm font-medium lg:block ${i === chatsAt ? 'max-lg:mt-4' : 'hidden'} ${i ? 'lg:mt-6' : 'lg:mt-2'}`}>
                 {tn(hasAny ? 'connected' : 'addChannel')}
               </h2>
             ) : null}
             <div
+              data-tour={i === 0 ? 'channels-tile' : undefined}
               className={`overflow-hidden rounded-2xl border bg-card transition ${
                 expanded
                   ? 'border-ink/25 shadow-sm'
@@ -1556,6 +1570,9 @@ export default function ConnectPanel({
                       <p className="text-[11px] leading-relaxed text-muted">
                         {t('cnHnNote')}
                       </p>
+                      <p className="text-[11px] font-bold leading-relaxed text-ink">
+                        {t('cnHnPro')}
+                      </p>
                       <input
                         value={hnToken}
                         onChange={(e) => {
@@ -1904,6 +1921,7 @@ export default function ConnectPanel({
           );
         })}
       </section>
+      {chatsAt < 0 ? chatCard : null}
       </>
       )}
     </div>

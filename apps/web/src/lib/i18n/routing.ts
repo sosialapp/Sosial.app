@@ -24,6 +24,7 @@ export const LOCALIZED_PATHS: readonly string[] = [
   '/compare',
   '/made-for-everyone',
   '/transparency',
+  '/trust',
 ];
 
 /** Request header the middleware sets on a locale-prefixed request. */

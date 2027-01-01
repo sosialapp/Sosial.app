@@ -3093,6 +3093,78 @@ html:has(> body .app-shell.theme-dark) body {
   }
   .flow-dots i:nth-child(2) { animation-delay: 0.12s; }
   .flow-dots i:nth-child(3) { animation-delay: 0.24s; }
+  /* A flow Zap just made: step, line, step. */
+  .flow-node.is-in {
+    animation: flow-in 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+  .flow-line.is-draw {
+    stroke-dasharray: 1;
+    animation: flow-draw 0.26s ease-out both;
+  }
+  /* Zap at work, and its words coming in. */
+  .zap-busy::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    border: 2px solid var(--color-accent);
+    animation: zap-ring 1.3s ease-out infinite;
+  }
+  .zap-step {
+    animation: flow-pop 0.22s ease both;
+  }
+  .zap-shine {
+    background: linear-gradient(90deg, var(--color-muted) 35%, var(--color-ink) 50%, var(--color-muted) 65%) 100% 0 / 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: zap-shine 1.5s linear infinite;
+  }
+  .zap-word {
+    animation: zap-word 0.24s ease-out both;
+  }
+  .zap-plan i {
+    animation: zap-plan 1.2s ease-in-out infinite;
+  }
+  .zap-plan i:nth-of-type(2) { animation-delay: 0.2s; }
+  .zap-plan i:nth-of-type(3) { animation-delay: 0.4s; }
+}
+.zap-plan {
+  display: flex;
+  align-items: center;
+  height: 174px;
+  padding: 0 24px;
+}
+.zap-plan i {
+  flex: 1;
+  height: 126px;
+  border-radius: 18px;
+  border: 1.5px dashed var(--flow-edge);
+  background: var(--color-card);
+}
+.zap-plan svg {
+  width: 44px;
+  height: 4px;
+  flex-shrink: 0;
+}
+@keyframes flow-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+}
+@keyframes flow-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes zap-plan {
+  50% { border-color: var(--color-accent); background: var(--color-surface); }
+}
+@keyframes zap-ring {
+  from { opacity: 0.8; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.65); }
+}
+@keyframes zap-shine {
+  to { background-position: 0 0; }
+}
+@keyframes zap-word {
+  from { opacity: 0; filter: blur(3px); }
 }
 @keyframes flow-run {
   to { stroke-dashoffset: -13; }
@@ -3103,3 +3175,49 @@ html:has(> body .app-shell.theme-dark) body {
 @keyframes flow-dot {
   50% { opacity: 0.25; }
 }
+
+/* -------------------------------------------------------- WhatsApp chats ---
+   Calm greens (components/MessagesInbox, WhatsappBits). */
+:root {
+  --wa-bar: var(--color-card);
+  --wa-field: var(--color-surface);
+  --wa-in: #f0f0ee;
+  --wa-out: #d9f7d1;
+  --wa-text: #14201c;
+  --wa-quiet: #54635d;
+  --wa-tick: #0f7fc0;
+  --wa-green: #1f9d57;
+  --wa-tint: #d9f7d1;
+}
+.theme-dark {
+  --wa-bar: var(--color-card);
+  --wa-field: var(--color-surface);
+  --wa-in: #2a2926;
+  --wa-out: #154a36;
+  --wa-text: #e9efec;
+  --wa-quiet: #a9b8b2;
+  --wa-tick: #5cc3f0;
+  --wa-green: #25b866;
+  --wa-tint: #143b2b;
+}
+.wa-in,
+.wa-out {
+  position: relative;
+  color: var(--wa-text);
+  border-radius: 10px;
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.1);
+}
+.wa-in { background: var(--wa-in); }
+.wa-out { background: var(--wa-out); }
+.wa-in.wa-first { border-top-left-radius: 0; }
+.wa-out.wa-first { border-top-right-radius: 0; }
+.wa-first::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 12px;
+  background: inherit;
+}
+.wa-in.wa-first::before { right: 100%; margin-right: -1px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.wa-out.wa-first::before { left: 100%; margin-left: -1px; clip-path: polygon(0 0, 100% 0, 0 100%); }

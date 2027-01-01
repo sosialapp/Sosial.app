@@ -36,9 +36,18 @@ export const PROVIDER_META: Record<ProviderKey, ProviderInfo> = {
   gmb: { label: 'Google Business', color: '#4285F4', glyph: 'G', limit: 1500, kind: 'professional' },
   // Notes only, posted by the person with one tap (lib/substack.ts).
   substack: { label: 'Substack', color: '#FF6719', glyph: 'SS', limit: 5000, kind: 'social' },
+  whatsapp: { label: 'WhatsApp', color: '#25D366', glyph: 'WA', limit: 4096, kind: 'social', inboxOnly: true },
 };
 
+/** Not a network: people from a link page in the CRM (p380). */
+const LINK_PAGE: ProviderInfo = { label: 'Link page', color: '#8A5A00', glyph: 'LP', limit: 2200, kind: 'social', inboxOnly: true };
+
+/** Not a network either: people from a connected shop (p381). */
+const SHOP: ProviderInfo = { ...LINK_PAGE, label: 'Your shop', color: '#7F54B3', glyph: 'SH' };
+
 export function providerMeta(p: string): ProviderInfo {
+  if (p === 'link') return LINK_PAGE;
+  if (p === 'shop') return SHOP;
   return (
     PROVIDER_META[p as ProviderKey] ?? {
       label: p,

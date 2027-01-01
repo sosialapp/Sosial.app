@@ -153,14 +153,14 @@ export default function WorkspaceSwitcher({
   };
 
   return (
-    <div ref={box} className="relative shrink-0 lg:min-w-0 lg:flex-1">
+    <div ref={box} className="relative min-w-11 lg:min-w-0 lg:flex-1">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Current team ${current.name}, open team switcher`}
-        className="app-top-btn flex h-9 max-w-[190px] lg:max-w-full shrink-0 items-center gap-1.5 rounded-full border border-line bg-card py-1 pl-1.5 pr-2 transition hover:shadow-[0_2px_8px_rgba(28,26,20,0.12)]"
+        className="app-top-btn flex h-9 max-w-[190px] max-lg:w-full lg:max-w-full shrink-0 items-center gap-1.5 rounded-full border border-line bg-card py-1 pl-1.5 pr-2 transition hover:shadow-[0_2px_8px_rgba(28,26,20,0.12)]"
       >
         <TeamDot path={current.avatar_url} name={current.name} size={24} />
         <span className="side-text min-w-0 flex-1 truncate text-sm font-bold">
@@ -174,7 +174,7 @@ export default function WorkspaceSwitcher({
       {open ? (
         <ul
           role="listbox"
-          className="app-top-pop absolute top-full right-0 z-50 lg:right-auto lg:left-0 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
+          className="app-top-pop absolute top-full right-0 z-50 max-sm:right-auto max-sm:-left-10 max-sm:max-w-[calc(100vw-7.5rem)] lg:right-auto lg:left-0 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
         >
           {workspaces.map((w) => (
             <li key={w.id}>

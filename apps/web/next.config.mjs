@@ -57,13 +57,13 @@ const CSP = [
   "default-src 'self'",
   // static.cloudflareinsights.com: Cloudflare injects its Web Analytics
   // beacon into every page at the edge.
-  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com https://js.hcaptcha.com https://*.hcaptcha.com ${GOOGLE_TAG_SCRIPT.join(' ')}${isDev ? " 'unsafe-eval'" : ''}`,
+  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com https://js.hcaptcha.com https://*.hcaptcha.com https://connect.facebook.net ${GOOGLE_TAG_SCRIPT.join(' ')}${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.hcaptcha.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   `connect-src 'self' https: wss: blob: data:${isDev ? ' ws: http://localhost:* http://127.0.0.1:*' : ''}`,
-  "frame-src 'self' https://challenges.cloudflare.com https://*.hcaptcha.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://open.spotify.com https://w.soundcloud.com https://embed.music.apple.com https://www.tiktok.com https://www.instagram.com https://assets.pinterest.com https://td.doubleclick.net https://www.google.com https://www.googletagmanager.com",
+  "frame-src 'self' https://www.facebook.com https://challenges.cloudflare.com https://*.hcaptcha.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://open.spotify.com https://w.soundcloud.com https://embed.music.apple.com https://www.tiktok.com https://www.instagram.com https://assets.pinterest.com https://td.doubleclick.net https://www.google.com https://www.googletagmanager.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",

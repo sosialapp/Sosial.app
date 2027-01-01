@@ -28,6 +28,7 @@ import {
   Trash2,
   Unplug,
   UserPlus,
+  UserRound,
 } from '@/components/icons';
 import { createClient } from '@/lib/supabase/client';
 import ChannelAvatar from '@/components/ChannelAvatar';
@@ -82,6 +83,9 @@ const KIND_ICON: Record<string, typeof Bell> = {
   target_failed: AlertTriangle,
   target_ready: Send,
   channel_expired: Unplug,
+  whatsapp_person: UserRound,
+  whatsapp_template: FileText,
+  whatsapp_campaign: Megaphone,
   update: Sparkles,
   policy: ShieldCheck,
   bug: Bug,
@@ -370,7 +374,7 @@ export default function NotificationBell() {
   }
 
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative shrink-0">
       <button
         type="button"
         onClick={() => void toggle()}
@@ -391,7 +395,7 @@ export default function NotificationBell() {
         <div
           role="dialog"
           aria-label="Notifications"
-          className="app-top-pop absolute right-0 top-full z-50 lg:right-auto lg:left-0 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
+          className="app-top-pop absolute right-0 top-full z-50 lg:right-auto lg:left-0 mt-2 w-80 max-sm:max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-2xl border border-line bg-card shadow-[0_16px_50px_rgba(28,26,20,0.25)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3">
             <p className="text-sm font-extrabold">Notifications</p>

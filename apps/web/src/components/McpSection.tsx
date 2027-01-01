@@ -160,6 +160,7 @@ export default function McpSection({ canManage }: { canManage: boolean }) {
 
   return (
     <SettingsSection
+      tour="api-mcp"
       title="AI assistant"
       description="Let an assistant draft, schedule and check this workspace's posts. It runs through the same checks as the app."
       aside={

@@ -3,22 +3,17 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { PAID_PLANS_OPEN, PLANS, PLAN_ORDER, annualSavingsPct, type BillingInterval, type PlanKey } from '@/lib/billing/plans';
-import { BrandIcon, type BrandProvider } from '@/components/BrandIcon';
+import { BrandIcon } from '@/components/BrandIcon';
 import { AiMark, SourceMark } from '@/components/SourceMarks';
 import PlanCards from '@/components/PlanCards';
 import HeroGrid from '@/components/site/HeroGrid';
 import SegmentedPills from '@/components/ui/segmented-pills';
+import { LIVE_CHANNEL_LOGOS as CHANNELS } from '@/content/liveChannels';
 import { useT } from '@/lib/i18n/client';
 import { pricingMessages } from '@/lib/i18n/pricing';
 import { fill } from '@/lib/i18n/locales';
 
 /** The pricing page's top: the question, monthly or annual, the four plans (PlanCards), and what every plan connects to. */
-
-const CHANNELS: BrandProvider[] = [
-  'instagram', 'tiktok', 'x', 'facebook', 'threads', 'youtube',
-  'linkedin', 'bluesky', 'mastodon', 'pinterest', 'telegram', 'discord',
-  'wordpress', 'devto', 'hashnode', 'ghost', 'vk',
-];
 
 const INTEGRATIONS = ['canva', 'unsplash', 'dropbox', 'onedrive', 'notion', 'zapier', 'grok'] as const;
 

@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     template: '%s | Sosial',
   },
   description:
-    'Create content, publish to Instagram, TikTok, X, YouTube and 13 more channels, answer comments and DMs, and run your profile link and shop. AI agents included.',
+    'Create content, publish to Instagram, TikTok, X, YouTube and 14 more channels, answer comments and DMs, and run your profile link and shop. AI agents included.',
   // The slim brand bolt (public/brand/sosial-bolt.svg) on a square canvas;
   // the PNG is for browsers that don't take SVG icons.
   icons: {

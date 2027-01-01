@@ -12,6 +12,7 @@ import { fill } from '@/lib/i18n/locales';
 import SegmentedPills from '@/components/ui/segmented-pills';
 import { FreePostsMeter, useFreePlan } from '@/components/FreePlanLimits';
 import PlanCards from '@/components/PlanCards';
+import CreditsSection from '@/components/CreditsSection';
 
 interface EntitlementView {
   plan: PlanKey;
@@ -52,6 +53,7 @@ export default function BillingPanel({
   usage,
   stripeReady,
   trialEligible,
+  creditsAdded = false,
 }: {
   entitlement: EntitlementView;
   /** This workspace's failed Stripe payment, also after its plan dropped to Free. */
@@ -60,6 +62,8 @@ export default function BillingPanel({
   stripeReady: boolean;
   /** The owner has not used their one free trial yet (paid plans only). */
   trialEligible: boolean;
+  /** Back from buying credits. */
+  creditsAdded?: boolean;
 }) {
   const router = useRouter();
   const t = useMessages();
@@ -343,7 +347,7 @@ export default function BillingPanel({
         </Note>
       ) : null}
       {entitlement.cancelAtPeriodEnd ? <Note>{fill(t('blCancelNote'), { date: fmtDate(entitlement.currentPeriodEnd) })}</Note> : null}
-      {usage.aiCreditsLimit !== null && usage.aiCreditsUsed >= usage.aiCreditsLimit ? (
+      {usage.aiCreditsRemaining === 0 ? (
         <Note>
           {t('blAiOut')} <a className="font-bold text-ink underline" href="#change-plan">{t('blUpgradeMore')}</a>.
         </Note>
@@ -359,6 +363,8 @@ export default function BillingPanel({
           <a className="font-bold text-ink underline" href="#change-plan">{t('blUpgradeWord')}</a> {t('blToAddMore')}
         </Note>
       ) : null}
+
+      <CreditsSection usage={usage} canBuy={stripeReady} justBought={creditsAdded} />
 
       {/* ---- change plan ---- */}
       <section id="change-plan" className="scroll-mt-24 pt-4" aria-label={t('blChangePlan')}>
