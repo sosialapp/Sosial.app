@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import { authorizeUrl, redirectFor, redirectUriFor } from './oauth';
 
+describe('X OAuth scopes', () => {
+  const cfg = { x: { client_id: 'x-client' } };
+  const url = (xInbox: boolean) => new URL(authorizeUrl({
+    provider: 'x',
+    config: cfg,
+    redirectUri: 'https://example.com/auth.html',
+    state: 'nonce',
+    challenge: 'challenge',
+    xInbox,
+  }));
+  it('asks for publishing scopes only when messages are not requested', () => {
+    const scopes = (url(false).searchParams.get('scope') ?? '').split(' ');
+    expect(scopes).toContain('tweet.write');
+    expect(scopes).toContain('media.write');
+    expect(scopes).not.toContain('dm.read');
+    expect(scopes).not.toContain('dm.write');
+  });
+  it('adds DM scopes when requested', () => {
+    const scopes = (url(true).searchParams.get('scope') ?? '').split(' ');
+    expect(scopes).toContain('dm.read');
+    expect(scopes).toContain('dm.write');
+  });
+});
+
 describe('TikTok Business OAuth', () => {
   it('uses a trailing-slash redirect distinct from normal TikTok', () => {
     expect(redirectUriFor('tiktok_business', 'https://social.example.com')).toBe(

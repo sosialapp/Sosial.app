@@ -3,7 +3,9 @@
  * messaging API, and comments on a member's own posts need a scope LinkedIn
  * grants to select partners only, so comments sync when the channel posts as
  * a Company Page (metadata.liOrgId), through the Community Management API the
- * app already uses to post as the Page (r/w_organization_social).
+ * app already uses to post as the Page. Needs r/w_organization_social_feed:
+ * logins made without them (all before the fix of 2026-12-30) are asked to
+ * reconnect, see lacksCommentScope.
  *
  * Official endpoints (versioned REST, LinkedIn-Version via liFetch):
  *   Comments: GET  /rest/socialActions/{postUrn}/comments
@@ -17,6 +19,7 @@
  * and the person shows as "LinkedIn member".
  */
 import { liFetch } from '../liVersion';
+import { warn } from '../logger';
 import { MissingScope } from './http';
 import { isoDate, previewText } from './postPreview';
 import type {
@@ -45,17 +48,56 @@ export function commentObject(commentUrn: string): string | null {
   return m ? m[1] : null;
 }
 
+/** A URN for a web address. A comment URN has brackets, which encodeURIComponent
+ *  leaves alone and LinkedIn refuses ("Syntax exception in path variables"). */
+export function urnPath(urn: string): string {
+  return encodeURIComponent(urn).replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
 function liError(label: string, data: any, status: number): Error {
   const message = String(data?.message ?? `request failed (${status})`);
   if (status === 401) return new Error(`${label}: LinkedIn session expired, reconnect LinkedIn.`);
-  // A 403 is per post (one published as the member, not the Page, refuses too),
-  // so it never blocks the channel: the sweep skips that post and goes on.
+  // Here the login has the scope (or it can't be told), so a 403 is about this
+  // post (one published as the member, not the Page, refuses too): the sweep
+  // skips it and goes on.
   if (status === 403) {
     return new Error(`${label}: LinkedIn refused it (${message}). Reading and replying needs you to be an admin of the Page that posted it.`);
   }
   if (status === 404) return new Error(`${label}: LinkedIn can't find that post or comment any more.`);
   if (status === 429) return new Error(`${label}: LinkedIn rate limit hit, the next sweep tries again.`);
   return new Error(`${label}: ${message}`);
+}
+
+/** The token last seen WITH the comments scope, so refused posts don't ask again. */
+let scopeOkFor: string | null = null;
+
+/** LinkedIn answers a login without the comments scope and a single post it
+ *  won't open with the same 403, so ask it which scopes the token has. False
+ *  when it can't be told (a customer's own LinkedIn app): the refusal then
+ *  counts for that post only. */
+async function lacksCommentScope(token: string): Promise<boolean> {
+  const id = (process.env.LI_CLIENT_ID ?? '').trim();
+  const secret = (process.env.LI_CLIENT_SECRET ?? '').trim();
+  if (!id || !secret || token === scopeOkFor) return false;
+  try {
+    const r = await fetch('https://www.linkedin.com/oauth/v2/introspectToken', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: id, client_secret: secret, token }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const j = (await r.json().catch(() => null)) as { active?: unknown; scope?: unknown } | null;
+    if (!r.ok || j?.active !== true || typeof j.scope !== 'string') {
+      warn(`LinkedIn comments refused, permission check unclear (${r.status}, active ${String(j?.active)})`);
+      return false;
+    }
+    if (!j.scope.split(/[\s,]+/).includes('r_organization_social_feed')) return true;
+    scopeOkFor = token;
+    warn('LinkedIn comments refused although the login has the permission');
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function headers(account: Account, json = false): Record<string, string> {
@@ -97,7 +139,7 @@ export function toComment(raw: any, ownOrg: string | null, ownName: string): Nor
 
 /** GET comments under a post or a comment, with names when LinkedIn allows the projection. */
 async function readComments(account: Account, target: string): Promise<any[]> {
-  const base = `${API}/socialActions/${encodeURIComponent(target)}/comments`;
+  const base = `${API}/socialActions/${urnPath(target)}/comments`;
   if (namesOk !== false) {
     const r = await liFetch(`${base}?${NAMES}`, { headers: headers(account) });
     const data = await r.json().catch(() => null);
@@ -110,6 +152,9 @@ async function readComments(account: Account, target: string): Promise<any[]> {
   }
   const r = await liFetch(base, { headers: headers(account) });
   const data = await r.json().catch(() => null);
+  if (r.status === 403 && (await lacksCommentScope(account.token))) {
+    throw new MissingScope('LinkedIn comments: this login has no permission for comments. Reconnect LinkedIn and allow every permission.');
+  }
   if (!r.ok) throw liError('LinkedIn comments', data, r.status);
   // The plain read worked where the named one didn't: it was the projection
   // LinkedIn refused, not this post, so stop asking for names.
@@ -240,7 +285,7 @@ export const linkedin: InboxAdapter = {
     if (!object) throw new Error('That is not a LinkedIn comment, so it cannot get a reply.');
     const text = content.text.trim().slice(0, LI_COMMENT_MAX);
     if (!text) throw new Error('Write a reply first.');
-    const r = await liFetch(`${API}/socialActions/${encodeURIComponent(commentId)}/comments`, {
+    const r = await liFetch(`${API}/socialActions/${urnPath(commentId)}/comments`, {
       method: 'POST',
       headers: headers(account, true),
       body: JSON.stringify({ actor: org, object, message: { text }, parentComment: commentId }),

@@ -99,7 +99,7 @@ export async function httpJson<T = any>(opts: HttpOpts, attempts = 3): Promise<{
       data = { raw: text.slice(0, 200) };
     }
     last = { status: r.status, data };
-    noteResponse(r.status, r.headers, data);
+    noteResponse(r.status, r.headers, data, opts.url);
     if (r.status === 429) {
       const ra = Number(r.headers.get('retry-after') ?? 60);
       // A background sweep never waits out a 429: retrying spends more of

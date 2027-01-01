@@ -14,7 +14,7 @@
  *  - X without the X inbox switch: every timeline read is billed.
  */
 import type { ChannelRow, TokenRow } from './avatars';
-import { accessToken, jget } from './stats';
+import { accessToken, jget, linkedinCounts } from './stats';
 import { liFetch } from './liVersion';
 import { ghostJwt } from './ghost';
 import { xInboxEnabled } from './xInbox';
@@ -91,14 +91,15 @@ export function linkedInPlain(s: unknown): string {
     .replace(/\\([|{}@[\]()<>#\\*_~])/g, '$1');
 }
 
-export function mapLinkedIn(j: any): OwnPost[] {
+/** `social`: the batch social actions answer (likes and comments per post). */
+export function mapLinkedIn(j: any, social: any = null, note?: string): OwnPost[] {
   return (Array.isArray(j?.elements) ? j.elements : [])
     .filter((p: any) => p?.id)
     .map((p: any): OwnPost => {
       const id = String(p.id);
       const media = p?.content?.media ?? p?.content?.multiImage ?? p?.content?.article ?? null;
       const kindOf = p?.content?.media?.id?.includes?.('video') ? 'video' : media ? 'image' : 'text';
-      return base(
+      const post = base(
         id,
         `https://www.linkedin.com/feed/update/${encodeURIComponent(id)}/`,
         text(linkedInPlain(p?.commentary)),
@@ -106,6 +107,7 @@ export function mapLinkedIn(j: any): OwnPost[] {
         kindOf,
         msIso(p?.publishedAt ?? p?.createdAt),
       );
+      return { ...post, ...linkedinCounts(social?.results?.[id]), ...(note ? { note } : {}) };
     });
 }
 
@@ -245,19 +247,26 @@ export function mapX(j: any, username: string | null): OwnPost[] {
 
 /* --------------------------------- readers -------------------------------- */
 
-async function linkedinPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
+export async function linkedinPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
   const orgId = String(c.metadata?.liOrgId ?? '').trim();
   if (!orgId) {
     throw new Error('LinkedIn only lets apps list posts of a Company Page. Pick a Page for this channel in Connect.');
   }
   const token = await accessToken(c, t);
   const author = encodeURIComponent(`urn:li:organization:${orgId}`);
-  const r = await liFetch(`${LI_API}/rest/posts?author=${author}&q=author&count=${MORE_LIMIT}&sortBy=LAST_MODIFIED`, {
-    headers: { Authorization: `Bearer ${token}`, 'X-Restli-Protocol-Version': '2.0.0' },
-  });
+  const headers = { Authorization: `Bearer ${token}`, 'X-Restli-Protocol-Version': '2.0.0' };
+  const r = await liFetch(`${LI_API}/rest/posts?author=${author}&q=author&count=${MORE_LIMIT}&sortBy=LAST_MODIFIED`, { headers });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j?.message ?? `linkedin posts read failed (${r.status})`);
-  return mapLinkedIn(j);
+  // The list has no numbers. These rows also become the posts' saved stats, so
+  // a failed count read must not save zeros over real ones.
+  const ids = (Array.isArray(j?.elements) ? j.elements : []).map((p: any) => String(p?.id ?? '')).filter(Boolean);
+  if (!ids.length) return [];
+  const s = await liFetch(`${LI_API}/rest/socialActions?ids=List(${ids.map(encodeURIComponent).join(',')})`, { headers });
+  const social: any = await s.json().catch(() => null);
+  if (s.status === 403) return mapLinkedIn(j, null, 'LinkedIn did not give permission to read likes and comments. Reconnect LinkedIn and allow every permission.');
+  if (!s.ok || !social?.results) throw new Error(social?.message ?? `linkedin counts read failed (${s.status})`);
+  return mapLinkedIn(j, social);
 }
 
 async function gmbPosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {

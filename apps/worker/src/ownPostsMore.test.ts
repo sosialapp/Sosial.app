@@ -28,6 +28,16 @@ describe('mapMastodonStatuses', () => {
 });
 
 describe('latest-posts mappers', () => {
+  it('LinkedIn: likes and comments come from the batch answer, not zero', () => {
+    const list = { elements: [{ id: 'urn:li:share:7' }, { id: 'urn:li:share:8' }] };
+    const social = { results: { 'urn:li:share:7': {
+      likesSummary: { totalLikes: 3, likedByCurrentUser: false },
+      commentsSummary: { totalFirstLevelComments: 1, aggregatedTotalComments: 2 },
+    } } };
+    expect(mapLinkedIn(list, social).map((p) => [p.likes, p.comments])).toEqual([[3, 2], [0, 0]]);
+    expect(mapLinkedIn(list, null, 'Reconnect LinkedIn')[0].note).toBe('Reconnect LinkedIn');
+  });
+
   it('LinkedIn: urn id, feed url, epoch ms time', () => {
     const [p] = mapLinkedIn({ elements: [{ id: 'urn:li:share:7', commentary: 'Hello  there', publishedAt: 1765700000000 }] });
     expect(p.externalId).toBe('urn:li:share:7');

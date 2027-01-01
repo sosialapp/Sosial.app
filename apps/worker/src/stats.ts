@@ -27,7 +27,7 @@ import { ensureToken as ensurePinterestToken, pinContentApi, pinContentToken } f
 import { ensureToken as ensureYouTubeToken } from './youtube';
 import { ensureToken as ensureGmbToken } from './gmb';
 import { businessScopesOf, ensureToken as ensureTikTokBusinessToken, getBusinessProfile } from './tiktokBusiness';
-import { STATS_MAX_AGE, statsDue } from './cadence';
+import { STATS_MAX_AGE, statsDue, xStatsDue } from './cadence';
 import { budgetSpent, inBackoff, noteResponse } from './usage';
 export const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 export const IG_GRAPH = 'https://graph.instagram.com';
@@ -145,7 +145,7 @@ export async function jget(url: string, headers?: Record<string, string>): Promi
     ? await liFetch(url, { headers: headers ?? {} })
     : await fetch(url, { headers: headers ?? {} });
   const j = await r.json().catch(() => ({}));
-  noteResponse(r.status, r.headers, j);
+  noteResponse(r.status, r.headers, j, url);
   return j;
 }
 
@@ -393,6 +393,15 @@ export async function facebookStats(remoteId: string, read: (fields: string) => 
   }
 }
 
+/** Counts from a LinkedIn social actions summary; a post without any has none.
+ *  Replies are included, like the other networks outside DIRECT_REPLY_COUNTS. */
+export function linkedinCounts(j: any): { likes: number; comments: number } {
+  return {
+    likes: Math.max(0, num(j?.likesSummary?.totalLikes) - (j?.likesSummary?.likedByCurrentUser ? 1 : 0)),
+    comments: num(j?.commentsSummary?.aggregatedTotalComments ?? j?.commentsSummary?.totalFirstLevelComments),
+  };
+}
+
 export async function statsFor(c: ChannelRow, t: TokenRow, remoteId: string): Promise<Stats> {
   switch (c.provider) {
     case 'facebook': {
@@ -488,16 +497,12 @@ export async function statsFor(c: ChannelRow, t: TokenRow, remoteId: string): Pr
       });
       const s = Array.isArray(j?.items) ? j.items[0]?.statistics : undefined;
       if (!s) throw new Error('Could not read video.');
-      // A like from the channel itself is not audience engagement.
-      const r = await jget(`${YT_API}/videos/getRating?id=${encodeURIComponent(remoteId)}`, {
-        Authorization: `Bearer ${token}`,
-      }).catch(() => null);
-      const mine = r?.items?.[0]?.rating === 'like' ? 1 : 0;
+      // Exactly YouTube's number: its rules don't allow taking our own like off.
       return {
         ...ZERO,
-        likes: Math.max(0, num(s.likeCount) - mine),
+        likes: num(s.likeCount),
         comments: num(s.commentCount),
-        views: num(s.viewCount) || null,
+        views: s.viewCount == null ? null : num(s.viewCount),
       };
     }
     case 'linkedin': {
@@ -512,15 +517,16 @@ export async function statsFor(c: ChannelRow, t: TokenRow, remoteId: string): Pr
       });
       if (typeof j?.status === 'number' && j.status >= 400) {
         if (j.status === 401 || j.status === 403) {
-          return { ...ZERO, note: 'LinkedIn read permission not granted, reconnect LinkedIn, then retry.' };
+          return {
+            ...ZERO,
+            note: String(c.metadata?.liOrgId ?? '').trim()
+              ? 'LinkedIn did not give permission to read this post. Reconnect LinkedIn and allow every permission.'
+              : 'LinkedIn shares likes and comments for Company Pages only.',
+          };
         }
         throw new Error(j?.message ?? 'Could not read post.');
       }
-      return {
-        ...ZERO,
-        likes: Math.max(0, num(j?.likesSummary?.totalLikes) - (j?.likesSummary?.likedByCurrentUser ? 1 : 0)),
-        comments: num(j?.commentsSummary?.totalComments),
-      };
+      return { ...ZERO, ...linkedinCounts(j) };
     }
     case 'pinterest': {
       const token = pinContentToken(await accessToken(c, t));
@@ -685,9 +691,8 @@ async function xMetrics(c: ChannelRow, t: TokenRow, targets: TargetRow[]): Promi
 }
 
 /**
- * YouTube statistics for many videos in one call per 50 ids, plus one
- * getRating call for our own likes: 2 quota units for the batch instead of
- * 2 per video.
+ * YouTube statistics for many videos, 1 quota unit per 50 ids. The numbers
+ * stay exactly YouTube's (its rules): the channel's own like is not taken off.
  */
 async function youtubeMetrics(c: ChannelRow, t: TokenRow, targets: TargetRow[]): Promise<Map<string, Stats> & { problem?: string }> {
   const out: Map<string, Stats> & { problem?: string } = new Map();
@@ -696,26 +701,19 @@ async function youtubeMetrics(c: ChannelRow, t: TokenRow, targets: TargetRow[]):
     const auth = { Authorization: `Bearer ${await accessToken(c, t)}` };
     for (let i = 0; i < ids.length; i += 50) {
       const list = encodeURIComponent(ids.slice(i, i + 50).join(','));
-      const [vs, ratings] = await Promise.all([
-        jget(`${YT_API}/videos?part=statistics&id=${list}`, auth),
-        jget(`${YT_API}/videos/getRating?id=${list}`, auth).catch(() => null),
-      ]);
+      const vs = await jget(`${YT_API}/videos?part=statistics&id=${list}`, auth);
       if (!Array.isArray(vs?.items)) {
         out.problem = vs?.error?.message ?? 'Could not read video.';
         break;
       }
-      // A like from the channel itself is not audience engagement.
-      const liked = new Set<string>(
-        (ratings?.items ?? []).filter((r: any) => r?.rating === 'like').map((r: any) => String(r.videoId)),
-      );
       for (const v of vs.items) {
         const s = v?.statistics ?? {};
         const id = String(v?.id ?? '');
         out.set(id, {
           ...ZERO,
-          likes: Math.max(0, num(s.likeCount) - (liked.has(id) ? 1 : 0)),
+          likes: num(s.likeCount),
           comments: num(s.commentCount),
-          views: num(s.viewCount) || null,
+          views: s.viewCount == null ? null : num(s.viewCount),
         });
       }
     }
@@ -866,7 +864,9 @@ export async function snapshotChannel(
   // Read only what is due by age: every tick under 48 hours, then daily,
   // then weekly (cadence.ts). This used to re-read the 30 newest posts on
   // every tick, however old.
-  const due = targets.filter((tg) => !fresh.has(tg.id) && statsDue(tg.sent_at, lastFetched(tg), now));
+  // X bills for every post it returns, so those are read far less.
+  const isDue = c.provider === 'x' ? xStatsDue : statsDue;
+  const due = targets.filter((tg) => !fresh.has(tg.id) && isDue(tg.sent_at, lastFetched(tg), now));
   // Posts deleted on the network through Sosial stay in post_targets as
   // history but their stats endpoint is gone. Skip them instead of failing
   // every snapshot job on a deleted post.

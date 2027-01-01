@@ -126,13 +126,14 @@ const YT_SCOPES = [
 // Community Management API app (no OpenID product, so no openid/profile):
 // r_basicprofile identifies the member (/v2/me), rw_organization_admin lists
 // the Pages they admin, *_organization_social post and read stats as a Page.
-// No *_organization_social_feed: Sosial has no LinkedIn comment inbox, and the
-// privacy policy promises the smallest set of permissions. Add them back with
-// that feature (and the policy line for it). Same list as src/utils/liConfig.ts.
+// *_organization_social_feed read and answer the comments on Page posts, and
+// read their like and comment counts: without them LinkedIn answers 403 (it
+// did from 2026-11-23, when they were dropped). Same list as src/utils/liConfig.ts.
 const LI_SCOPES = [
   'r_basicprofile',
   'w_member_social',
   'w_organization_social', 'r_organization_social',
+  'r_organization_social_feed', 'w_organization_social_feed',
   'rw_organization_admin',
 ];
 // No boards:write: Sosial only lists boards, it never creates or edits them.

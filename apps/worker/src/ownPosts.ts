@@ -30,6 +30,7 @@ import { MORE_READERS } from './ownPostsMore';
 import { mastodonText } from './adapters/mastodon';
 import { igLoginToken } from './remoteDelete';
 import { budgetSpent, inBackoff } from './usage';
+import { uploadsPlaylist } from './adapters/youtube';
 import { businessScopesOf, listBusinessVideosPaged } from './tiktokBusiness';
 import {
   DIRECT_REPLY_COUNTS,
@@ -371,26 +372,24 @@ export function mapMastodonStatuses(j: any[]): OwnPost[] {
 async function youtubePosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
   const token = await accessToken(c, t);
   const auth = { Authorization: `Bearer ${token}` };
-  const ch = await jget(`${YT_API}/channels?part=contentDetails&mine=true`, auth);
-  const uploads = String(ch?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads ?? '');
-  if (!uploads) throw new Error(ch?.error?.message ?? 'youtube uploads playlist not found');
+  let uploads = uploadsPlaylist(c.external_id);
+  if (!uploads) {
+    const ch = await jget(`${YT_API}/channels?part=contentDetails&mine=true`, auth);
+    uploads = String(ch?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads ?? '');
+    if (!uploads) throw new Error(ch?.error?.message ?? 'youtube uploads playlist not found');
+  }
   const pl = await jget(
     `${YT_API}/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploads)}&maxResults=${LIMIT}`,
     auth,
   );
+  // 404: a channel without a single video has no uploads list yet.
+  if (pl?.error && Number(pl.error.code) !== 404) throw new Error(pl.error.message ?? 'youtube uploads read failed');
   const items = Array.isArray(pl?.items) ? pl.items : [];
   const ids = items.map((it: any) => String(it?.contentDetails?.videoId ?? '')).filter(Boolean);
   if (!ids.length) return [];
   const idList = encodeURIComponent(ids.join(','));
-  const [vs, ratings] = await Promise.all([
-    jget(`${YT_API}/videos?part=statistics&id=${idList}`, auth),
-    jget(`${YT_API}/videos/getRating?id=${idList}`, auth).catch(() => null),
-  ]);
+  const vs = await jget(`${YT_API}/videos?part=statistics&id=${idList}`, auth);
   const stats = new Map<string, any>((vs?.items ?? []).map((v: any) => [String(v.id), v.statistics]));
-  // A like from the channel itself is not audience engagement.
-  const liked = new Set<string>(
-    (ratings?.items ?? []).filter((r: any) => r?.rating === 'like').map((r: any) => String(r.videoId)),
-  );
   return items
     .filter((it: any) => it?.contentDetails?.videoId)
     .map((it: any): OwnPost => {
@@ -404,12 +403,12 @@ async function youtubePosts(c: ChannelRow, t: TokenRow): Promise<OwnPost[]> {
         thumbnail: sn?.thumbnails?.medium?.url ?? sn?.thumbnails?.default?.url ?? null,
         mediaKind: 'video',
         postedAt: iso(it?.contentDetails?.videoPublishedAt ?? sn?.publishedAt),
-        likes: Math.max(0, num(s.likeCount) - (liked.has(id) ? 1 : 0)),
+        likes: num(s.likeCount), // exactly YouTube's number (its rules)
         comments: num(s.commentCount),
         shares: 0,
         saves: 0,
         clicks: 0,
-        views: num(s.viewCount) || null,
+        views: s.viewCount == null ? null : num(s.viewCount),
       };
     });
 }

@@ -13,6 +13,10 @@
 //   action 'list' → { pages:[{id,name,logo}], org_id, org_name, channel_id }
 //   action 'set'  → { ok:true, org_id, org_name, channel_id }  (org_id '' = post as yourself)
 // 401 unauthenticated · 403 not owner/admin · 404 no channel · 409 reconnect
+//
+// The pay as you go API calls this with the service key (the web server has
+// already checked the API key and the account): channel_id is then required,
+// and 'set' takes only a Page the member administers right now (422 if not).
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -153,91 +157,12 @@ async function orgPages(token: string, ids: string[]): Promise<Page[]> {
   );
 }
 
-async function handle(req: Request): Promise<Response> {
-  const supaUrl = Deno.env.get("SUPABASE_URL") ?? Deno.env.get("SB_URL") ?? "";
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SB_PUBLISHABLE_KEY") ?? "";
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SB_SECRET_KEY") ?? "";
-  if (!supaUrl || !anonKey || !serviceKey) return bad("Function misconfigured, missing Supabase env.", 500);
-
-  // Caller identity from their own JWT (never trust a body user_id).
-  const authHeader = req.headers.get("Authorization") ?? "";
-  if (!authHeader.toLowerCase().startsWith("bearer ")) return bad("Sign in first.", 401);
-  const userClient = createClient(supaUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
-  const { data: ud, error: uErr } = await userClient.auth.getUser();
-  const user = ud?.user;
-  if (uErr || !user) return bad("Sign in first.", 401);
-
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return bad("Body must be JSON.");
-  }
-  const workspace_id = body["workspace_id"];
-  const action = body["action"];
-  if (typeof workspace_id !== "string" || !workspace_id) return bad("workspace_id required.");
-  if (action !== "list" && action !== "set") return bad("Unknown action.");
-
-  const admin = createClient(supaUrl, serviceKey);
-
-  // Role gate: owners and admins only (the service client bypasses RLS, so
-  // this check is the whole authorization).
-  const { data: mem } = await admin
-    .from("workspace_members")
-    .select("id, role")
-    .eq("workspace_id", workspace_id)
-    .eq("user_id", user.id)
-    .eq("status", "active")
-    .maybeSingle();
-  const role = (mem as { role?: string } | null)?.role;
-  if (!mem || (role !== "owner" && role !== "admin")) {
-    return bad("Only owners and admins can choose the LinkedIn Page.", 403);
-  }
-
-  const channel_id = body["channel_id"];
-  let q = admin
-    .from("connected_channels")
-    .select("id, external_id, workspace_id, metadata")
-    .eq("workspace_id", workspace_id)
-    .eq("provider", "linkedin");
-  q = typeof channel_id === "string" && channel_id ? q.eq("id", channel_id) : q.eq("status", "connected");
-  const { data: ch, error: chErr } = await q.order("connected_at", { ascending: false }).limit(1).maybeSingle();
-  if (chErr) return bad("Could not read the channel.", 500);
-  if (!ch) return bad("Connect LinkedIn first.", 404);
-  const row = ch as unknown as ChRow;
-  const md = (row.metadata ?? {}) as Record<string, unknown>;
-  const curId = typeof md.liOrgId === "string" ? md.liOrgId : "";
-  const curName = typeof md.liOrgName === "string" ? md.liOrgName : "";
-
-  if (action === "set") {
-    const org_id = typeof body["org_id"] === "string" ? (body["org_id"] as string).trim() : "";
-    if (org_id && !/^\d+$/.test(org_id)) return bad("That is not a LinkedIn Page id.");
-    const org_name = typeof body["org_name"] === "string" ? (body["org_name"] as string).slice(0, 120) : "";
-    const org_logo = typeof body["org_logo"] === "string" ? (body["org_logo"] as string).slice(0, 1000) : "";
-    const next: Record<string, unknown> = { ...md };
-    if (org_id) {
-      next.liOrgId = org_id;
-      next.liOrgName = org_name;
-      if (org_logo) next.liOrgLogo = org_logo;
-      else delete next.liOrgLogo;
-    } else {
-      delete next.liOrgId;
-      delete next.liOrgName;
-      delete next.liOrgLogo;
-    }
-    const { error: upErr } = await admin
-      .from("connected_channels")
-      .update({ metadata: next as never })
-      .eq("id", row.id);
-    if (upErr) return bad("Could not save the Page.", 500);
-    return Response.json({ ok: true, org_id, org_name, channel_id: row.id }, { headers: CORS });
-  }
-
-  // action === 'list'
+/** The member's admin Pages, read live with the channel's own login. */
+async function loadPages(admin: any, channelId: string): Promise<Page[] | Response> {
   const { data: tok } = await admin
     .from("channel_tokens")
     .select("access_token_secret_id, expires_at")
-    .eq("channel_id", row.id)
+    .eq("channel_id", channelId)
     .maybeSingle();
   const tk = tok as { access_token_secret_id?: string; expires_at?: string | null } | null;
   if (!tk?.access_token_secret_id) return bad("LinkedIn is not fully connected, reconnect it.", 409);
@@ -259,8 +184,113 @@ async function handle(req: Request): Promise<Response> {
     }
     return bad(`LinkedIn refused the Page list (${res.error ?? "unknown error"}).`, 502);
   }
-  const pages = await orgPages(token, res.ids);
+  const pages = res.ids.length ? await orgPages(token, res.ids) : [];
   pages.sort((a, b) => a.name.localeCompare(b.name));
+  return pages;
+}
+
+async function handle(req: Request): Promise<Response> {
+  const supaUrl = Deno.env.get("SUPABASE_URL") ?? Deno.env.get("SB_URL") ?? "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SB_PUBLISHABLE_KEY") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SB_SECRET_KEY") ?? "";
+  if (!supaUrl || !anonKey || !serviceKey) return bad("Function misconfigured, missing Supabase env.", 500);
+
+  // Caller identity from their own JWT (never trust a body user_id).
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader.toLowerCase().startsWith("bearer ")) return bad("Sign in first.", 401);
+  const internal = Boolean(serviceKey) && authHeader === `Bearer ${serviceKey}`;
+  let userId = "";
+  if (!internal) {
+    const userClient = createClient(supaUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
+    const { data: ud, error: uErr } = await userClient.auth.getUser();
+    if (uErr || !ud?.user) return bad("Sign in first.", 401);
+    userId = ud.user.id;
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return bad("Body must be JSON.");
+  }
+  const workspace_id = body["workspace_id"];
+  const action = body["action"];
+  if (typeof workspace_id !== "string" || !workspace_id) return bad("workspace_id required.");
+  if (action !== "list" && action !== "set") return bad("Unknown action.");
+
+  const admin = createClient(supaUrl, serviceKey);
+
+  // Role gate: owners and admins only (the service client bypasses RLS, so
+  // this check is the whole authorization).
+  if (!internal) {
+    const { data: mem } = await admin
+      .from("workspace_members")
+      .select("id, role")
+      .eq("workspace_id", workspace_id)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .maybeSingle();
+    const role = (mem as { role?: string } | null)?.role;
+    if (!mem || (role !== "owner" && role !== "admin")) {
+      return bad("Only owners and admins can choose the LinkedIn Page.", 403);
+    }
+  }
+
+  const channel_id = body["channel_id"];
+  // Without an id the newest account is used, which could be another customer's.
+  if (internal && (typeof channel_id !== "string" || !channel_id)) return bad("channel_id required.");
+  let q = admin
+    .from("connected_channels")
+    .select("id, external_id, workspace_id, metadata")
+    .eq("workspace_id", workspace_id)
+    .eq("provider", "linkedin");
+  q = typeof channel_id === "string" && channel_id ? q.eq("id", channel_id) : q.eq("status", "connected");
+  const { data: ch, error: chErr } = await q.order("connected_at", { ascending: false }).limit(1).maybeSingle();
+  if (chErr) return bad("Could not read the channel.", 500);
+  if (!ch) return bad("Connect LinkedIn first.", 404);
+  const row = ch as unknown as ChRow;
+  const md = (row.metadata ?? {}) as Record<string, unknown>;
+  const curId = typeof md.liOrgId === "string" ? md.liOrgId : "";
+  const curName = typeof md.liOrgName === "string" ? md.liOrgName : "";
+
+  if (action === "set") {
+    const org_id = typeof body["org_id"] === "string" ? (body["org_id"] as string).trim() : "";
+    if (org_id && !/^\d+$/.test(org_id)) return bad("That is not a LinkedIn Page id.");
+    let org_name = typeof body["org_name"] === "string" ? (body["org_name"] as string).slice(0, 120) : "";
+    let latest = md;
+    if (internal && org_id) {
+      const pages = await loadPages(admin, row.id);
+      if (pages instanceof Response) return pages;
+      const page = pages.find((p) => p.id === org_id);
+      if (!page) return bad("This LinkedIn account does not manage that Page.", 422);
+      org_name = page.name.slice(0, 120);
+      // The worker may have saved something while LinkedIn answered.
+      const { data: again } = await admin.from("connected_channels").select("metadata").eq("id", row.id).maybeSingle();
+      latest = (again as { metadata?: Record<string, unknown> | null } | null)?.metadata ?? md;
+    }
+    const org_logo = typeof body["org_logo"] === "string" ? (body["org_logo"] as string).slice(0, 1000) : "";
+    const next: Record<string, unknown> = { ...latest };
+    if (org_id) {
+      next.liOrgId = org_id;
+      next.liOrgName = org_name;
+      if (org_logo) next.liOrgLogo = org_logo;
+      else delete next.liOrgLogo;
+    } else {
+      delete next.liOrgId;
+      delete next.liOrgName;
+      delete next.liOrgLogo;
+    }
+    const { error: upErr } = await admin
+      .from("connected_channels")
+      .update({ metadata: next as never })
+      .eq("id", row.id);
+    if (upErr) return bad("Could not save the Page.", 500);
+    return Response.json({ ok: true, org_id, org_name, channel_id: row.id }, { headers: CORS });
+  }
+
+  // action === 'list'
+  const pages = await loadPages(admin, row.id);
+  if (pages instanceof Response) return pages;
   // A Page picked while names were failing was saved as "Page <id>": fix it.
   let orgName = curName;
   const cur = pages.find((p) => p.id === curId);

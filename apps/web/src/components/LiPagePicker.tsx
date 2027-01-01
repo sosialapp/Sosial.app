@@ -67,7 +67,7 @@ export default function LiPagePicker({
     setBusy(true);
     setErr(null);
     try {
-      const page = pages?.find((p) => p.id === selected);
+      const page = choices.find((p) => p.id === selected);
       await invokeStock('li-pages', {
         workspace_id: workspaceId,
         action: 'set',
@@ -84,6 +84,13 @@ export default function LiPagePicker({
       setBusy(false);
     }
   };
+
+  // The saved Page stays on the list even when LinkedIn doesn't return it;
+  // without it the box showed the person's name instead.
+  const choices =
+    pages && currentOrgId && !pages.some((p) => p.id === currentOrgId)
+      ? [{ id: currentOrgId, name: currentOrgName || saved || 'LinkedIn Page', logo: '' }, ...pages]
+      : (pages ?? []);
 
   const who = (personName || 'yourself').replace(/^@/, '');
 
@@ -104,7 +111,7 @@ export default function LiPagePicker({
             className="field min-w-0 flex-1 !py-1.5 !text-xs"
           >
             <option value="">{who} (personal profile)</option>
-            {pages.map((p) => (
+            {choices.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
@@ -120,7 +127,7 @@ export default function LiPagePicker({
           </button>
         </div>
       )}
-      {!err && pages !== null && pages.length === 0 ? (
+      {!err && pages !== null && choices.length === 0 ? (
         <p className="text-[11px] text-muted">No Company Pages found where you are an admin, so posts go to your profile.</p>
       ) : null}
       {!err ? (

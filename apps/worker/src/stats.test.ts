@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { facebookStats, isFacebookVideoId, isUnreadablePost, PostUnreadable } from './stats';
+import { facebookStats, isFacebookVideoId, isUnreadablePost, linkedinCounts, PostUnreadable } from './stats'; // gitleaks:allow (plain names)
 
 describe('isFacebookVideoId', () => {
   it('treats a bare numeric id as a video and page_post ids as posts', () => {
@@ -7,6 +7,16 @@ describe('isFacebookVideoId', () => {
     expect(isFacebookVideoId(' 1234567890 ')).toBe(true);
     expect(isFacebookVideoId('112233445566_998877665544')).toBe(false);
     expect(isFacebookVideoId('')).toBe(false);
+  });
+});
+
+describe('linkedinCounts', () => {
+  it('reads the fields LinkedIn sends, replies included, without our own like', () => {
+    expect(linkedinCounts({
+      likesSummary: { totalLikes: 5, likedByCurrentUser: true },
+      commentsSummary: { totalFirstLevelComments: 2, aggregatedTotalComments: 3 },
+    })).toEqual({ likes: 4, comments: 3 });
+    expect(linkedinCounts({})).toEqual({ likes: 0, comments: 0 });
   });
 });
 
