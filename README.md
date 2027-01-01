@@ -337,7 +337,7 @@ Any model from OpenAI, Anthropic, Gemini or OpenRouter, using your own key, or a
 
 ### What do I need to self-host Sosial?
 
-A Linux server with Docker (2 GB RAM is enough with Supabase Cloud, 4 GB or more if you also self-host Supabase), a domain with HTTPS, and a Supabase project. Networks that use OAuth, such as Meta, TikTok, YouTube and LinkedIn, need a free developer app on their side. The steps are in [SELF_HOSTING.md](SELF_HOSTING.md).
+A Linux server with Docker (4 GB RAM, or more if you also self-host Supabase), a domain with HTTPS, and a Supabase project. Networks that use OAuth, such as Meta, TikTok, YouTube and LinkedIn, need a free developer app on their side. The steps are in [SELF_HOSTING.md](SELF_HOSTING.md).
 
 ### Does Sosial post TikTok photo carousels?
 

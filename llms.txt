@@ -11,7 +11,7 @@ Key facts:
 - MCP endpoint: `https://your-domain.com/api/mcp` (Streamable HTTP). OAuth for Claude and ChatGPT connectors, scoped workspace API keys for other clients. 20+ tools for posts, scheduling, channels, media, comments, content bank, Studio designs and teams.
 - REST API: `/api/v1` for posts, scheduling, channels and the content bank.
 - Stack: Next.js, React, TypeScript, Tailwind, Supabase (Postgres, auth, storage, Deno edge functions), a Node.js worker and a Playwright renderer, deployed with Docker Compose.
-- Self-hosting: a Linux server with Docker (2 GB RAM with Supabase Cloud, 4 GB or more with self-hosted Supabase), a domain with HTTPS and a Supabase project.
+- Self-hosting: a Linux server with Docker (4 GB RAM, or more with self-hosted Supabase), a domain with HTTPS and a Supabase project.
 
 ## Docs
 

@@ -161,6 +161,7 @@ https://social.example.com/auth.html
 | Network | Where | `.env` values |
 |---|---|---|
 | Facebook Pages, Instagram (via Facebook) | developers.facebook.com | `META_APP_ID`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN` |
+| WhatsApp Business (chats, templates, campaigns; optional) | developers.facebook.com | `WHATSAPP_CONFIG_ID` and the Meta values above, see "WhatsApp" below |
 | Instagram (Instagram Login) | developers.facebook.com | `IG_APP_ID`, `IG_APP_SECRET` |
 | Threads | developers.facebook.com | `THREADS_APP_ID`, `THREADS_APP_SECRET` |
 | TikTok | developers.tiktok.com | `TT_CLIENT_KEY`, `TT_CLIENT_SECRET` (photo posts also need `TT_PHOTO_HOST`) |
@@ -169,7 +170,7 @@ https://social.example.com/auth.html
 | YouTube, Google Business Profile | console.cloud.google.com | `YT_CLIENT_ID`, `YT_CLIENT_SECRET` |
 | LinkedIn | linkedin.com/developers | `LI_CLIENT_ID`, `LI_CLIENT_SECRET` |
 | Pinterest | developers.pinterest.com | `PIN_CLIENT_ID`, `PIN_CLIENT_SECRET` |
-| X | developer.x.com | `X_CLIENT_ID` |
+| X | developer.x.com | `X_CLIENT_ID` (and `X_CLIENT_SECRET` if your app is a confidential client) |
 
 Bluesky, Mastodon, Telegram, Discord, WordPress, Ghost, Dev.to, Hashnode and VK connect with a token or app password inside Sosial and need nothing here.
 
@@ -180,6 +181,30 @@ With `X_CLIENT_ID` set, Sosial posts to X and reads the numbers on your own post
 - X bills your developer account for every post and DM its API returns, so a busy account costs more. To keep X to publishing and analytics only, set `X_INBOX=0`.
 - DMs need an X API plan that includes messaging. Without it X answers DM reads with 403, Sosial pauses that channel's DM reads and comments keep working.
 - After changing `X_INBOX`, run `./setup.sh` (it updates the database setting) and `docker compose up -d --build` (the web app reads it at build time). Reconnect each X channel once after turning it on, so X grants the `dm.read` and `dm.write` scopes.
+
+### LinkedIn
+
+Your LinkedIn app needs the **Community Management API** product. Sosial asks for `r_basicprofile`, `w_member_social`, `r_organization_social`, `w_organization_social`, `r_organization_social_feed`, `w_organization_social_feed` and `rw_organization_admin`. The two `_feed` permissions read and answer comments on Company Page posts.
+
+### YouTube
+
+Google gives each project a daily allowance (10,000 units by default), shared by every channel on your server. Sosial's background reads stop at 70% of it, so connecting and posting keep working. If Google raises yours, set `YT_DAILY_QUOTA`.
+
+### WhatsApp
+
+WhatsApp Business chats, auto replies, templates and campaigns live in the **CRM** menu. They are hidden until you set them up:
+
+1. Add the WhatsApp product to your Meta app and ask Meta for the `whatsapp_business_management` and `whatsapp_business_messaging` permissions.
+2. Create a Facebook Login for Business configuration for WhatsApp Embedded Signup, and put its id in `WHATSAPP_CONFIG_ID`. Add your domain to the app's allowed domains.
+3. Set the WhatsApp webhook to `https://<your Supabase URL>/functions/v1/whatsapp-webhook` with your `META_WEBHOOK_VERIFY_TOKEN` (or a separate `WHATSAPP_VERIFY_TOKEN`). Subscribe to `messages`, `account_update`, `user_preferences`, `message_template_status_update`, `message_template_quality_update`, `template_category_update`, `smb_message_echoes`, `smb_app_state_sync` and `history`.
+4. While Meta reviews your app, put your own email in `WHATSAPP_TESTERS`. To open it to every workspace, set `WHATSAPP_OPEN=1`.
+5. Run `./setup.sh` and `docker compose up -d --build`.
+
+Meta bills each business for its own WhatsApp messages. If WhatsApp is in a separate Meta app, also set `WHATSAPP_APP_ID` and `WHATSAPP_APP_SECRET`.
+
+### WooCommerce
+
+CRM > Apps connects a WooCommerce shop: orders become customers and leads. There is nothing to set, but the shop must be able to reach your `SITE_URL` over HTTPS.
 
 For Meta's comment and DM webhooks, set the callback to `https://<your Supabase URL>/functions/v1/meta-webhook` with the same `META_WEBHOOK_VERIFY_TOKEN`. Meta also asks for:
 

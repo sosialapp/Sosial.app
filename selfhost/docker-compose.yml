@@ -71,6 +71,10 @@ services:
       TIKTOK_SHOP_SERVICE_ID: ${TIKTOK_SHOP_SERVICE_ID:-}
       TIKTOK_SHOP_OPEN: ${TIKTOK_SHOP_OPEN:-1}
       TIKTOK_SHOP_TESTERS: ${TIKTOK_SHOP_TESTERS:-}
+      # WhatsApp Business in the CRM (optional, SELF_HOSTING.md "WhatsApp").
+      # Hidden until WHATSAPP_OPEN=1 or the person's email is in WHATSAPP_TESTERS.
+      WHATSAPP_OPEN: ${WHATSAPP_OPEN:-0}
+      WHATSAPP_TESTERS: ${WHATSAPP_TESTERS:-}
       # Shared with the renderer; only it may open /render/design.
       SOSIAL_RENDER_KEY: ${SOSIAL_RENDER_KEY:-}
       # Workspaces can plug in their own OpenAI / Anthropic / Gemini /
@@ -120,6 +124,14 @@ services:
       # Platform apps the worker refreshes tokens for (leave unused ones empty).
       YT_CLIENT_ID: ${YT_CLIENT_ID:-}
       YT_CLIENT_SECRET: ${YT_CLIENT_SECRET:-}
+      # YouTube API units a day; background reads use at most 70% of it.
+      YT_DAILY_QUOTA: ${YT_DAILY_QUOTA:-10000}
+      X_CLIENT_ID: ${X_CLIENT_ID:-}
+      X_CLIENT_SECRET: ${X_CLIENT_SECRET:-}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      WHATSAPP_APP_ID: ${WHATSAPP_APP_ID:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
       TT_CLIENT_KEY: ${TT_CLIENT_KEY:-}
       TT_CLIENT_SECRET: ${TT_CLIENT_SECRET:-}
       TT_PHOTO_HOST: ${TT_PHOTO_HOST:-}
