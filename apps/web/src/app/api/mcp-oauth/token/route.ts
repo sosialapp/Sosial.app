@@ -1,7 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { generateApiKey } from '@/lib/apiKeys';
 import { ACCESS_TTL_SEC, pkceMatches, randomToken, sha256Hex } from '@/lib/mcpOauth';
-import { parseTeamAccess } from '@/lib/teamAccess';
+import { isActiveWorkspaceUser, parseTeamAccess } from '@/lib/teamAccess';
 import { parsePostingMode } from '@/lib/postingMode';
 
 export const dynamic = 'force-dynamic';
@@ -87,6 +87,9 @@ export async function POST(req: Request) {
     }
     if (f.get('redirect_uri') !== row.redirect_uri) return err('invalid_grant', 400, 'redirect_uri mismatch.');
     if (!pkceMatches(verifier, row.code_challenge)) return err('invalid_grant', 400, 'PKCE verification failed.');
+    if (!(await isActiveWorkspaceUser(admin, row.workspace_id, row.user_id).catch(() => false))) {
+      return err('invalid_grant', 400, 'This authorization is no longer active.');
+    }
     const out = await issue({ clientId, userId: row.user_id, workspaceId: row.workspace_id, scopes: row.scopes, teamAccess: row.team_access, teamIds: row.team_ids, postingMode: row.posting_mode });
     return out ?? err('server_error', 500);
   }
@@ -100,6 +103,19 @@ export async function POST(req: Request) {
       .maybeSingle();
     const row = g as { client_id: string; user_id: string; workspace_id: string; key_id: string; scopes: string[]; team_access: string | null; team_ids: string[] | null; posting_mode?: string | null } | null;
     if (!row || row.client_id !== clientId) return err('invalid_grant', 400, 'Refresh token is invalid.');
+    const { data: keyRow, error: keyErr } = await admin
+      .from('workspace_api_keys')
+      .select('revoked_at')
+      .eq('id', row.key_id)
+      .maybeSingle();
+    if (keyErr) return err('server_error', 500);
+    const stillAllowed = !!keyRow
+      && !(keyRow as { revoked_at?: string | null }).revoked_at
+      && await isActiveWorkspaceUser(admin, row.workspace_id, row.user_id).catch(() => false);
+    if (!stillAllowed) {
+      await admin.from('workspace_api_keys').delete().eq('id', row.key_id);
+      return err('invalid_grant', 400, 'This authorization is no longer active.');
+    }
     // Rotation: deleting the old key cascades the old grant, so a refresh
     // token works once; the response carries the new pair.
     const { error: delErr } = await admin.from('workspace_api_keys').delete().eq('id', row.key_id);

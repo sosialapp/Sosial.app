@@ -195,5 +195,7 @@ export async function DELETE(req: Request) {
     .eq('id', id)
     .eq('workspace_id', ctx.workspace.id);
   if (error) return Response.json({ error: 'Could not revoke the key.' }, { status: 500 });
+  // A revoked OAuth access token must not leave its refresh grant alive.
+  await admin.from('oauth_grants').delete().eq('key_id', id);
   return Response.json({ revoked: true });
 }

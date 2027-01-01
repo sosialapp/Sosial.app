@@ -30,6 +30,33 @@ export function parseTeamAccess(access: unknown, ids: unknown): { access: TeamAc
   return { access: a, ids: [...new Set(list)].slice(0, 100) };
 }
 
+/**
+ * True when the user is an active member of the workspace, or is the workspace
+ * owner. A removed member's credentials fail this check on every request.
+ */
+export async function isActiveWorkspaceUser(
+  admin: SupabaseClient,
+  workspaceId: string,
+  userId: string,
+): Promise<boolean> {
+  const { data, error } = await admin
+    .from('workspace_members')
+    .select('role')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .maybeSingle();
+  if (error) throw new Error('Could not check workspace membership.');
+  if (data) return true;
+  const { data: ws, error: wsErr } = await admin
+    .from('workspaces')
+    .select('owner_id')
+    .eq('id', workspaceId)
+    .maybeSingle();
+  if (wsErr) throw new Error('Could not check workspace membership.');
+  return (ws as { owner_id?: string } | null)?.owner_id === userId;
+}
+
 /** Every team the user is an active member of, with names and roles. */
 export async function memberTeams(admin: SupabaseClient, userId: string): Promise<Omit<TeamRef, 'home'>[]> {
   const { data } = await admin

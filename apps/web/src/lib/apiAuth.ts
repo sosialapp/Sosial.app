@@ -1,6 +1,6 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { bearerKey, hashApiKey } from '@/lib/apiKeys';
-import { allowedTeams, parseTeamAccess, type TeamAccess } from '@/lib/teamAccess';
+import { allowedTeams, isActiveWorkspaceUser, parseTeamAccess, type TeamAccess } from '@/lib/teamAccess';
 import { parsePostingMode, type PostingMode } from '@/lib/postingMode';
 import {
   rateLimitBlockedResponse,
@@ -60,6 +60,19 @@ export async function verifyApiKey(req: Request): Promise<ApiKeyContext | null> 
   if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return null;
   // Sosial API only. PAYG keys are a separate product on /api/payg/v2.
   if (row.billing_mode === 'payg') return null;
+  // A key acts as the person who made it. Once that person is no longer an
+  // active member of the home workspace (including after removal or leaving),
+  // the key fails closed even without an X-Sosial-Team header. Legacy keys
+  // with no creator keep their original workspace behaviour.
+  if (row.created_by) {
+    let active = false;
+    try {
+      active = await isActiveWorkspaceUser(admin, row.workspace_id, row.created_by);
+    } catch {
+      return null;
+    }
+    if (!active) return null;
+  }
   // Awaited: serverless runtimes freeze after the response, so fire-and-
   // forget writes get dropped (and an untracked key is undebuggable).
   try {

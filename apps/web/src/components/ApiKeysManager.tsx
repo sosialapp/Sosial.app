@@ -219,6 +219,7 @@ export default function ApiKeysManager({ canManage }: { canManage: boolean }) {
 
   return (
     <SettingsSection
+      tour="api-keys"
       title="API keys"
       description="Let AI apps, Zapier, Make or your own code run Sosial for you. For each key, pick Auto (posts on its own), Approve first (you approve in Sosial) or Drafts only. Keep keys secret."
       aside={
