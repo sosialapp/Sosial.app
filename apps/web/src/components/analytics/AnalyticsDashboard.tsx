@@ -24,6 +24,7 @@ import { ChartModeToggle, ChartMulti, ChartTrend, HBarList, type ChartMode, type
 import { PaidAnalytics, PaidToolNote } from '@/components/FreePlanLimits';
 import AnalyticsSync from '@/components/analytics/AnalyticsSync';
 import ChannelBreakdownDialog from '@/components/analytics/ChannelBreakdownDialog';
+import YoutubeCard from '@/components/analytics/YoutubeCard';
 import CommentReportCard, { type CommentReportRow } from '@/components/analytics/CommentReportCard';
 import { channelAvatar } from '@/lib/channelAvatar';
 import {
@@ -34,11 +35,13 @@ import {
   fillBuckets,
   followerSeries,
   interactionsOf,
+  isYoutube,
   localDayOf,
   rangeBuckets,
   recentWeeks,
   startOfLocalDay,
   weekdayCounts as countWeekdays,
+  youtubeNumbers,
   type EngagementTotals,
 } from '@/lib/analyticsMath';
 import { primaryTarget } from '@/lib/postTargets';
@@ -348,9 +351,14 @@ export default function AnalyticsDashboard({
   );
   const chanOk = (channelId: string): boolean =>
     chanSel.length === 0 ? connectedIds.has(channelId) : chanSel.includes(channelId);
+  // YouTube stays out of every total (lib/analyticsMath) and gets its own card.
+  const sumOk = (channelId: string): boolean => chanOk(channelId) && !isYoutube(channelById.get(channelId)?.provider ?? '');
   /** TikTok Shop numbers show only while nothing but TikTok accounts is picked. */
   const pickedChannels = connectedChannels.filter((c) => chanSel.includes(c.id));
   const shopChannels = pickedChannels.every((c) => isTikTokProvider(c.provider)) ? pickedChannels : [];
+  const scopeChannels = pickedChannels.length ? pickedChannels : connectedChannels;
+  const ytChannels = scopeChannels.filter((c) => isYoutube(c.provider));
+  const onlyYoutube = ytChannels.length > 0 && ytChannels.length === scopeChannels.length;
   // Comment report: same range as the cards above, own replies excluded so
   // the rate reflects incoming comments only. With no channel picked we keep
   // history from disconnected accounts too; comments are a record, not a
@@ -364,15 +372,16 @@ export default function AnalyticsDashboard({
   const withSosial = source !== 'native';
   const withNative = source !== 'sosial';
   const statsScoped = useMemo(
-    () => (withSosial ? postStats.filter((r) => chanOk(r.channel_id)) : []),
+    () => (withSosial ? postStats.filter((r) => sumOk(r.channel_id)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [postStats, chanSel, withSosial, connectedIds],
   );
-  const nativeScoped = useMemo(
+  const nativeAll = useMemo(
     () => (withNative ? nativePosts.filter((r) => chanOk(r.channel_id)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [nativePosts, chanSel, withNative, connectedIds],
   );
+  const nativeScoped = useMemo(() => nativeAll.filter((r) => !isYoutube(r.provider)), [nativeAll]);
   const nativeInRange = nativeScoped.filter((r) => inRange(r.posted_at));
   const sentInScope = withSosial ? sent : [];
   // Audience interactions only; see lib/analyticsMath for the definition.
@@ -384,11 +393,11 @@ export default function AnalyticsDashboard({
   const views = totals.views ?? 0;
   const hasViews = totals.views !== null;
   const chanStatsScoped = useMemo(
-    () => channelStats.filter((r) => chanOk(r.channel_id)),
+    () => channelStats.filter((r) => sumOk(r.channel_id)),
     [channelStats, chanSel],
   );
   const followerHistoryScoped = useMemo(
-    () => followerHistory.filter((r) => chanOk(r.channel_id)),
+    () => followerHistory.filter((r) => sumOk(r.channel_id)),
     [followerHistory, chanSel],
   );
   const followers = chanStatsScoped.reduce((a, r) => a + (r.followers ?? 0), 0);
@@ -396,7 +405,7 @@ export default function AnalyticsDashboard({
   // How much of the account the follower total actually covers, so a partial
   // sum never reads as the whole audience.
   const followersReporting = chanStatsScoped.filter((r) => r.followers !== null).length;
-  const followersScope = chanSel.length > 0 ? chanSel.length : connectedIds.size;
+  const followersScope = scopeChannels.length - ytChannels.length;
   const interactions = interactionsOf(totals);
   const engPct = hasFollowers ? engagementRate(interactions, followers) : null;
   const eng = engPct === null ? null : `${engPct.toFixed(1)}%`;
@@ -489,7 +498,7 @@ export default function AnalyticsDashboard({
     | { kind: 'native'; at: string; row: NativePostRow }
   )[] = [
     ...sentInScope.filter((p) => p.sent_at).map((p) => ({ kind: 'sosial' as const, at: p.sent_at!, post: p })),
-    ...nativeScoped
+    ...nativeAll
       // Nothing to show (a Threads repost has no text or picture of its own).
       .filter((r) => r.posted_at && (r.body?.trim() || r.thumbnail))
       .map((r) => ({ kind: 'native' as const, at: r.posted_at!, row: r })),
@@ -540,11 +549,41 @@ export default function AnalyticsDashboard({
     }
     return map;
   }, [statsScoped]);
+  /** The numbers on one post's card. A post only on YouTube shows YouTube's. */
+  const cardStats = (p: PostWithTargets): EngagementTotals | null => {
+    const mixed = statsByPost.get(p.id);
+    if (mixed) return mixed;
+    const own = withSosial ? postStats.filter((r) => r.post_id === p.id && chanOk(r.channel_id)) : [];
+    return own.length === 1 && (p.post_targets ?? []).length === 1 ? addStats(emptyTotals(), own[0]) : null;
+  };
+  const youtube = youtubeNumbers(
+    ytChannels.map((c) => c.id),
+    [
+      ...(withSosial ? postStats : []).filter((r) => isYoutube(r.provider)).flatMap((r) => {
+        const p = posts.find((x) => x.id === r.post_id);
+        const target = p?.post_targets?.find((x) => x.channel_id === r.channel_id);
+        const at = Date.parse(target?.sent_at ?? p?.sent_at ?? '');
+        if (!p || !Number.isFinite(at)) return [];
+        const title = String(target?.options?.ytTitle ?? '').trim() || p.title || p.body?.slice(0, 100) || t('untitled');
+        return [{ channel_id: r.channel_id, id: p.id, title, href: target?.remote_url ?? null, at, likes: r.likes, comments: r.comments, views: r.views }];
+      }),
+      ...nativeAll.filter((r) => isYoutube(r.provider) && r.posted_at).map((r) => ({
+        channel_id: r.channel_id, id: r.id, title: r.body || t('untitled'), href: r.url, at: Date.parse(r.posted_at!), likes: r.likes, comments: r.comments, views: r.views,
+      })),
+    ],
+    [
+      ...followerHistory.map((r) => ({ channel_id: r.channel_id, at: localDayOf(r.captured_on), followers: r.followers })),
+      ...channelStats.map((r) => ({ channel_id: r.channel_id, at: Date.parse(r.fetched_at), followers: r.followers })),
+    ],
+    range.from,
+    range.to,
+  ).map((n) => ({ ...n, label: chanLabel(n.channelId), avatar: avatarOf(n.channelId) }));
+
   /** One avatar per account a post went out on (first occurrence wins). */
-  const accountsOf = (p: PostWithTargets): { provider: string; avatar?: string }[] => {
+  const accountsOf = (p: PostWithTargets, targets = p.post_targets ?? []): { provider: string; avatar?: string }[] => {
     const seen = new Set<string>();
     const out: { provider: string; avatar?: string }[] = [];
-    for (const tg of p.post_targets ?? []) {
+    for (const tg of targets) {
       if (seen.has(tg.channel_id)) continue;
       seen.add(tg.channel_id);
       out.push({ provider: tg.provider, avatar: avatarOf(tg.channel_id) });
@@ -569,15 +608,18 @@ export default function AnalyticsDashboard({
       });
     }
     for (const p of sentInScope) {
+      // Ranked by interactions, so YouTube is not in it (it has its own list).
+      const ranked = (p.post_targets ?? []).filter((x) => !isYoutube(x.provider));
+      if (!ranked.length) continue;
       const agg = statsByPost.get(p.id) ?? emptyTotals();
-      const providers = [...new Set((p.post_targets ?? []).map((t) => t.provider))];
+      const providers = [...new Set(ranked.map((t) => t.provider))];
       rows.push({
         ...agg,
         id: p.id,
         title: p.title || p.body?.slice(0, 60) || (requiresTitle(providers) ? t('untitled') : ''),
         sentAt: p.sent_at,
         providers,
-        accounts: accountsOf(p),
+        accounts: accountsOf(p, ranked),
         interactions: interactionsOf(agg),
       });
     }
@@ -597,7 +639,7 @@ export default function AnalyticsDashboard({
     totalsBy.set(r.channel_id, addStats(totalsBy.get(r.channel_id) ?? emptyTotals(), r));
   }
   const perfRows = channels
-    .filter((c) => c.status === 'connected' || c.status === 'expired')
+    .filter((c) => (c.status === 'connected' || c.status === 'expired') && !isYoutube(c.provider))
     .filter((c) => chanSel.length === 0 || chanSel.includes(c.id))
     .map((c) => {
       const tot = totalsBy.get(c.id);
@@ -703,6 +745,9 @@ export default function AnalyticsDashboard({
 
   // ---- exports ----
   const stamp = new Date().toISOString().slice(0, 10);
+  // YouTube goes out as its own table, never next to a rate or a total.
+  const ytHead = ['YouTube channel', 'Subscribers', 'Videos', 'Views', 'Likes', 'Comments'];
+  const ytRows = youtube.map((y) => [y.label, y.subscribers, y.videos, y.views, y.likes, y.comments]);
   const exportCsv = (): void => {
     const lines = [
       `Sosial analytics,${range.label},exported ${stamp}`,
@@ -738,6 +783,7 @@ export default function AnalyticsDashboard({
           p.interactions,
         ].join(','),
       ),
+      ...(ytRows.length ? ['', ytHead.join(','), ...ytRows.map((r) => r.map(csvCell).join(','))] : []),
     ];
     download(`sosial-analytics-${stamp}.csv`, 'text/csv', lines.join('\n'));
   };
@@ -767,6 +813,9 @@ export default function AnalyticsDashboard({
           `| ${p.title.replace(/\|/g, '\\|').slice(0, 80)} | ${p.sentAt ? new Date(p.sentAt).toISOString().slice(0, 10) : '-'} | ${p.providers.map((pv) => providerMeta(pv).label).join(' + ')} | ${p.likes} | ${p.comments} | ${p.shares} | ${p.saves} | ${p.clicks} | ${p.views ?? '-'} | ${p.interactions} |`,
       ),
       '',
+      ...(ytRows.length
+        ? ['## YouTube', '', `| ${ytHead.join(' | ')} |`, '| --- | ---: | ---: | ---: | ---: | ---: |', ...ytRows.map((r) => `| ${r.map((v) => String(v ?? '-').replace(/\|/g, '\\|')).join(' | ')} |`), '']
+        : []),
     ];
     download(`sosial-analytics-${stamp}.md`, 'text/markdown', md.join('\n'));
   };
@@ -786,6 +835,8 @@ ${perfRows.map((r) => row([r.label, r.followers === null ? '-' : String(r.follow
 <table style="border-collapse:collapse;width:100%;"><thead><tr>${['Post', 'Sent', 'Channels', 'Likes', 'Comments', 'Shares', 'Saves', 'Clicks', 'Views', 'Interactions'].map((h, i) => `<th style="text-align:${i < 3 ? 'left' : 'right'};padding:7px 10px;border-bottom:2px solid #1C1A14;font-size:12px;">${h}</th>`).join('')}</tr></thead><tbody>
 ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt).toISOString().slice(0, 10) : '-', p.providers.map((pv) => providerMeta(pv).label).join(' + ')].map((c) => `<td style="padding:7px 10px;border-bottom:1px solid #eee;font-size:12px;">${c}</td>`).join('')}${[p.likes, p.comments, p.shares, p.saves, p.clicks, p.views ?? '-', p.interactions].map((c) => `<td style="padding:7px 10px;border-bottom:1px solid #eee;font-size:12px;text-align:right;">${c}</td>`).join('')}</tr>`).join('')}
 </tbody></table>
+${ytRows.length ? `<h2 style="font-size:16px;margin-top:28px;">YouTube</h2>
+<table style="border-collapse:collapse;width:100%;"><tbody>${[ytHead, ...ytRows].map((r) => row(r.map((v) => String(v ?? '-')))).join('')}</tbody></table>` : ''}
 <p style="color:#666;font-size:11px;margin-top:24px;">Interactions = likes and reactions + comments received + shares (reposts and quotes) + saves, from your audience only (your own replies and likes are excluded). Clicks are counted and shown separately, not in interactions. Engagement = interactions ÷ followers. Follower and engagement figures are the latest snapshots.</p>
 </body></html>`;
     const w = window.open('', '_blank', 'width=900,height=700');
@@ -974,8 +1025,9 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
 
       {/* Hero: the four numbers as tabs over one chart, like a real analytics
           home. Picking a number redraws the chart below it. */}
+      {onlyYoutube ? null : (
       <Card className="mt-4 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4" role="group" aria-label={t('anPerfChart')}>
+        <div className="grid grid-cols-2 lg:grid-cols-4" role="group" aria-label={t('anPerfChart')} data-tour="analytics-metrics">
           {stats.map((s, i) => {
             const on = perfMetrics.includes(s.metric);
             const dot = PERF_COLORS[s.metric];
@@ -1059,6 +1111,9 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
           )}
         </div>
       </Card>
+      )}
+
+      <YoutubeCard channels={youtube} rangeLabel={range.label} alone={onlyYoutube} basic={locked} />
 
       <ShopSalesCard
         channels={shopChannels}
@@ -1075,6 +1130,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
         rangeLabel={range.label}
       />
 
+      {onlyYoutube ? null : (
       <PaidAnalytics locked={locked}>
       <div className={`${locked ? '' : 'mt-4 '}grid grid-cols-1 gap-4 lg:grid-cols-3`}>
         {/* Top posts: ranked rows with each post's numbers, not a wide table. */}
@@ -1199,6 +1255,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
         </Card>
       </div>
       </PaidAnalytics>
+      )}
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Pipeline as one stacked bar with a legend: where everything stands. */}
@@ -1338,7 +1395,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
                 }
                 const p = it.post;
                 const providers = [...new Set((p.post_targets ?? []).map((tg) => tg.provider))];
-                const agg = statsByPost.get(p.id);
+                const agg = cardStats(p);
                 const text = p.title || p.body || (requiresTitle(providers) ? t('untitled') : '');
                 const list = previewMedia[p.id] ?? [];
                 const first = list[0];
@@ -1354,7 +1411,7 @@ ${topPosts.map((p) => `<tr>${[p.title.slice(0, 90), p.sentAt ? new Date(p.sentAt
                   <li key={p.id}>
                     <button
                       type="button"
-                      onClick={() => openPreview(p, agg ?? null)}
+                      onClick={() => openPreview(p, agg)}
                       className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-line-soft bg-surface text-left transition hover:border-line"
                     >
                       {src ? (

@@ -164,7 +164,7 @@ describe('youtube adapter', () => {
         mediaKind: 'video',
       },
     ]);
-    expect(calls.some((c) => c.url.includes('/channels?part=contentDetails&id=UC_me'))).toBe(true);
+    expect(calls.some((c) => c.url.includes('/channels?part=contentDetails&mine=true'))).toBe(true);
     expect(calls.some((c) => c.url.includes('part=statistics'))).toBe(true);
   });
 

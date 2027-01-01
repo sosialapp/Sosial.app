@@ -15,9 +15,9 @@ const POSTS = [
   { id: 'b', post_targets: [{ channel_id: 'ch2' }] },
 ];
 
-function db(limit: string[] | null) {
+function db(limit: string[] | null, channels = CHANNELS) {
   const rows: Record<string, Record<string, unknown>[]> = {
-    connected_channels: CHANNELS,
+    connected_channels: channels,
     posts: POSTS,
     channel_stats: [{ channel_id: 'ch1', followers: 10 }, { channel_id: 'ch2', followers: 777 }],
   };
@@ -38,9 +38,9 @@ function db(limit: string[] | null) {
   return { from, rpc } as never;
 }
 
-async function analytics(limit: string[] | null, args: Record<string, unknown> = {}) {
+async function analytics(limit: string[] | null, args: Record<string, unknown> = {}, channels = CHANNELS) {
   const { createMcpTools } = await import('./mcp/tools');
-  const admin = db(limit);
+  const admin = db(limit, channels);
   const tools = createMcpTools({
     sb: admin, admin, workspaceId: 'w', userId: 'u', keyId: 'k', role: 'member', postingMode: 'auto', origin: 'https://example.test',
   } as never) as unknown as Record<string, { run: (a: unknown) => Promise<unknown> }>;
@@ -55,6 +55,15 @@ describe('analytics for a limited teammate', () => {
     expect(mine).toContain('Mine');
     expect(mine).not.toMatch(/Theirs|777/);
     expect(await analytics(null)).toMatch(/777/);
+  });
+
+  it('get_analytics keeps YouTube on its own, without a rate or score', async () => {
+    const text = await analytics(null, {}, [CHANNELS[0], { ...CHANNELS[1], provider: 'youtube' }]);
+    const { result } = { result: JSON.parse(text) };
+    const body = result.data ?? result;
+    expect(body.channels.map((c: { provider: string }) => c.provider)).toEqual(['facebook']);
+    expect(body.youtube).toMatchObject([{ name: 'Theirs', subscribers: 777, videos: 0 }]);
+    expect(JSON.stringify(body.youtube)).not.toMatch(/interactions|engagement/);
   });
 
   it('get_analytics refuses another channel and someone with none', async () => {

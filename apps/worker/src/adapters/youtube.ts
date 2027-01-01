@@ -5,7 +5,7 @@
  *   Threads:  GET  /commentThreads (videoId, part=snippet,replies)
  *   Replies:  GET  /comments       (parentId)
  *   Reply:    POST /comments       (snippet.parentId + snippet.textOriginal)
- *   Uploads:  GET  /channels (contentDetails) → /playlistItems → /videos
+ *   Uploads:  GET  /playlistItems → /videos
  *   Docs:     https://developers.google.com/youtube/v3/docs
  *
  * Quota is the real ceiling: reads cost 1 unit of the project's 10,000/day,
@@ -26,6 +26,12 @@ const MAX_REPLY = 10000;
 const COMMENTS_PAGE = 100;
 /** How many threads per page may be walked for replies the page didn't embed. */
 const MAX_REPLY_EXPANSIONS = 10;
+
+/** Every channel UC… keeps its uploads in the playlist UU…, so asking YouTube
+ *  for it on each sweep only spent quota. Empty when the id looks different. */
+export function uploadsPlaylist(channelId: string | null | undefined): string {
+  return /^UC[\w-]{22}$/.test(channelId ?? '') ? `UU${String(channelId).slice(2)}` : '';
+}
 
 function ytError(label: string, data: any, status: number): Error {
   const e = data?.error ?? {};
@@ -165,25 +171,15 @@ export const youtube: InboxAdapter = {
     const n = Math.max(1, Math.min(limit, 50));
     const uploadsOf = (data: any): string =>
       String(data?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads ?? '');
-    let ch = await httpJson({
-      url: withParams(`${YT}/channels`, {
-        part: 'contentDetails',
-        ...(account.externalId ? { id: account.externalId } : { mine: 'true' }),
-      }),
-      provider: 'youtube',
-      headers: auth(account),
-    });
-    if (ch.status !== 200) throw ytError('YouTube channel', ch.data, ch.status);
-    let uploads = uploadsOf(ch.data);
-    // Brand channels can lag the id lookup; the authorized token's own
-    // channel is a reliable second try.
+    let uploads = uploadsPlaylist(account.externalId);
     if (!uploads) {
-      ch = await httpJson({
+      const ch = await httpJson({
         url: withParams(`${YT}/channels`, { part: 'contentDetails', mine: 'true' }),
         provider: 'youtube',
         headers: auth(account),
       });
-      if (ch.status === 200) uploads = uploadsOf(ch.data);
+      if (ch.status !== 200) throw ytError('YouTube channel', ch.data, ch.status);
+      uploads = uploadsOf(ch.data);
     }
     if (!uploads) return [];
 
@@ -196,6 +192,8 @@ export const youtube: InboxAdapter = {
       provider: 'youtube',
       headers: auth(account),
     });
+    // A channel without a single video has no uploads list yet.
+    if (pl.status === 404) return [];
     if (pl.status !== 200) throw ytError('YouTube uploads', pl.data, pl.status);
 
     const videos = (Array.isArray(pl.data?.items) ? pl.data.items : [])

@@ -4,8 +4,10 @@ import { useState } from 'react';
 import { Download } from '@/components/icons';
 import ChannelAvatar from '@/components/ChannelAvatar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { useMessages } from '@/lib/i18n/client';
+import { isYoutube } from '@/lib/analyticsMath';
+import { useMessages, useT } from '@/lib/i18n/client';
 import { fill } from '@/lib/i18n/locales';
+import { youtubeStatsMessages } from '@/lib/i18n/youtubeStats';
 import { providerMeta } from '@/lib/providers';
 import { createClient } from '@/lib/supabase/client';
 
@@ -85,10 +87,13 @@ export default function CommentReportCard({
   channelAvatar: (channelId: string) => string | undefined;
 }) {
   const t = useMessages();
+  const yt = useT(youtubeStatsMessages);
 
-  const replied = rows.filter((r) => r.status === 'replied').length;
-  const waiting = rows.filter((r) => r.status === 'new').length;
-  const moderated = rows.filter((r) => r.status === 'hidden' || r.status === 'deleted').length;
+  // YouTube comments are counted per channel below, never in the totals (lib/analyticsMath).
+  const summed = rows.filter((r) => !isYoutube(r.platform));
+  const replied = summed.filter((r) => r.status === 'replied').length;
+  const waiting = summed.filter((r) => r.status === 'new').length;
+  const moderated = summed.filter((r) => r.status === 'hidden' || r.status === 'deleted').length;
 
   const groups = new Map<string, ChannelGroup>();
   for (const r of rows) {
@@ -104,7 +109,7 @@ export default function CommentReportCard({
     if (r.status === 'new') g.waiting += 1;
     groups.set(r.channel_id, g);
   }
-  const groupRows = [...groups.values()].sort((a, b) => b.total - a.total);
+  const groupRows = [...groups.values()].sort((a, b) => Number(isYoutube(a.provider)) - Number(isYoutube(b.provider)) || b.total - a.total);
 
   const [exporting, setExporting] = useState(false);
   const exportCsv = async (): Promise<void> => {
@@ -135,11 +140,11 @@ export default function CommentReportCard({
   };
 
   const tiles = [
-    { key: 'crTotal', value: String(rows.length) },
+    { key: 'crTotal', value: String(summed.length) },
     { key: 'crReplied', value: String(replied) },
     { key: 'crWaiting', value: String(waiting) },
     { key: 'crModerated', value: String(moderated) },
-    { key: 'crRate', value: pct(replied, rows.length) },
+    { key: 'crRate', value: pct(replied, summed.length) },
   ];
 
   return (
@@ -163,6 +168,7 @@ export default function CommentReportCard({
         </div>
       </CardHeader>
       <CardContent>
+        {rows.length > 0 && summed.length === 0 ? null : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {tiles.map((tile) => (
             <div key={tile.key} className="rounded-2xl border border-line-soft bg-paper-dim/60 px-3.5 py-3">
@@ -171,6 +177,7 @@ export default function CommentReportCard({
             </div>
           ))}
         </div>
+        )}
 
         {rows.length === 0 ? (
           <p className="mt-4 rounded-2xl bg-paper-dim px-4 py-6 text-center text-sm text-muted">{t('crEmpty')}</p>
@@ -192,14 +199,14 @@ export default function CommentReportCard({
                 <span className="ml-auto flex gap-2 sm:gap-3">
                   <Num label={t('crTotal')} value={String(g.total)} />
                   <Num label={t('crWaiting')} value={String(g.waiting)} />
-                  <Num label={t('crRate')} value={pct(g.replied, g.total)} />
+                  <Num label={t('crRate')} value={isYoutube(g.provider) ? '-' : pct(g.replied, g.total)} />
                 </span>
               </li>
             ))}
           </ul>
         )}
 
-        <p className="mt-3 text-[11px] leading-relaxed text-faint">{t('crNote')}</p>
+        <p className="mt-3 text-[11px] leading-relaxed text-faint">{t('crNote')}{summed.length > 0 && summed.length < rows.length ? ` ${yt('commentsApart')}` : ''}</p>
       </CardContent>
     </Card>
   );

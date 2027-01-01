@@ -198,6 +198,70 @@ export function weekdayCounts(times: number[]): number[] {
   return out;
 }
 
+/* --------------------------------- YouTube --------------------------------- */
+
+/**
+ * YouTube's API rules (Developer Policies III.E): its numbers are never added
+ * to another network's or to another YouTube channel's, and never turned into
+ * a number of our own (interactions, engagement rate). So the totals above
+ * leave YouTube out, and every YouTube channel is shown on its own, exactly as
+ * YouTube counts it.
+ */
+export const isYoutube = (provider: string): boolean => provider === 'youtube';
+
+export interface YoutubeVideo {
+  channel_id: string;
+  id: string;
+  title: string;
+  href: string | null;
+  at: number;
+  likes: number;
+  comments: number;
+  views: number | null;
+}
+
+export interface YoutubeChannelNumbers {
+  channelId: string;
+  subscribers: number | null;
+  /** Subscribers gained (or lost) since the range began, null when unknown. */
+  gained: number | null;
+  /** Videos published in the range, and what YouTube counts on them. */
+  videos: number;
+  views: number | null;
+  likes: number;
+  comments: number;
+  /** Most viewed first. */
+  top: YoutubeVideo[];
+}
+
+export function youtubeNumbers(
+  channelIds: string[],
+  videos: YoutubeVideo[],
+  captures: { channel_id: string; at: number; followers: number | null }[],
+  from: number,
+  to: number,
+): YoutubeChannelNumbers[] {
+  return channelIds.map((channelId) => {
+    const mine = videos.filter((v) => v.channel_id === channelId && v.at >= from && v.at <= to);
+    const subs = captures
+      .filter((c) => c.channel_id === channelId && c.followers !== null && Number.isFinite(c.at))
+      .sort((a, b) => a.at - b.at);
+    const now = subs.length ? subs[subs.length - 1] : null;
+    const start = subs.filter((c) => c.at <= from).pop() ?? subs[0] ?? null;
+    const known = mine.filter((v) => v.views !== null);
+    return {
+      channelId,
+      subscribers: now?.followers ?? null,
+      gained: now && start && start !== now ? now.followers! - start.followers! : null,
+      videos: mine.length,
+      views: known.length ? known.reduce((n, v) => n + (v.views ?? 0), 0) : null,
+      likes: mine.reduce((n, v) => n + v.likes, 0),
+      comments: mine.reduce((n, v) => n + v.comments, 0),
+      top: [...mine].sort((a, b) => (b.views ?? 0) - (a.views ?? 0) || b.at - a.at),
+    };
+  });
+}
+
 /* ---------------------------------- axis ---------------------------------- */
 
 /**
