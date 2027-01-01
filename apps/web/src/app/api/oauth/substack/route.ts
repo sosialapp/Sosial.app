@@ -27,7 +27,7 @@ export async function POST(req: Request) {
       : null;
     const msg = out.error ?? parsed?.error ?? 'Could not connect Substack.';
     console.warn('substack connect failed:', msg);
-    return NextResponse.json({ error: msg }, { status: 502 });
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
   return NextResponse.json(out);
 }

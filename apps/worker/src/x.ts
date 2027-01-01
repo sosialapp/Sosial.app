@@ -9,6 +9,7 @@ import { storageSign, storageDownload, storageChunks, storageHeadSize } from './
 import { assertMediaAllowed } from './mediaLimits';
 import { info } from './logger';
 import { byoOAuthApp } from './oauthApp';
+import { env } from './env';
 
 const X_TOKEN_ENDPOINT = 'https://api.x.com/2/oauth2/token';
 const X_API = 'https://api.x.com/2';
@@ -173,19 +174,22 @@ export function xTokenHiccup(status: number, j: any): boolean {
 async function refreshWith(b: Bundle, s: TokenState): Promise<string> {
   if (!s.refresh_token_secret_id) throw new Error(EXPIRED_MSG);
   const byo = await byoOAuthApp(b.channel.oauth_app_id);
-  const clientId = byo?.id || String(b.channel.metadata?.xClientId ?? '');
+  // The shared app's credentials live in the worker env now; old channels
+  // still carry the previous client id in metadata as a fallback.
+  const clientId = byo?.id || env('X_CLIENT_ID') || String(b.channel.metadata?.xClientId ?? '');
+  const clientSecret = byo?.secret || (!byo ? env('X_CLIENT_SECRET') : '');
   if (!clientId) {
     throw new Error('X channel imported before client-id metadata, reconnect this account.');
   }
   const refresh = await readSecret(s.refresh_token_secret_id);
   if (!refresh) throw new Error(EXPIRED_MSG);
   const body = new URLSearchParams({
-    ...(byo?.secret ? {} : { client_id: clientId }),
+    ...(clientSecret ? {} : { client_id: clientId }),
     grant_type: 'refresh_token',
     refresh_token: refresh,
   });
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
-  if (byo?.secret) headers.Authorization = `Basic ${Buffer.from(`${clientId}:${byo.secret}`).toString('base64')}`;
+  if (clientSecret) headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
   // X's token endpoint now and then refuses a healthy app ("client id was
   // invalid") or answers 5xx; the same request passes seconds later, and the
   // refresh token is not spent by a refused try.
@@ -357,6 +361,14 @@ async function sendTweet(token: string, text: string, mediaIds: string[], replyT
   return String(j.data.id);
 }
 
+/** X took the first posts of a thread, then refused one. Never retried: a
+ *  second run would post the first ones again, and X bills every one of them. */
+export class XThreadStopped extends Error {
+  constructor(readonly sent: number, total: number, reason: string) {
+    super(`X posted the first ${sent} of ${total} posts in this thread, then stopped: ${reason} Delete them on X before you try again.`);
+  }
+}
+
 export async function publishXTarget(bundle: Bundle): Promise<{ tweetId: string; tweetUrl: string }> {
   const b = bundle as Bundle;
   const text = (b.target.caption ?? b.post.body ?? '').trim();
@@ -421,7 +433,12 @@ export async function publishXTarget(bundle: Bundle): Promise<{ tweetId: string;
       if (chain) {
         let parent = tweetId;
         for (let i = 1; i < chain.length; i++) {
-          parent = await sendTweet(token, chain[i], [], parent);
+          try {
+            parent = await sendTweet(token, chain[i], [], parent);
+          } catch (e: any) {
+            const why = String(e?.message ?? '') === '__EXPIRED__' ? 'X session expired, reconnect this account.' : String(e?.message ?? 'X post failed.');
+            throw new XThreadStopped(i, chain.length, why);
+          }
         }
       }
       return { tweetId, tweetUrl: `https://x.com/i/status/${tweetId}` };

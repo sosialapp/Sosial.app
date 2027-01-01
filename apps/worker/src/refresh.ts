@@ -14,11 +14,16 @@
  *   job succeeds (nothing to retry, a retry would fail identically).
  * - anything else (network, provider 5xx, rate limit) → throw, so the job
  *   backs off and retries.
+ *
+ * LinkedIn, Pinterest and Threads are also asked whether the login still works:
+ * their tokens last for weeks, and the expiry date alone kept a cancelled login
+ * 'connected' (and switched an expired one back on) until its renewal was due.
  */
 import { rest, callRpc } from './db';
 import { readSecret } from './db';import { restPatch } from './rest';
 import { info, warn } from './logger';
 import { reconnectMessage } from './channelAuth';
+import { LIVE_CHECKED, looksLikeRefusedLogin, probeLogin, type LoginState } from './loginCheck';
 import {
   tokenRow,
   bundleFor,
@@ -129,6 +134,43 @@ async function pingChannel(c: ChannelRow, t: TokenRow): Promise<void> {
   if (!r.ok) throw new Error(`Mastodon ping failed (${r.status})`);
 }
 
+/** Throws an auth-flavoured error only when the network refuses the login twice,
+ *  with a forced renewal in between. */
+async function proveLogin(
+  c: ChannelRow,
+  token: string,
+  ensure: (b: any, force?: boolean) => Promise<string>,
+): Promise<LoginState> {
+  const first = await probeLogin(c.provider, token);
+  if (first !== 'dead') return first;
+  // Read the row again: the person may have reconnected while we asked.
+  const now = await getChannel(c.id);
+  if (!now) return 'unknown';
+  const second = await probeLogin(c.provider, await ensure(bundleFor(now, tokenRow(now)), true));
+  if (second === 'dead') throw new Error(`${c.provider} session expired, reconnect the channel.`);
+  return second;
+}
+
+/** Networks where refreshChannelToken really asks whether the login works. */
+const CHECKED_AFTER_REFUSAL = new Set([...LIVE_CHECKED, 'facebook', 'instagram', 'mastodon']);
+const CHECK_GAP_MS = 10 * 60_000;
+const lastCheck = new Map<string, number>();
+
+/** A post was refused in a way that may mean a dead login: check it now, so the
+ *  account is marked (bell, webhook) instead of failing post after post. */
+export async function checkRefusedLogin(channelId: string, provider: string, message: string): Promise<void> {
+  if (!channelId || !CHECKED_AFTER_REFUSAL.has(provider) || !looksLikeRefusedLogin(message)) return;
+  const now = Date.now();
+  if (now - (lastCheck.get(channelId) ?? 0) < CHECK_GAP_MS) return;
+  if (lastCheck.size > 5000) lastCheck.clear();
+  lastCheck.set(channelId, now);
+  try {
+    await refreshChannelToken(channelId);
+  } catch (e: any) {
+    warn(`login check ${provider} ${channelId}: no answer (${String(e?.message ?? e).slice(0, 120)})`);
+  }
+}
+
 export async function refreshChannelToken(
   channelId: string,
 ): Promise<'refreshed' | 'skipped'> {
@@ -189,6 +231,7 @@ export async function refreshChannelToken(
       info(`refresh ${c.provider}/${c.external_id}: ping ok`);
       return 'refreshed';
     }
+    let login: LoginState = 'alive';
     switch (c.provider) {
       case 'tiktok':
         await ensureTikTokToken(b);
@@ -200,10 +243,10 @@ export async function refreshChannelToken(
         await ensureXToken(b);
         break;
       case 'linkedin':
-        await ensureLinkedInToken(b);
+        login = await proveLogin(c, await ensureLinkedInToken(b), ensureLinkedInToken);
         break;
       case 'pinterest':
-        await ensurePinterestToken(b);
+        login = await proveLogin(c, await ensurePinterestToken(b), ensurePinterestToken);
         break;
       case 'youtube':
         await ensureYouTubeToken(b);
@@ -212,7 +255,7 @@ export async function refreshChannelToken(
         await ensureBlueskySession(b);
         break;
       case 'threads':
-        await ensureThreadsToken(b);
+        login = await proveLogin(c, await ensureThreadsToken(b), ensureThreadsToken);
         break;
       case 'gmb':
         await ensureGmbToken(b as any);
@@ -220,6 +263,8 @@ export async function refreshChannelToken(
       default:
         return 'skipped';
     }
+    // No clear answer never switches an expired channel back on.
+    if (login === 'unknown' && c.status === 'expired') return 'skipped';
     // Touch the channel so "last checked" is visible; the helpers already
     // persisted any rotated secrets + expires_at. A pass clears an earlier
     // expired verdict, that is the health check actually repairing a channel.

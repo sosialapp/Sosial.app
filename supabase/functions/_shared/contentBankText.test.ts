@@ -8,7 +8,7 @@ import {
 test("checkPublicUrl blocks anything that could reach the server's own network", () => {
   for (const u of [
     "http://localhost/x", "http://127.0.0.1/", "http://127.1/", "http://0x7f000001/", "http://2130706433/",
-    "http://10.0.0.5/", "http://172.20.0.3/", "http://192.168.1.1", "http://100.64.0.1/", "http://0.0.0.0/",
+    "http://10.0.0.5/", "http://172.20.0.3/", "http://192.168.1.1", "http://100.64.0.1/", "http://0.0.0.0/", "http://192.0.0.8/", "http://192.0.2.1/",
     "http://169.254.169.254/latest/meta-data", "http://[::1]/", "http://db:5432/", "http://api-gw:8000/rest/v1",
     "http://kong/", "http://foo.internal/", "http://printer.local/", "https://example.com:8443/",
     "ftp://example.com/", "file:///etc/passwd", "https://user:pw@example.com/", "javascript:alert(1)",
@@ -18,7 +18,7 @@ test("checkPublicUrl blocks anything that could reach the server's own network",
 });
 
 test("checkPublicUrl allows public pages and drops the fragment", () => {
-  for (const u of ["https://example.com/pricing", "http://example.com/a?b=1", "https://8.8.8.8/"]) {
+  for (const u of ["https://example.com/pricing", "http://example.com/a?b=1", "https://8.8.8.8/", "https://192.0.78.9/", "https://192.0.66.5/"]) {
     assert.equal(checkPublicUrl(u).ok, true, u);
   }
   const c = checkPublicUrl("https://example.com/a#frag");

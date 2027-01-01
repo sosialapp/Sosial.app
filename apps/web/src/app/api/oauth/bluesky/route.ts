@@ -144,7 +144,7 @@ export async function POST(req: Request) {
         token_type: 'AppPassword',
       },
     });
-    if (impErr) return Response.json({ error: `Could not save the channel: ${impErr.message}` }, { status: 502 });
+    if (impErr) return Response.json({ error: `Could not save the channel: ${impErr.message}` }, { status: 400 });
     return Response.json({ ok: true });
   } catch (e) {
     return Response.json(

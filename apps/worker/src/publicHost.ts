@@ -12,7 +12,7 @@ import { isIP } from 'node:net';
 function v4Private(ip: string): boolean {
   const p = ip.split('.').map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = p;
+  const [a, b, c] = p;
   return (
     a === 0 ||
     a === 10 ||
@@ -21,7 +21,7 @@ function v4Private(ip: string): boolean {
     (a === 169 && b === 254) || // link-local, cloud metadata
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
-    (a === 192 && b === 0) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // reserved; the rest of 192.0 is public (WordPress.com)
     (a === 198 && (b === 18 || b === 19)) ||
     a >= 224 // multicast and reserved
   );

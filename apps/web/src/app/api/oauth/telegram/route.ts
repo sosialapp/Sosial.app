@@ -53,7 +53,7 @@ export async function POST(req: Request) {
       detail ??
       error?.message ??
       'Could not connect Telegram.';
-    return NextResponse.json({ error: msg }, { status: 502 });
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
   return NextResponse.json({ ok: true, title: payload.title });
 }

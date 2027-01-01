@@ -42,7 +42,7 @@ export async function POST(req: Request) {
       detail = parsed.error ?? parsed.message ?? null;
     }
     const msg = out.error ?? detail ?? error?.message ?? 'Could not connect Dev.to.';
-    return NextResponse.json({ error: msg }, { status: 502 });
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
   return NextResponse.json(out);
 }

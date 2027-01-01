@@ -24,6 +24,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   mastodon: 'Mastodon',
   telegram: 'Telegram',
   discord: 'Discord',
+  whatsapp: 'WhatsApp',
 };
 
 /** What the user reads in Connect and in notifications when a channel needs

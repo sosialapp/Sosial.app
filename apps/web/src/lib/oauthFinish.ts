@@ -23,6 +23,7 @@ interface ExchangePayload {
   handle?: string;
   instance_url?: string;
   metadata?: Record<string, unknown>;
+  scopes?: string[];
   pages?: PickState['pages'];
   meta_user_id?: string;
   user_token?: string;
@@ -216,6 +217,7 @@ export async function finishConnect(
       handle: payload.handle,
       instance_url: payload.instance_url,
       metadata: payload.metadata ?? {},
+      ...(Array.isArray(payload.scopes) && payload.scopes.length ? { scopes: payload.scopes } : {}),
       access_token: payload.access_token,
       refresh_token: payload.refresh_token,
       expires_at: payload.expires_at,

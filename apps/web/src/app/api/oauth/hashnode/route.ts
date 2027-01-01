@@ -51,12 +51,14 @@ export async function POST(req: Request) {
     }
     const msg = out.error ?? detail ?? error?.message ?? 'Could not connect Hashnode.';
     console.warn('hashnode connect failed:', msg);
-    return NextResponse.json({ error: msg }, { status: 502 });
+    // Not 502: Cloudflare swaps a 502 body for its own page, so the reason
+    // (e.g. Hashnode needs a Pro plan) never reached the customer.
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
   if (payload.publication_id && !out.ok) {
     // Asked to save but got a list back: never answer 200 without ok or error.
     console.warn('hashnode connect: save returned no ok');
-    return NextResponse.json({ error: 'Hashnode did not confirm the save, try again.' }, { status: 502 });
+    return NextResponse.json({ error: 'Hashnode did not confirm the save, try again.' }, { status: 400 });
   }
   return NextResponse.json(out);
 }

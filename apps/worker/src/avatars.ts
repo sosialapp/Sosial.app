@@ -360,6 +360,7 @@ export async function syncWorkspaceAvatars(
   let checked = 0;
 
   for (const c of rows) {
+    if (c.provider === 'whatsapp') continue;
     const existing = c.metadata?.avatar;
     if (existing && !force) {
       // Stored URLs rot (IG/TikTok sign theirs with expiries; Telegram file

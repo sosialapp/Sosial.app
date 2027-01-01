@@ -9,16 +9,18 @@
 //        instance_url?, scopes?[], metadata?{}, access_token, refresh_token?,
 //        token_type?, expires_at?, refresh_expires_at? }
 // → 200 { channel_id, kept? } · 401 unauthenticated · 403 not a member · 400 bad body
-//   kept: X only, the server already holds a newer session than the one sent
+//   kept: nothing was replaced, the server already holds this login or a newer
+//   one, or the one sent is dead (Threads, Instagram)
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { logConnect } from "../_shared/connectLog.ts";
+import { instagramVerdict } from "./loginVerdict.ts";
 
 const PROVIDERS = new Set([
   "facebook", "instagram", "threads", "tiktok", "tiktok_business", "x",
   "bluesky", "linkedin", "mastodon", "pinterest", "youtube",
-  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack",
+  "telegram", "discord", "wordpress", "devto", "hashnode", "ghost", "vk", "gmb", "substack", "whatsapp",
 ]);
 
 function bad(msg: string, status = 400): Response {
@@ -116,6 +118,9 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   ev.authed = true;
   ev.provider = provider;
   ev.workspace_id = workspace_id;
+  // A WhatsApp number opens its chats, so only whatsapp-connect may save one,
+  // after Meta confirmed the number belongs to that login.
+  if (provider === "whatsapp" && !internal) return bad("Connect WhatsApp from the WhatsApp page.", 403);
   const refresh_token = typeof body["refresh_token"] === "string" ? body["refresh_token"] : null;
   const metadata =
     body["metadata"] && typeof body["metadata"] === "object" && !Array.isArray(body["metadata"])
@@ -268,7 +273,7 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
   // or the prompt, and once a new sign-in has replaced it, it must not come back.
   const { data: prior } = await admin
     .from("connected_channels")
-    .select("id, status, metadata, channel_tokens(access_token_secret_id, refresh_token_secret_id, refresh_fingerprint)")
+    .select("id, status, metadata, scopes, channel_tokens(access_token_secret_id, refresh_token_secret_id, refresh_fingerprint)")
     .eq("workspace_id", workspace_id)
     .eq("provider", provider)
     .eq("external_id", external_id)
@@ -279,6 +284,7 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
       id: string;
       status: string;
       metadata: Record<string, unknown> | null;
+      scopes: string[] | null;
       channel_tokens: PriorTok | PriorTok[] | null;
     }
     | null;
@@ -348,6 +354,26 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
       if ((await alive(access_token)) === false) return await keepServerTokens();
     }
   }
+  // Instagram: the phone re-sends its saved login each time Channels opens,
+  // also after Meta stopped honouring it. Saving that one again showed the
+  // channel as connected until the next health check, over and over. A dead
+  // login changes nothing: the channel keeps its status and its reconnect prompt.
+  if (provider === "instagram") {
+    let verdict: boolean | null = null;
+    try {
+      const r = await fetch("https://graph.instagram.com/v27.0/me?fields=id", {
+        headers: { Authorization: `Bearer ${access_token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      verdict = instagramVerdict(r.status, await r.json().catch(() => null));
+    } catch {
+      /* no verdict: save it as before, the health check decides */
+    }
+    if (verdict === false) {
+      if (priorRow) return await keepServerTokens();
+      return bad("Instagram no longer accepts this login. Connect Instagram again.", 422);
+    }
+  }
 
   // Past here the token is replaced. The channel's own settings survive (a
   // picked LinkedIn Page, Pinterest board, TikTok defaults…): only the flags
@@ -406,7 +432,9 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
         display_name: typeof body["display_name"] === "string" ? body["display_name"] : null,
         handle: typeof body["handle"] === "string" ? body["handle"] : null,
         instance_url: typeof body["instance_url"] === "string" ? body["instance_url"] : null,
-        scopes: Array.isArray(body["scopes"]) ? body["scopes"] : [],
+        scopes: Array.isArray(body["scopes"])
+          ? body["scopes"].map((s) => String(s)).filter(Boolean)
+          : (priorRow?.scopes ?? []),
         // Re-sending credentials for a parked account must not switch it back
         // on; only the explicit channel switch does that.
         status: priorRow?.status === "inactive" ? "inactive" : "connected",
@@ -429,6 +457,8 @@ async function handle(req: Request, ev: ImportLog): Promise<Response> {
     // pre-check above and this save, or the two can disagree, as they did
     // while p226 was missing in production). Say why, as the pre-check does,
     // instead of a bare 500 the phone and web can only show as "failed".
+    const wa = /WHATSAPP_LIMIT: (.+)/.exec(cErr?.message ?? "");
+    if (wa) return bad(wa[1], 402);
     if (cErr && /CHANNEL_LIMIT/.test(`${cErr.message ?? ""} ${cErr.details ?? ""}`)) {
       return bad(
         atCap("Your plan"),

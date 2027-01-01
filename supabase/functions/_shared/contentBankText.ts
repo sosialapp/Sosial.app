@@ -13,7 +13,7 @@
 export function isPrivateIPv4(host: string): boolean {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
+  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
   if ([m[1], m[2], m[3], m[4]].some((x) => Number(x) > 255)) return true;
   return (
     a === 0 || a === 10 || a === 127 ||
@@ -21,7 +21,7 @@ export function isPrivateIPv4(host: string): boolean {
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
-    (a === 192 && b === 0) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // reserved; the rest of 192.0 is public (WordPress.com)
     (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
   );

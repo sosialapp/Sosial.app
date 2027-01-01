@@ -15,6 +15,9 @@ function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status });
 }
 
+/** The plan is the problem, not the token: never tell them to make a new one. */
+class ProPlanError extends Error {}
+
 async function gql<T>(pat: string, query: string, variables: Record<string, unknown>): Promise<T> {
   let res: Response;
   try {
@@ -32,7 +35,7 @@ async function gql<T>(pat: string, query: string, variables: Record<string, unkn
   // HTML redirect (fetch follows it to a 200) and say so plainly.
   const ct = res.headers.get("content-type") ?? "";
   if (!/json/i.test(ct) || /<!doctype html|<html/i.test(text.slice(0, 200))) {
-    throw new Error(
+    throw new ProPlanError(
       "Hashnode now requires a Pro plan on your publication for API access. " +
         "Upgrade at your blog dashboard → Billing, then reconnect.",
     );
@@ -125,6 +128,7 @@ async function handle(req: Request): Promise<Response> {
     if (!me?.id) throw new Error("no user");
   } catch (e) {
     console.log("connect-hashnode: token check failed:", e instanceof Error ? e.message : e);
+    if (e instanceof ProPlanError) return bad(e.message);
     return bad(
       `Hashnode rejected that token: ${e instanceof Error ? e.message : "unknown error"}. ` +
         "Generate one at hashnode.com → Settings → Developer.",

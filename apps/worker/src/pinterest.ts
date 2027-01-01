@@ -143,7 +143,8 @@ export async function ensureToken(b: Bundle, force = false): Promise<string> {
     const j: any = await r.json().catch(() => ({}));
     if (!j?.access_token) {
       const msg = String(j?.error_description || j?.error || j?.message || `Pinterest token refresh failed (HTTP ${r.status})`);
-      if (/invalid_grant|invalid_request|expired|unauthorized/i.test(msg)) {
+      // "Authentication failed." is how Pinterest refuses a renewal.
+      if (/invalid_grant|invalid_request|expired|unauthorized|authentication failed/i.test(msg)) {
         throw new Error('Pinterest session expired, reconnect Pinterest.');
       }
       throw new Error(`${msg}, will retry.`);

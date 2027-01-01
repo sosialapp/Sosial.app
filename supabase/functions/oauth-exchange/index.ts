@@ -25,6 +25,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { logConnect } from "../_shared/connectLog.ts";
 import { fbGrants } from "../_shared/fbGrants.ts";
+import { NO_YOUTUBE_CHANNEL, youtubeRefusal } from "../_shared/youtubeRefusal.ts";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -555,11 +556,16 @@ async function youtube(b: ExchangeBody): Promise<Response> {
   let channelId = "";
   let title: string | undefined;
   let avatar: string | undefined;
+  let problem = "";
   try {
     const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
       headers: { Authorization: `Bearer ${access}` },
     });
     const cj = await json(cr);
+    if (!cr.ok || cj.error) {
+      problem = youtubeRefusal(cj, cr.status);
+      console.error(`youtube connect: channel read failed (${cr.status}) ${JSON.stringify(cj.error ?? {}).slice(0, 300)}`);
+    }
     const item = Array.isArray(cj.items) ? (cj.items[0] as { id?: string; snippet?: { title?: string; thumbnails?: Record<string, { url?: string }> } } | undefined) : undefined;
     if (item?.id) {
       channelId = String(item.id);
@@ -568,8 +574,10 @@ async function youtube(b: ExchangeBody): Promise<Response> {
       const url = th?.high?.url ?? th?.medium?.url ?? th?.default?.url;
       if (url) avatar = String(url);
     }
-  } catch { /* best-effort */ }
-  if (!channelId) return bad("Google hid the channel, try again.", 502);
+  } catch {
+    problem = "Could not reach YouTube, try again.";
+  }
+  if (!channelId) return bad(problem || NO_YOUTUBE_CHANNEL, 502);
   return ok({
     access_token: access,
     refresh_token: refresh || undefined,
@@ -780,6 +788,22 @@ async function threads(b: ExchangeBody): Promise<Response> {
   // Mobile parity: the exchange user id keys the row, a username-keyed row
   // would ghost-duplicate it on reconnect, invisible to the upsert.
   if (!userId) return bad("Threads hid the account, try again.", 502);
+  // The token exchange does not report granted scopes. Ask debug_token so the
+  // account can show exactly which Threads permissions the person approved.
+  let scopes: string[] = [];
+  try {
+    const dr = await fetch(
+      `${API}/v1.0/debug_token?${form({
+        access_token: `TH|${id}|${secret}`,
+        input_token: token,
+      })}`,
+    );
+    const dj = await json(dr);
+    const data = dj.data as { scopes?: unknown; is_valid?: unknown } | undefined;
+    if (Array.isArray(data?.scopes)) {
+      scopes = data.scopes.map((s) => str(s)).filter(Boolean);
+    }
+  } catch { /* scopes are optional metadata, never break a connect */ }
   // Long-lived answer carries expires_in (~60 days). Storing it keeps the
   // worker from trying to extend a brand-new token (Meta refuses under 24h).
   const life = Number(j2.expires_in);
@@ -788,6 +812,7 @@ async function threads(b: ExchangeBody): Promise<Response> {
     external_id: userId,
     display_name: username,
     ...(life > 0 ? { expires_at: iso(Date.now() + life * 1000) } : {}),
+    ...(scopes.length ? { scopes } : {}),
     metadata: picture ? { avatar: picture } : {},
   });
 }

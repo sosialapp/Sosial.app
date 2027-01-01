@@ -126,8 +126,10 @@ serve(async (req: Request): Promise<Response> => {
       if (access) return Response.json({ access_token: access, expires_at: s.expires_at });
     }
     const refresh = await readSecret(s?.refresh_token_secret_id);
-    let clientId = String(row.metadata?.xClientId ?? "");
-    let clientSecret = "";
+    // Prefer the current shared app credentials in env; older channels still
+    // carry the previous client id in metadata as a fallback.
+    let clientId = Deno.env.get("X_CLIENT_ID") || String(row.metadata?.xClientId ?? "");
+    let clientSecret = row.oauth_app_id ? "" : (Deno.env.get("X_CLIENT_SECRET") || "");
     if (row.oauth_app_id) {
       const { data: appData } = await admin
         .from("api_oauth_apps")
