@@ -22,7 +22,7 @@ You run three containers, **web**, **worker** and **renderer**. Supabase runs ne
 | What it is | A free project on supabase.com | Supabase's official Docker stack on your server |
 | Effort | Lowest. Nothing extra to run | More: about 10 extra containers, backups are yours |
 | Your data | Hosted by Supabase | Entirely on your machine |
-| Server size | 2 GB RAM is enough | 4 GB RAM or more |
+| Server size | 4 GB RAM (building the web app runs out of memory at 2 GB) | 4 GB RAM or more |
 
 Both work the same way with Sosial. You can start on Cloud and move later.
 
