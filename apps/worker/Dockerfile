@@ -4,7 +4,7 @@
 #
 # node:20-slim (Debian), NOT alpine: sharp ships glibc prebuilds and fails
 # on musl. package-lock.json is committed, so `npm ci` is reproducible.
-FROM node:20-slim
+FROM node:26-slim
 WORKDIR /app
 # ffmpeg fits videos into TikTok's 360..4096 px box when needed.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
