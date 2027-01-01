@@ -1,7 +1,7 @@
 # Sosial renderer: headless Chromium that screenshots Studio cards.
 # The Playwright image already carries Chromium and its system libraries;
 # Noto covers CJK text and emoji on cards.
-FROM mcr.microsoft.com/playwright:v1.64.1-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji \
