@@ -113,6 +113,28 @@ export function readChatReply(raw: unknown): { say: string; tools: ChatTool[] } 
   return { say, tools };
 }
 
+/** What one tool gave back. `ask`: Zap needs this answered first (in the owner's language). */
+export interface ToolOutcome { read: boolean; cards: number; ask?: string }
+
+/**
+ * Can the turn end here, without asking the AI again? Yes when Zap only
+ * prepared things and every one worked, or it has a question. A tool that
+ * gave nothing goes back to the AI, so it never says "ready" about nothing.
+ */
+export function settleTurn(say: string, outcomes: ToolOutcome[]): string | null {
+  if (!outcomes.length || outcomes.some((o) => o.read || (!o.cards && !o.ask))) return null;
+  const asks = outcomes.flatMap((o) => (o.ask ? [o.ask] : []));
+  const parts = [...(outcomes.some((o) => o.cards) && say ? [say] : []), ...asks];
+  return parts.length ? parts.join('\n\n') : null;
+}
+
+/** What the browser hears while Zap works on a message (one JSON object a line). */
+export type ChatEvent =
+  | { t: 'start'; chat_id: string; user: ChatMessageRow }
+  | { t: 'step'; name: ChatToolName | 'think' }
+  | { t: 'done'; chat_id: string; user: ChatMessageRow; zap: ChatMessageRow; actions: unknown[] }
+  | { t: 'error'; error: string };
+
 /** The Monday (YYYY-MM-DD) of the week `isoDay` is in. */
 export function mondayOf(isoDay: string): string {
   const d = new Date(`${isoDay}T00:00:00Z`);

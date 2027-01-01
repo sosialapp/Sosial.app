@@ -44,9 +44,10 @@ export async function POST(req: Request) {
     .gte('started_at', dayAgo);
   if ((count ?? 0) >= DAILY_REQUESTS) return bad(`That's ${DAILY_REQUESTS} tries today. Try again tomorrow.`, 429);
 
-  const [voice, facts] = await Promise.all([
+  const [voice, facts, learned] = await Promise.all([
     admin.rpc('zap_voice_for', { p_workspace_id: ws, p_text: text, p_kind: kind, p_limit: 5 }),
     admin.rpc('zap_workspace_facts', { p_workspace_id: ws }),
+    admin.from('zap_voice').select('stats').eq('workspace_id', ws).maybeSingle(),
   ]);
   const pageFacts = JSON.stringify(facts.data ?? []).slice(0, 6000);
   const limit = kind === 'comment' ? 500 : 1000;
@@ -74,7 +75,7 @@ export async function POST(req: Request) {
         limit,
         role: row.role,
         goals: row.goals,
-        voice: voice.data ?? { profile: '', examples: [] },
+        voice: { ...(voice.data ?? { profile: '', examples: [] }), habits: (learned.data?.stats as { habits?: unknown } | null)?.habits ?? {} },
         page_facts: pageFacts,
       }),
       signal: AbortSignal.timeout(75_000),

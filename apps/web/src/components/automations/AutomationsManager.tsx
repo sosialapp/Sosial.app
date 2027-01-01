@@ -793,7 +793,7 @@ export default function AutomationsManager({
           {settings.paused ? t('statusPaused') : settings.dry_run ? t('statusLiveLog') : t('statusLive')}
         </span>
         {!canEdit ? <Badge variant="outline">{t('readOnly')}</Badge> : null}
-        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2" data-tour="replies-switch">
           <ToggleRow
             label={t('repliesOn')}
             on={!settings.paused}
@@ -823,7 +823,7 @@ export default function AutomationsManager({
           <h2 className="text-[15px] font-extrabold tracking-tight">
             {t('rules')} <span className="font-semibold text-muted tabular-nums">{rules.length}</span>
           </h2>
-          <Button className="!h-8 !px-3 !py-0 !text-xs" variant="primary" disabled={!canEdit || atFreeLimit} onClick={startNew}>
+          <Button className="!h-8 !px-3 !py-0 !text-xs" variant="primary" disabled={!canEdit || atFreeLimit} onClick={startNew} data-tour="replies-new">
             <Plus className="h-3.5 w-3.5" /> {t('newRule')}
           </Button>
         </div>

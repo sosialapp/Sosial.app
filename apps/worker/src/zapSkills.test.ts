@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   POST_NETWORKS, bestSlot, factProblem, factsText, hasLink, hasPlaceholder, maskPersonal, measuredLines, pickExamples,
-  postsPerWeek, readPost, sameText, trackable, unknownAmount, unknownUrl, urlsIn, zonedToUtc, type VoiceSources,
+  postSamples, postsPerWeek, readPost, sameText, spellingSamples, trackable, unknownAmount, unknownUrl, urlsIn, withoutZapPosts, zonedToUtc, type VoiceSources,
 } from './zapSkills';
 
 const SITE = 'https://social.example.com';
@@ -51,6 +51,28 @@ describe('pickExamples', () => {
   it('survives an empty account', () => {
     expect(pickExamples({} as VoiceSources)).toEqual([]);
     expect(measuredLines([])).toMatch(/No replies to learn from yet/);
+  });
+});
+
+describe('how the owner spells', () => {
+  it('counts their own posts and replies, never what Sosial or Zap wrote', () => {
+    const all = src({
+      captions: [c('1', 'aku rasa harini mcm panas je'), c('2', 'Zap wrote this one\n\nSchedule with ⚡Sosial'), c('3', 'Aku rasa harini mcm panas je')],
+      comments: [r('4', 'sbb mahal'), r('5', 'Thanks for asking!')],
+      automated: ['Thanks for asking!'],
+    });
+    expect(spellingSamples(withoutZapPosts(all, ['Zap wrote this one']))).toEqual([
+      { scope: 'threads', text: 'aku rasa harini mcm panas je' }, { scope: 'replies', text: 'sbb mahal' },
+    ]);
+    expect(spellingSamples({} as VoiceSources)).toEqual([]);
+  });
+  it('shows Zap their own posts on that network, newest first and the best ones too', () => {
+    const post = (n: number, provider = 'threads', score = 0) => ({ provider, said: `post ${n}`, score, said_at: `2026-12-${String(n).padStart(2, '0')}` });
+    const got = postSamples([post(1, 'threads', 99), ...Array.from({ length: 12 }, (_, i) => post(i + 5)), post(20, 'facebook')], ['threads', 'linkedin']);
+    expect(Object.keys(got)).toEqual(['threads']);
+    expect(got.threads).toHaveLength(8);
+    expect(got.threads[0]).toBe('post 16');
+    expect(got.threads).toContain('post 1');
   });
 });
 

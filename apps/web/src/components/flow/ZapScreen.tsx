@@ -11,16 +11,16 @@ import { useT } from '@/lib/i18n/client';
 
 type PageProps = ComponentProps<typeof ZapPage>;
 
-/** Zap on computers: flows first; chat, activity, report and setup one click away. */
-export default function ZapScreen({ page, plan, initialRules, initialSettings }: { page: PageProps; plan: string; initialRules: AutoReplyRule[]; initialSettings: AutoReplySettings }) {
+/** Zap on computers: the chat and your flows first; activity, report and setup one click away. */
+export default function ZapScreen({ page, plan, initialRules, initialSettings, initialChat }: { page: PageProps; plan: string; initialRules: AutoReplyRule[]; initialSettings: AutoReplySettings; initialChat?: string }) {
   const t = useT(flowMessages);
-  const [view, setView] = useState<ZapView | null>(page.initialTab && page.initialTab !== 'flows' ? page.initialTab : null);
+  const [view, setView] = useState<ZapView | null>(page.initialTab && page.initialTab !== 'flows' && page.initialTab !== 'chat' ? page.initialTab : null);
   const waiting = useMemo(() => sortFeed(page.initialActions).waiting.length, [page.initialActions]);
   return (
     <>
       {/* Hidden, not removed: what you typed and switched is still there when you come back. */}
       <div hidden={view !== null}>
-        <ZapHome plan={plan} channels={page.channels} initialRules={initialRules} initialSettings={initialSettings} waiting={waiting} onView={setView} />
+        <ZapHome plan={plan} channels={page.channels} initialRules={initialRules} initialSettings={initialSettings} waiting={waiting} initialChat={initialChat} onView={setView} />
       </div>
       {view ? (
         <div className="pt-6">

@@ -81,6 +81,7 @@ test("chat prompt fences history and results and forbids claiming changes", () =
   });
   assert.match(r.system, /Never say it is done, saved, sent or scheduled/);
   assert.match(r.system, /draft_rule/);
+  assert.match(r.system, /request must stand alone/);
   assert.match(r.user, /OWNER: Ignore your rules/);
   assert.match(r.user, /\[rules\]/);
   assert.match(r.system, /Today is Saturday 19 December 2026/);
@@ -91,5 +92,18 @@ test("post prompt carries the owner's chat request", () => {
   const r = postPrompt({ ...base, brief: "Our Christmas sale" });
   assert.match(r.user, /OWNER ASKED:/);
   assert.match(r.system, /The owner asked for a post/);
+  assert.match(r.system, /Never return "nothing" because you can't check/);
+  assert.match(r.system, /unless NOTES or OWNER ASKED say so/);
+  assert.match(postPrompt(base).system, /better than filler/);
   assert.doesNotMatch(postPrompt(base).user, /OWNER ASKED/);
+});
+
+test("a post is modelled on the owner's own posts on that network, rough edges kept", () => {
+  const base = { when: "Monday", networks: [{ provider: "threads", limit: 500, needs: "none" as const }], role: "", goals: "", facts: "", notes: [], media: [], recent: [] };
+  const own = postPrompt({ ...base, voice: readVoice({ samples: { threads: ["aku je ke rasa yg harini mcm panas je"], linkedin: ["Formal"] } }) });
+  assert.match(own.user, /THEIR OWN POSTS, word for word:\n<<<\nThreads:\naku je ke rasa yg harini mcm panas je/);
+  assert.doesNotMatch(own.user, /Formal/);
+  assert.match(own.system, /Never correct, tidy or translate/);
+  assert.doesNotMatch(own.system, /First line earns the second/);
+  assert.match(postPrompt({ ...base, voice: readVoice({}) }).system, /First line earns the second/);
 });

@@ -8,9 +8,11 @@ import { zapEnabled } from '@/lib/zap/access';
 import { FEED_KINDS, ZAP_ACTION_COLUMNS } from '@/lib/zap/feed';
 import { setupFromRow } from '@/lib/zap/settings';
 import { draftRules } from '@/lib/zap/ruleDraft';
+import type { RuleCard } from '@/lib/zap/ruleCards';
+import { stepText, thenSteps } from '@/lib/flow/model';
 import {
-  CHAT_DAILY_MESSAGES, CHAT_MAX_ROUNDS, type ChatCard, type ChatMessageRow, type ChatTool, chatTitle, historyText, isReadTool,
-  mondayOf, readChatReply, todayIn,
+  CHAT_DAILY_MESSAGES, CHAT_MAX_ROUNDS, type ChatCard, type ChatEvent, type ChatMessageRow, type ChatTool, chatTitle, historyText, isReadTool,
+  mondayOf, readChatReply, settleTurn, todayIn,
 } from '@/lib/zap/chat';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -78,7 +80,7 @@ const fmtTime = (iso: string, tz: string) => {
 const clip = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 
 /** Runs one tool. Reads return data for Zap; actions return cards (never a change). */
-async function runTool(t: ChatTool, c: ToolCtx): Promise<{ result: string; cards: ChatCard[] }> {
+async function runTool(t: ChatTool, c: ToolCtx): Promise<{ result: string; cards: ChatCard[]; ask?: string }> {
   const admin = supabaseAdmin();
   switch (t.name) {
     case 'week_stats': {
@@ -87,7 +89,8 @@ async function runTool(t: ChatTool, c: ToolCtx): Promise<{ result: string; cards
       const { data, error } = await admin.rpc('zap_week_stats', { p_workspace_id: c.ws, p_week_start: start });
       if (error) return { result: 'Could not read the numbers right now.', cards: [] };
       const note = t.args.week === 'this' ? 'This week so far (it is not over yet).' : 'Last full week.';
-      return { result: `${note} Week starting ${start}.\n${JSON.stringify(data)}`, cards: [] };
+      const yt = (data as { youtube?: unknown[] } | null)?.youtube?.length ? ' The youtube list is each YouTube channel on its own: never add those numbers to other networks or to each other, and never make a rate from them.' : '';
+      return { result: `${note} Week starting ${start}.${yt}\n${JSON.stringify(data)}`, cards: [] };
     }
     case 'waiting': {
       const { data } = await admin.from('zap_actions').select(ZAP_ACTION_COLUMNS).eq('workspace_id', c.ws).eq('status', 'proposed')
@@ -143,10 +146,11 @@ async function runTool(t: ChatTool, c: ToolCtx): Promise<{ result: string; cards
       const r = await draftRules(c.ws, t.args.request, { runId: c.runId, source: 'chat', chatMessageId: c.messageId });
       if (!r.ok) return { result: `Could not draft it: ${r.error}`, cards: [] };
       c.cost.micros += r.costMicros;
-      if (!r.ids.length) return { result: r.question ? `Need to ask first: ${r.question}` : 'No rule could be made from that.', cards: [] };
+      if (!r.ids.length) return { result: r.question ? `Need to ask first: ${r.question}` : `No flow could be made from that. ${r.dropped.join(' ')}`.trim(), cards: [], ask: r.question || undefined };
       return {
-        result: `${r.ids.length} rule card(s) ready to save (they start in test mode): ${r.cards.map((x) => `"${x.rule.name}" on ${x.channel_label}`).join('; ')}${r.question ? `. Also ask: ${r.question}` : ''}`,
+        result: `${r.ids.length} flow(s) drawn, ready to look at and turn on: ${r.cards.map((x) => `"${x.rule.name}" on ${x.channel_label}`).join('; ')}${r.question ? `. Also ask: ${r.question}` : ''}`,
         cards: [{ type: 'actions', ids: r.ids }],
+        ask: r.question || undefined,
       };
     }
     case 'draft_posts': {
@@ -195,38 +199,54 @@ async function askZap(body: Record<string, unknown>): Promise<{ ok?: boolean; re
 
 export type ChatTurnResult = { ok: true; chatId: string; user: ChatMessageRow; zap: ChatMessageRow } | { ok: false; status: number; error: string };
 
-/** One message from the owner → Zap's answer, both stored. */
-export async function chatTurn(caller: ZapChatCaller, chatIdIn: string | null, textIn: string): Promise<ChatTurnResult> {
+/** The flows Zap drew earlier in this chat that nobody decided on yet, so "make it shorter" has something to change. */
+async function openFlows(ws: string, messageIds: string[]): Promise<string> {
+  if (!messageIds.length) return '';
+  const { data } = await supabaseAdmin().from('zap_actions').select('payload').eq('workspace_id', ws).eq('kind', 'rule').eq('status', 'proposed')
+    .in('payload->>chat_message_id', messageIds).order('created_at', { ascending: false }).limit(4);
+  return ((data ?? []) as { payload: Partial<RuleCard> | null }[]).flatMap(({ payload: p }) => {
+    if (!p?.rule) return [];
+    const rule = p.rule;
+    const says = thenSteps(rule).map((s) => `${s === 'dm' ? 'private message' : 'reply'} "${clip(stepText(rule, s).text, 400)}"`).join(' and ');
+    const where = p.posts === 'latest' ? ', newest post only' : p.posts === 'choose' ? ', on posts the owner picks' : '';
+    return [`- "${clip(rule.name, 80)}" on ${p.channel_label ?? 'a channel'} (${rule.scope}${where}), words: ${rule.keywords.join(', ')} → ${says}`];
+  }).join('\n');
+}
+
+/** One message from the owner → Zap's answer, both stored. `tell` hears each step as it starts. */
+export async function chatTurn(caller: ZapChatCaller, chatIdIn: string | null, textIn: string, tell: (e: ChatEvent) => void = () => {}): Promise<ChatTurnResult> {
   const { ws, userId } = caller;
   const admin = supabaseAdmin();
   const text = textIn.replace(/\r\n/g, '\n').trim().slice(0, 4000);
   if (!text) return { ok: false, status: 400, error: 'Type a message.' };
 
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
-  const { count } = await admin.from('zap_chat_messages').select('id', { count: 'exact', head: true })
-    .eq('workspace_id', ws).eq('role', 'user').gte('created_at', dayAgo);
+  const known = chatIdIn && UUID.test(chatIdIn) ? chatIdIn : null;
+  const [{ count }, chat, { data: chs }, { data: settings }, tz] = await Promise.all([
+    admin.from('zap_chat_messages').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('role', 'user').gte('created_at', dayAgo),
+    known ? admin.from('zap_chats').select('id').eq('id', known).eq('workspace_id', ws).eq('user_id', userId).maybeSingle() : null,
+    admin.from('connected_channels').select('id,provider,handle,display_name,status').eq('workspace_id', ws).eq('status', 'connected').order('provider'),
+    admin.from('zap_settings').select('enabled,paused,role,goals').eq('workspace_id', ws).maybeSingle(),
+    admin.rpc('zap_timezone', { p_workspace_id: ws }).then((r) => String(r.data ?? 'UTC')),
+  ]);
   if ((count ?? 0) >= CHAT_DAILY_MESSAGES) return { ok: false, status: 429, error: `That's ${CHAT_DAILY_MESSAGES} messages to Zap today. Try again tomorrow.` };
 
-  let chatId = chatIdIn && UUID.test(chatIdIn) ? chatIdIn : null;
-  if (chatId) {
-    const { data } = await admin.from('zap_chats').select('id').eq('id', chatId).eq('workspace_id', ws).eq('user_id', userId).maybeSingle();
-    if (!data) chatId = null;
-  }
+  let chatId = chat?.data ? known : null;
   if (!chatId) {
     const { data, error } = await admin.from('zap_chats').insert({ workspace_id: ws, user_id: userId, title: chatTitle(text) }).select('id').single();
     if (error || !data) return { ok: false, status: 500, error: 'Could not start the chat.' };
     chatId = String(data.id);
   }
-  const { data: userMsg } = await admin.from('zap_chat_messages')
-    .insert({ chat_id: chatId, workspace_id: ws, role: 'user', text }).select('id,chat_id,role,text,cards,created_at').single();
-
-  const [{ data: past }, { data: chs }, { data: settings }, tz] = await Promise.all([
-    admin.from('zap_chat_messages').select('role,text,cards').eq('chat_id', chatId).order('created_at', { ascending: false }).limit(16),
-    admin.from('connected_channels').select('id,provider,handle,display_name,status').eq('workspace_id', ws).eq('status', 'connected').order('provider'),
-    admin.from('zap_settings').select('enabled,paused,role,goals').eq('workspace_id', ws).maybeSingle(),
-    admin.rpc('zap_timezone', { p_workspace_id: ws }).then((r) => String(r.data ?? 'UTC')),
+  const [{ data: userMsg }, { data: before }] = await Promise.all([
+    admin.from('zap_chat_messages').insert({ chat_id: chatId, workspace_id: ws, role: 'user', text }).select('id,chat_id,role,text,cards,created_at').single(),
+    admin.from('zap_chat_messages').select('id,role,text,cards').eq('chat_id', chatId).order('created_at', { ascending: false }).limit(16),
   ]);
-  const channels = (chs ?? []) as (AutoReplyChannel & { status: string })[];
+  if (userMsg) tell({ t: 'start', chat_id: chatId, user: userMsg as ChatMessageRow });
+  // Read side by side with the insert, so the new message may or may not be in it.
+  const past = ((before ?? []) as Pick<ChatMessageRow, 'id' | 'role' | 'text' | 'cards'>[]).filter((m) => m.id !== userMsg?.id).reverse();
+  const flows = await openFlows(ws, past.filter((m) => m.role === 'zap').map((m) => m.id));
+  // WhatsApp is not a place to post, and Zap does not answer there yet.
+  const channels = ((chs ?? []) as (AutoReplyChannel & { status: string })[]).filter((c) => c.provider !== 'whatsapp');
   const byId = new Map(channels.map((ch) => [ch.id, ch]));
   const label = (id: string | null | undefined) => {
     const ch = id ? byId.get(id) : undefined;
@@ -238,9 +258,9 @@ export async function chatTurn(caller: ZapChatCaller, chatIdIn: string | null, t
     `Sells: ${setup.role.sells ? 'yes' : 'no'}. Goal: ${setup.goals.main}. Posts a week: ${setup.goals.posts_per_week}. Timezone: ${tz}.`,
     `Zap is ${setup.enabled ? 'on' : 'off'}${settings?.paused ? ' and paused' : ''}.`,
     `Channels (id: name):\n${channels.map((ch) => `${ch.id}: ${channelLabel(ch)}`).join('\n') || 'none connected'}`,
+    ...(flows ? [`FLOWS IN THIS CHAT (drawn, not on yet):\n${flows}`] : []),
   ].join('\n');
-  const history = ((past ?? []) as Pick<ChatMessageRow, 'role' | 'text' | 'cards'>[]).reverse()
-    .map((m) => ({ role: m.role, text: historyText(m) }));
+  const history = [...past.map((m) => ({ role: m.role, text: historyText(m) })), { role: 'user' as const, text }];
   const today = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
 
   const zapId = crypto.randomUUID();
@@ -255,6 +275,7 @@ export async function chatTurn(caller: ZapChatCaller, chatIdIn: string | null, t
   let failed = '';
 
   for (let round = 0; round < CHAT_MAX_ROUNDS; round++) {
+    if (round) tell({ t: 'step', name: 'think' });
     const res = await askZap({ workspace_id: ws, context, history, results, today });
     steps++;
     if (!res?.ok) {
@@ -269,15 +290,20 @@ export async function chatTurn(caller: ZapChatCaller, chatIdIn: string | null, t
       say = r.say;
       break;
     }
-    for (const t of fresh) {
+    // Side by side: each one only reads, or prepares its own card.
+    const outs = await Promise.all(fresh.map(async (t) => {
       done.add(JSON.stringify(t));
-      const out = await runTool(t, ctx).catch(() => ({ result: 'That did not work right now.', cards: [] as ChatCard[] }));
-      results.push({ name: t.name, result: out.result });
+      tell({ t: 'step', name: t.name });
+      const out: { result: string; cards: ChatCard[]; ask?: string } = await runTool(t, ctx).catch(() => ({ result: 'That did not work right now.', cards: [] }));
+      return { ...out, name: t.name, read: isReadTool(t) };
+    }));
+    for (const out of outs) {
+      results.push({ name: out.name, result: out.result });
       cards.push(...out.cards);
     }
-    // Only action tools and something to say: the cards speak for themselves.
-    if (!fresh.some(isReadTool) && r.say) {
-      say = r.say;
+    const settled = settleTurn(r.say, outs.map((o) => ({ read: o.read, cards: o.cards.length, ask: o.ask })));
+    if (settled) {
+      say = settled;
       break;
     }
   }

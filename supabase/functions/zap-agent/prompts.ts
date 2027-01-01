@@ -63,6 +63,8 @@ export interface VoiceExample {
 export interface Voice {
   profile: string;
   examples: VoiceExample[];
+  /** network → the account's own posts there, word for word (post drafts). */
+  samples: Record<string, string[]>;
 }
 
 export function readVoice(v: unknown): Voice {
@@ -74,8 +76,18 @@ export function readVoice(v: unknown): Voice {
       // deno-lint-ignore no-explicit-any
       .map((e: any) => ({ source: clip(e?.source, 20), asked: clip(e?.asked, 400), said: clip(e?.said, 700) }))
       .filter((e) => e.said),
+    samples: Object.fromEntries(
+      Object.entries(o.samples && typeof o.samples === "object" ? (o.samples as Record<string, unknown>) : {})
+        .slice(0, 12)
+        .map(([p, list]) => [p, (Array.isArray(list) ? list : []).map((t) => clip(t, 500)).filter(Boolean).slice(0, 10)] as [string, string[]])
+        .filter(([, list]) => list.length),
+    ),
   };
 }
+
+/** Their rough edges are the voice. The exact spelling rates are applied after (_shared/spelling.ts). */
+const AS_THEY_WRITE =
+  "Keep their rough edges: short forms, missing letters, typos they repeat, small letters, missing full stops, slang and mixed languages. Never correct, tidy or translate them.";
 
 /** How the account replies: the learned profile and real past exchanges. */
 export function replyVoiceBlock(v: Voice): string {
@@ -86,6 +98,7 @@ export function replyVoiceBlock(v: Voice): string {
       "REAL REPLIES this account wrote before, most similar first:\n" +
         fenced(v.examples.map((e) => `Them: ${e.asked || "(no text)"}\nUs: ${e.said}`).join("\n\n")) +
         "\nThis is the voice to copy: same length, warmth, punctuation, capital letters, slang and emoji habits. " +
+        `${AS_THEY_WRITE} ` +
         "If they answer in three words, answer in three words. Copy the voice only: their facts may be out of date, " +
         "and [name], [link], [phone], [email], [handle], [number] mark removed details, so never write those.",
     );
@@ -180,7 +193,7 @@ export function voicePrompt(replies: VoiceExample[], captions: string[], measure
     "You study how one social media account writes, so another writer can reply and post exactly like it.",
     "Output 6 to 12 short bullet points starting with \"- \", at most 180 words, no heading, no preamble.",
     "Cover what the samples show, replies first: usual reply length, greeting or none, sign-off or none, capital letters and punctuation,",
-    "slang and contractions, emoji (which ones, how often), languages and when they switch, humour, how warm or dry,",
+    "slang, short forms and typos they repeat (as habits to keep, never as mistakes), emoji (which ones, how often), languages and when they switch, humour, how warm or dry,",
     "how they handle praise, questions, prices and complaints. Then one or two bullets on how their captions differ.",
     "Say only what the samples show. If there are few replies, say the reply voice is based on few samples and lean on the captions' tone.",
     "Never quote whole samples, never include facts, prices, names or links, never mention AI.",
@@ -225,6 +238,12 @@ export function postPrompt(input: {
   const nets = input.networks
     .map((n) => `- "${n.provider}" (${platformLabel(n.provider)}): at most ${n.limit} characters${n.needs === "media" ? ", only if you pick a photo or video" : ""}`)
     .join("\n");
+  // Their own posts, network by network; the same text on two networks once.
+  const shown = new Set<string>();
+  const own = input.networks.flatMap((n) => {
+    const list = (input.voice.samples[n.provider] ?? []).filter((t) => !shown.has(t) && shown.add(t));
+    return list.length ? [`${platformLabel(n.provider)}:\n${list.join("\n---\n")}`] : [];
+  });
   const system = [
     "You are Zap, planning one social media post for this account. You write as the account itself.",
     'Return JSON only: {"action": "post"|"nothing", "topic": "...", "reason": "...", "notes": [numbers], "media": number|null, "captions": {"<network>": "..."}}.',
@@ -236,17 +255,27 @@ export function postPrompt(input: {
     "WHAT TO WRITE:",
     ...(input.brief ? [
       "- The owner asked for a post about what OWNER ASKED says. Write about that, still using only true facts.",
+      "- What the owner says there is true, their own feelings and opinions included. Add no other claims.",
+      "- If it holds a post of theirs as an example, keep its shape: the same kind of opening, length, rhythm and ending. Change only what it is about.",
       "- If you write more than one post for the same request, take a different angle each time.",
     ] : []),
     "- One idea, useful or interesting to this account's followers. Not an advert unless the goal or the notes call for one.",
     "- Pick something RECENT POSTS have not covered. Never repeat a recent post, its joke or its opening.",
     "- Use only facts from FACTS, NOTES and WHO YOU ARE. Never invent prices, discounts, dates, events, numbers, results, quotes, customers or links.",
-    "- Nothing that depends on news, weather or what day it is, unless NOTES say so.",
-    '- If there is nothing true and worthwhile to say, return "nothing" with the reason. That is better than filler.',
+    `- Nothing that depends on news, weather or what day it is, unless NOTES${input.brief ? " or OWNER ASKED" : ""} say so.`,
+    input.brief
+      ? '- Never return "nothing" because you can\'t check what the owner says, or because it is small or everyday: they asked for this post. Only when it would hurt someone.'
+      : '- If there is nothing true and worthwhile to say, return "nothing" with the reason. That is better than filler.',
     "",
     "CAPTIONS, one per network below, each written for that network rather than copied:",
     nets,
-    "- Each must stand on its own and stay well under its limit. First line earns the second.",
+    "- Each must stand on its own and stay well under its limit.",
+    ...(own.length ? [
+      "- It must read as if the owner typed it on their phone. Copy how THEIR OWN POSTS on that network are written: length, opening, line breaks, language mix, capital letters, punctuation, emoji.",
+      `- ${AS_THEY_WRITE}`,
+      "- One passing thought in one line is a complete post when that is how they write. Add no hook, moral, summary, question, call to action or emoji they would not add.",
+      "- Copy how they write, not what those posts say: their facts may be out of date.",
+    ] : ["- First line earns the second."]),
     "- Hashtags only if this account's own captions use them, at most 3. No em dashes. No placeholders in brackets.",
     "- Don't claim to show a picture unless you pick one. Leave out footers such as \"Schedule with ...\".",
     "",
@@ -264,7 +293,8 @@ export function postPrompt(input: {
     input.notes.length ? `NOTES:\n${fenced(input.notes.map((n, i) => `[${i + 1}] ${n.title ? `${n.title}: ` : ""}${n.body}`).join("\n\n"))}` : "NOTES: none.",
     input.media.length ? `PHOTOS AND VIDEOS:\n${fenced(input.media.map((m, i) => `[${i + 1}] ${m.kind}: ${m.about}`).join("\n"))}` : "PHOTOS AND VIDEOS: none.",
     voice,
-    input.voice.examples.length ? `THEIR BEST CAPTIONS (for the voice only):\n${fenced(input.voice.examples.map((e) => e.said).join("\n\n---\n\n"))}` : "",
+    own.length ? `THEIR OWN POSTS, word for word:\n${fenced(own.join("\n\n===\n\n"))}` : "",
+    !own.length && input.voice.examples.length ? `THEIR BEST CAPTIONS (for the voice only):\n${fenced(input.voice.examples.map((e) => e.said).join("\n\n---\n\n"))}` : "",
     input.recent.length ? `RECENT POSTS (do not repeat):\n${fenced(input.recent.map((r) => `- ${r.replace(/\s+/g, " ")}`).join("\n"))}` : "",
     performanceBlock(input.performance),
   ].filter(Boolean).join("\n\n");
@@ -294,8 +324,8 @@ export const CHAT_TOOLS = [
   'schedule {"days": 1-14}: posts already scheduled',
   "rules {}: the auto-reply rules (keyword, reply, DM)",
   "settings {}: what Zap may do per channel, paused or not, goal, posts a week",
-  'draft_rule {"request": "what to set up, in plain words"}: drafts auto-reply rules as cards to save',
-  'draft_posts {"brief": "what the posts are about", "count": 1-3, "start": "YYYY-MM-DD" (optional)}: Zap drafts posts as cards to schedule',
+  'draft_rule {"request": "what to set up, in plain words"}: builds an auto-reply flow, drawn for the owner step by step, to turn on',
+  'draft_posts {"brief": "what the posts are about", "count": 1-3, "start": "YYYY-MM-DD" (optional)}: Zap drafts posts as cards to schedule, written the way the owner writes',
   'set_autonomy {"skill": "conversations" | "posting", "channel": "all" or a channel id, "level": "off" | "approve" | "auto"}: a card to change what Zap may do alone',
   'pause {"paused": true | false}: a card to pause or resume Zap',
   "show_flows {}: opens the canvas with the auto-reply rules drawn as flows",
@@ -327,6 +357,9 @@ export function chatPrompt(input: {
       "- To answer anything about their account, ask for the read tools first, with an empty or short say. Never guess numbers, names, times or prices: only use what RESULTS show.",
       "- When RESULTS are there, answer from them and ask for no more tools unless something is really missing.",
       "- To change anything (rules, posts, settings, pause), ask for the action tool. Then say a card is ready to check and approve. Never say it is done, saved, sent or scheduled.",
+      "- When the owner describes something that should happen by itself after a comment or message, ask for draft_rule at once, in this same answer. Do not describe the flow in words: they see it as a picture. Say in one short sentence that it is ready to look at and turn on.",
+      "- The draft_rule request must stand alone: every detail the owner gave in this chat (channel, posts, words, what to say, links). To change a flow listed under FLOWS IN THIS CHAT, send all of that flow again with the change made.",
+      "- The draft_posts brief says what to write about in the owner's own words. If they show a post of theirs to copy the style of, put that post in the brief word for word, typos included, after \"Example of my style:\". Never correct how the owner writes.",
       "- Auto-reply flows can only be: a comment or message on one channel or all, containing keywords, gets a reply, a DM, or both. Anything else (waiting days, if/else, other apps) is not possible yet: say so kindly.",
       "- X is not supported yet. Never offer to post or reply on X.",
       "- Be short and plain like a helpful colleague: no jargon, no lists longer than 5 items, no em dashes. Answer in the language the owner writes in.",
@@ -423,7 +456,7 @@ export function rulePrompt(input: {
     '  message rules need "messages", and "both" needs "DM a commenter".',
     "- Asking to send something by DM to people who comment means scope \"comments\" with comment_action \"both\".",
     '- "posts" is for comment rules: "all" unless they talk about certain posts, "latest" for their newest post, "choose" for any other certain post (they pick it on screen, so never ask which one).',
-    "- Text uses the account's voice. {{first_name}} puts in the person's first name. No other placeholders.",
+    "- Text uses the account's voice, with the spellings and short forms they really use. Words the owner gives you to send stay exactly as typed. {{first_name}} puts in the person's first name. No other placeholders.",
     "- Use only facts and links from the REQUEST and FACTS. Links belong in the DM text, not in a public reply.",
     '- If something you need is missing (which link, what price, what to say), return "rules": [] and ask for it in "question", in one short sentence.',
     '- If it can\'t be done with keyword rules (for example posting, following people or messaging strangers), return no rules and say so in "question".',

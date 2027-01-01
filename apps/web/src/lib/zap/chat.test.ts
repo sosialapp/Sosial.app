@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { chatTitle, historyText, mondayOf, readChatReply, readTool, todayIn } from './chat';
+import { chatTitle, historyText, mondayOf, readChatReply, readTool, settleTurn, todayIn } from './chat';
+
+describe('settleTurn', () => {
+  it('ends the turn when everything Zap prepared worked', () => {
+    expect(settleTurn('Your flow is ready.', [{ read: false, cards: 1 }])).toBe('Your flow is ready.');
+    expect(settleTurn('', [{ read: false, cards: 1 }])).toBeNull();
+  });
+  it('asks instead of saying it is ready when nothing was made', () => {
+    expect(settleTurn('Your flow is ready.', [{ read: false, cards: 0, ask: 'Which price list?' }])).toBe('Which price list?');
+    expect(settleTurn('One is ready.', [{ read: false, cards: 1, ask: 'And the link?' }])).toBe('One is ready.\n\nAnd the link?');
+  });
+  it('goes back to the AI after a read or a failure', () => {
+    expect(settleTurn('Ready.', [{ read: true, cards: 1 }])).toBeNull();
+    expect(settleTurn('Ready.', [{ read: false, cards: 0 }])).toBeNull();
+    expect(settleTurn('Ready.', [{ read: false, cards: 1 }, { read: false, cards: 0 }])).toBeNull();
+    expect(settleTurn('Hello', [])).toBeNull();
+  });
+});
 
 describe('readTool', () => {
   it('clamps and checks arguments', () => {

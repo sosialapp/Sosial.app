@@ -117,6 +117,12 @@ export function reportHtml(v: ReportEmail): string {
   const followerLine = followers && num(followers.channels) > 0
     ? `<p style="margin:0 0 22px;font-family:${FONT};font-size:14px;line-height:1.6;color:${SOFT};">Followers: ${fmt(followers.now)} (${num(followers.change) >= 0 ? "+" : ""}${fmt(followers.change)} this week).</p>`
     : "";
+  // Each YouTube channel on its own line, never added to the numbers above.
+  const youtube = (Array.isArray(v.stats.youtube) ? v.stats.youtube : []).slice(0, 5)
+    .map((y: any) => `<b>${esc(y.name)}</b>: ${fmt(y.views)} views on ${fmt(y.videos)} ${num(y.videos) === 1 ? "video" : "videos"} from last week${y.subscribers == null ? "" : `, ${fmt(y.subscribers)} subscribers`}`);
+  const youtubeLine = youtube.length
+    ? `<p style="margin:0 0 22px;font-family:${FONT};font-size:14px;line-height:1.6;color:${SOFT};">On YouTube, not counted above:<br>${youtube.join("<br>")}</p>`
+    : "";
   const waiting = num(v.stats.zap?.waiting_now);
   const waitingLine = waiting > 0
     ? `<p style="margin:0 0 22px;font-family:${FONT};font-size:14px;line-height:1.6;color:${SOFT};"><b>${fmt(waiting)} ${waiting === 1 ? "thing is" : "things are"} waiting for your OK</b> in Zap.</p>`
@@ -154,6 +160,7 @@ ${list("Keep an eye on", strs(v.review.watch, 2))}
 ${list("Next week", strs(v.review.next_week, 3))}
 ${topBox}
 ${followerLine}
+${youtubeLine}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 26px;">
   <tr><td align="center" bgcolor="${ACCENT}" style="border-radius:12px;">
     <a href="${SITE}/zap?tab=report" target="_blank" style="display:inline-block;padding:15px 30px;font-family:${FONT};font-size:16px;font-weight:700;line-height:1;color:${INK};text-decoration:none;border-radius:12px;">Open the full report&nbsp;&rarr;</a>

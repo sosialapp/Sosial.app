@@ -27,7 +27,7 @@ export const dynamic = 'force-dynamic';
 
 /** Zap (docs/zap-plan.md): the activity feed, report and setup. Who gets it is
  *  set in zap_config (p304): the beta list or everyone, and which plans. */
-export default async function ZapRoute({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function ZapRoute({ searchParams }: { searchParams: Promise<{ tab?: string; chat?: string }> }) {
   const sp = await searchParams;
   const initialTab = sp.tab === 'report' || sp.tab === 'setup' || sp.tab === 'activity' || sp.tab === 'chat' || sp.tab === 'flows' ? sp.tab : undefined;
   const ctx = await getWorkspaceContext();
@@ -79,7 +79,8 @@ export default async function ZapRoute({ searchParams }: { searchParams: Promise
     canManage,
     initialSetup: setupFromRow(settings.data),
     initialPaused: settings.data?.paused === true,
-    channels: (channels.data ?? []) as unknown as (AutoReplyChannel & { status: string })[],
+    // Zap does not answer on WhatsApp yet.
+    channels: ((channels.data ?? []) as unknown as (AutoReplyChannel & { status: string })[]).filter((c) => c.provider !== 'whatsapp'),
     status,
     initialActions: [...((waiting.data ?? []) as unknown as ZapActionRow[]), ...((recent.data ?? []) as unknown as ZapActionRow[])],
     reports: (reports.data ?? []) as unknown as ZapReportRow[],
@@ -96,6 +97,7 @@ export default async function ZapRoute({ searchParams }: { searchParams: Promise
         <ZapScreen
           page={page}
           plan={ent.plan}
+          initialChat={typeof sp.chat === 'string' ? sp.chat : undefined}
           initialRules={(rules.data ?? []) as unknown as AutoReplyRule[]}
           initialSettings={(replySettings.data as AutoReplySettings | null) ?? { workspace_id: ws, paused: false, dry_run: false }}
         />

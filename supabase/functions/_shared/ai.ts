@@ -21,7 +21,7 @@
 // KEEP the provider list and default models in lockstep with
 // apps/web/src/lib/ai/providers.ts.
 
-import { chatSettings, OPENAI_MODEL } from "./openaiModel.ts";
+import { chatSettings, type Effort, OPENAI_MODEL } from "./openaiModel.ts";
 import { type AiGateContext, callerId, gateAiCredits, refundAiCredits } from "./usage.ts";
 import { type AiAction, costOf } from "./aiCredits.ts";
 import { resolveWorkspace } from "./contentBank.ts";
@@ -61,6 +61,8 @@ export interface AiRequest {
   json?: boolean;
   temperature?: number;
   maxTokens: number;
+  /** "low" when someone is waiting on screen (OpenAI thinking models; ignored elsewhere) */
+  effort?: Effort;
   /** live web search where the provider has it (OpenAI, Anthropic); ignored elsewhere */
   search?: boolean;
   timeoutMs?: number;
@@ -213,7 +215,7 @@ export async function startAiCall(
     const platform = platformAi();
     if (!platform) return { ok: false, message: notConfigured(), status: 402 };
     const gate = await gateAiCredits(ctx, action, requestId);
-    if (!gate.ok) return { ok: false, message: gate.message ?? "AI credits reached.", status: gate.status ?? 402 };
+    if (!gate.ok) return { ok: false, message: gate.message ?? "Out of credits for this month.", status: gate.status ?? 402 };
     return {
       ok: true,
       target: platform,
@@ -266,10 +268,10 @@ export async function startAiForWorkspace(
     payload = (await res.json().catch(() => null)) as Charge | null;
   } catch {
     // Fail closed: never give away paid AI because the ledger was unreachable.
-    return { ok: false, message: "Could not check AI credits. Try again.", status: 503 };
+    return { ok: false, message: "Could not check your credits. Try again.", status: 503 };
   }
   if (!payload || payload.ok !== true) {
-    return { ok: false, message: payload?.message ?? "Out of AI credits for this month.", status: payload?.status ?? 402 };
+    return { ok: false, message: payload?.message ?? "Out of credits for this month.", status: payload?.status ?? 402 };
   }
   return {
     ok: true,
@@ -357,7 +359,7 @@ async function chatCompletions(t: AiTarget, r: AiRequest, timeoutMs: number): Pr
   const body: Record<string, unknown> = { model: t.model, messages };
   if (t.provider === "openai") {
     // gpt-5+ rejects temperature and wants max_completion_tokens (openaiModel.ts).
-    Object.assign(body, chatSettings(t.model, { temperature: r.temperature, maxTokens: r.maxTokens }));
+    Object.assign(body, chatSettings(t.model, { temperature: r.temperature, maxTokens: r.maxTokens, effort: r.effort }));
   } else {
     body["max_tokens"] = r.maxTokens;
     if (r.temperature !== undefined) body["temperature"] = r.temperature;

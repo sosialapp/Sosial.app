@@ -3,6 +3,7 @@
 // The provider adapters with fetch stubbed: what each provider is sent, and
 // how its reply and its errors come back. No network, no keys.
 import assert from "node:assert/strict";
+import { chatSettings } from "./openaiModel.ts";
 import { aiComplete, AiError, type AiTarget, cleanBaseUrl, FREE_ADAPT_MESSAGE, FREE_THREAD_MESSAGE, jsonText, loadWorkspaceAi, startAiCall } from "./ai.ts";
 
 type Seen = { url: string; headers: Record<string, string>; body: any };
@@ -212,4 +213,11 @@ Deno.test("free plan: single posts, one-version callers, paid plans and a failed
   } finally {
     restore();
   }
+});
+
+Deno.test("openai: a low effort goes to thinking models only", () => {
+  assert.equal(chatSettings("gpt-6-luna", { maxTokens: 100, effort: "low" }).reasoning_effort, "low");
+  assert.equal("reasoning_effort" in chatSettings("gpt-6-luna", { maxTokens: 100 }), false);
+  assert.equal("reasoning_effort" in chatSettings("gpt-4o-mini", { maxTokens: 100, effort: "low" }), false);
+  assert.equal("reasoning_effort" in chatSettings("gpt-5-chat-latest", { maxTokens: 100, effort: "low" }), false);
 });

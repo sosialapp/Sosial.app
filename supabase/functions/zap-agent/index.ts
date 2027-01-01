@@ -5,7 +5,8 @@
 // POST (Authorization: Bearer <INBOX_COPILOT_TOKEN or the service role key>)
 //   { task, workspace_id, ... }
 //   conversation  one comment or DM → { action, reply, reason, intent, facts_text }
-//   voice         past replies and captions → { profile }
+//   voice         past replies and captions → { profile, habits } (habits: how
+//                 they really spell, counted from `samples`)
 //   post          one calendar day → { post }
 //   rule          a request in plain words → { result: { rules, question } }
 //   review        last week's numbers → { review } (weekly report, Phase 5)
@@ -14,7 +15,8 @@
 //   → 200 { ok: true, ..., model, byo, prompt_chars } or { ok: false, error, status }
 //
 // The AI only ever fills in a fixed form. The caller checks the answer and
-// stores it as a proposal: this function sends and saves nothing.
+// stores it as a proposal: this function sends and saves nothing. Replies and
+// posts come back spelled the owner's way when the voice has habits.
 //
 // Cost: Zap has its own monthly limits (zap_consume, charged by the worker),
 // so no AI credits are taken here. The workspace's own AI key is used when it
@@ -25,6 +27,9 @@ import { aiComplete, AiError, type AiTarget, loadWorkspaceAi, platformAi } from 
 import { loadBankForPrompt } from "../_shared/contentBank.ts";
 import { noDash, noDashDeep } from "../_shared/noDash.ts";
 import { cleanCard } from "../_shared/styleCard.ts";
+import {
+  applySpelling, habitsFor, measureHabits, readGroups, readHabits, spellingLine, spellingPrompt, wordCounts,
+} from "../_shared/spelling.ts";
 import {
   chatPrompt, clip, conversationPrompt, describe, fenced, intentPrompt, postPrompt, type PostNetwork, readVoice, reviewPrompt, rulePrompt,
   type ThreadLine, voicePrompt,
@@ -50,13 +55,19 @@ function authorized(req: Request): boolean {
     .some((secret) => sameSecret(token, secret));
 }
 
+/** The text at the owner's own spelling rates, unless that no longer fits. */
+function spelled(text: string, scope: string, limit: number, habits: ReturnType<typeof readHabits>): string {
+  const out = applySpelling(text, habitsFor(habits, scope));
+  return out.length > limit && text.length <= limit ? text : out;
+}
+
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 const texts = (v: unknown, max: number, chars: number): string[] => list(v, max).map((x) => clip(x, chars)).filter(Boolean);
 
 async function ask(
   target: AiTarget,
   prompt: { system: string; user: string },
-  opts: { json: boolean; temperature: number; maxTokens: number; timeoutMs: number },
+  opts: { json: boolean; temperature: number; maxTokens: number; timeoutMs: number; effort?: "low" },
 ): Promise<string> {
   return await aiComplete(target, { system: prompt.system, user: prompt.user, ...opts });
 }
@@ -89,6 +100,7 @@ serve(async (req: Request): Promise<Response> => {
   const done = (prompt: { system: string; user: string }, extra: Body) =>
     json({ ok: true, ...extra, model: target.model, byo: target.byo, prompt_chars: prompt.system.length + prompt.user.length });
   const voice = readVoice(body["voice"]);
+  const habits = readHabits((body["voice"] as Body | undefined)?.["habits"]);
   const pageFacts = clip(body["page_facts"], 6000);
 
   try {
@@ -120,7 +132,7 @@ serve(async (req: Request): Promise<Response> => {
       const parsed = JSON.parse(raw) as Body;
       return done(prompt, {
         action: parsed.action,
-        reply: noDash(clip(parsed.reply, limit + 200)),
+        reply: spelled(noDash(clip(parsed.reply, limit + 200)), "replies", limit, habits),
         reason: clip(parsed.reason, 160),
         intent: parsed.intent,
         // The worker checks prices and links in the reply against this.
@@ -129,16 +141,27 @@ serve(async (req: Request): Promise<Response> => {
     }
 
     if (task === "voice") {
-      const replies = (
-        list(body["replies"], 40)
-          .map((e: any) => ({ source: clip(e?.source, 20), asked: clip(e?.asked, 300), said: clip(e?.said, 500) }))
-          .filter((e) => e.said),
-      );
+      const replies = list(body["replies"], 40)
+        .map((e: any) => ({ source: clip(e?.source, 20), asked: clip(e?.asked, 300), said: clip(e?.said, 500) }))
+        .filter((e) => e.said);
       const captions = texts(body["captions"], 15, 700);
       if (!replies.length && !captions.length) return json({ ok: false, error: "Nothing to learn from.", status: 400 }, 400);
       const prompt = voicePrompt(replies, captions, clip(body["measured"], 1000));
-      const raw = await ask(target, prompt, { json: false, temperature: 0.2, maxTokens: 700, timeoutMs: 40_000 });
-      return done(prompt, { profile: noDash(cleanCard(raw, 1800)) });
+      const samples = list(body["samples"], 600)
+        .map((s: any) => ({ scope: clip(s?.scope, 30), text: clip(s?.text, 3000) }))
+        .filter((s) => s.scope && s.text);
+      const counts = wordCounts(samples.map((s) => s.text));
+      const [raw, groups] = await Promise.all([
+        ask(target, prompt, { json: false, temperature: 0.2, maxTokens: 700, timeoutMs: 40_000 }),
+        // Without the model's help the well known spellings still count.
+        counts.length
+          ? ask(target, spellingPrompt(counts), { json: true, temperature: 0, maxTokens: 2500, timeoutMs: 40_000, effort: "low" })
+            .then((r) => JSON.parse(r)).catch(() => null)
+          : null,
+      ]);
+      const learned = measureHabits(samples, readGroups(groups, counts));
+      const line = spellingLine(learned["all"] ?? learned["replies"]);
+      return done(prompt, { profile: [line, noDash(cleanCard(raw, 1800))].filter(Boolean).join("\n"), habits: learned });
     }
 
     if (task === "post") {
@@ -167,7 +190,15 @@ serve(async (req: Request): Promise<Response> => {
         brief: clip(body["brief"], 600) || undefined,
       });
       const raw = await ask(target, prompt, { json: true, temperature: 0.8, maxTokens: 2500, timeoutMs: 42_000 });
-      return done(prompt, { post: noDashDeep(JSON.parse(raw)) });
+      const post = noDashDeep(JSON.parse(raw)) as Body;
+      const captions = post?.["captions"];
+      if (captions && typeof captions === "object") {
+        for (const n of networks) {
+          const c = (captions as Body)[n.provider];
+          if (typeof c === "string") (captions as Body)[n.provider] = spelled(c, n.provider, n.limit, habits);
+        }
+      }
+      return done(prompt, { post });
     }
 
     if (task === "chat") {
@@ -178,7 +209,7 @@ serve(async (req: Request): Promise<Response> => {
       if (!history.length) return json({ ok: false, error: "history is required.", status: 400 }, 400);
       const results = list(body["results"], 6).map((r: any) => ({ name: clip(r?.name, 40), result: clip(r?.result, 6000) }));
       const prompt = chatPrompt({ context: clip(body["context"], 6000), history, results, today: clip(body["today"], 80) || new Date().toUTCString() });
-      const raw = await ask(target, prompt, { json: true, temperature: 0.4, maxTokens: 1200, timeoutMs: 45_000 });
+      const raw = await ask(target, prompt, { json: true, temperature: 0.4, maxTokens: 1200, timeoutMs: 45_000, effort: "low" });
       return done(prompt, { reply: noDashDeep(JSON.parse(raw)) });
     }
 
@@ -213,7 +244,7 @@ serve(async (req: Request): Promise<Response> => {
       facts: pageFacts,
       voice,
     });
-    const raw = await ask(target, prompt, { json: true, temperature: 0.3, maxTokens: 2000, timeoutMs: 60_000 });
+    const raw = await ask(target, prompt, { json: true, temperature: 0.3, maxTokens: 2000, timeoutMs: 60_000, effort: "low" });
     return done(prompt, { result: noDashDeep(JSON.parse(raw)) });
   } catch (e) {
     const message = e instanceof AiError ? e.message : "The AI sent back an unusable answer.";

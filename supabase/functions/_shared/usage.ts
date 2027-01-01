@@ -109,13 +109,13 @@ export async function gateAiCredits(
     payload = (await json(res)) as typeof payload;
   } catch {
     // A gate failure must not silently give away paid AI, fail closed.
-    return { ok: false, message: "Could not check your AI credits. Try again.", status: 503 };
+    return { ok: false, message: "Could not check your credits. Try again.", status: 503 };
   }
 
   if (!payload || payload.ok !== true) {
     return {
       ok: false,
-      message: payload?.message ?? "You're out of AI credits for this month.",
+      message: payload?.message ?? "You're out of credits for this month.",
       status: payload?.status ?? 402,
       remaining: payload?.remaining ?? null,
       requestId,

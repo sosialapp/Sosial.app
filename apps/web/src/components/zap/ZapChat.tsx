@@ -1,14 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, History, SquarePen, Trash2, Workflow, Zap } from 'lucide-react';
+import { ArrowUp, History, SquarePen, Trash2, Workflow } from 'lucide-react';
+import SosialBolt from '@/components/SosialBolt';
 import type { ChatCard, ChatMessageRow, ChatRow } from '@/lib/zap/chat';
 import type { ZapActionRow } from '@/lib/zap/feed';
 
 function ZapAvatar() {
   return (
-    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#FDF3D7]" aria-hidden="true">
-      <Zap className="h-3.5 w-3.5 fill-[#E0A12A] text-[#E0A12A]" />
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-accent-soft" aria-hidden="true">
+      <SosialBolt className="h-[17px] w-auto" />
     </span>
   );
 }
@@ -225,7 +226,7 @@ export default function ZapChat({
         {empty ? (
           <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center pb-[12vh]">
             <h1 className="mb-6 flex items-center justify-center gap-3 text-center font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
-              <Zap className="h-8 w-8 shrink-0 fill-[#F5B83D] text-[#F5B83D]" aria-hidden="true" />
+              <SosialBolt className="h-9 w-auto shrink-0" />
               {name ? `What should we do, ${name}?` : 'What should we do today?'}
             </h1>
             {error ? <p className="mb-3 rounded-2xl bg-[#FBE9E7] px-3 py-2 text-sm font-semibold text-[#9F2F2D]">{error}</p> : null}

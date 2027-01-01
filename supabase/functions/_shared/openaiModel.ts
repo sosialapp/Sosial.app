@@ -13,12 +13,20 @@ export const OPENAI_MODEL = Deno.env.get("OPENAI_MODEL") || "gpt-6-luna";
 
 const legacy = (model: string) => /^gpt-4/i.test(model);
 
+/** How long the model may think before it answers. Its own default is medium. */
+export type Effort = "low" | "medium" | "high";
+
 /** Chat Completions settings for `model`: temperature + token cap in the form it accepts. */
-export function chatSettings(model: string, opt: { temperature?: number; maxTokens: number }): Record<string, unknown> {
+export function chatSettings(model: string, opt: { temperature?: number; maxTokens: number; effort?: Effort }): Record<string, unknown> {
   if (legacy(model)) {
     return { ...(opt.temperature !== undefined ? { temperature: opt.temperature } : {}), max_tokens: opt.maxTokens };
   }
-  return { max_completion_tokens: Math.max(opt.maxTokens * 4, 4000) };
+  // Only the gpt-5 and gpt-6 thinking models take an effort (their -chat versions refuse it).
+  const thinks = /^gpt-[56]/i.test(model) && !/chat/i.test(model);
+  return {
+    max_completion_tokens: Math.max(opt.maxTokens * 4, 4000),
+    ...(opt.effort && thinks ? { reasoning_effort: opt.effort } : {}),
+  };
 }
 
 /** Responses API output cap: same headroom for reasoning on newer models. */

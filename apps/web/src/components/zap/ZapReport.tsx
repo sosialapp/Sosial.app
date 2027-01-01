@@ -51,6 +51,7 @@ function Report({ r }: { r: ZapReportRow }) {
   const less = list(review.focus?.less);
   const top = Array.isArray(stats.top) ? stats.top : [];
   const networks = Array.isArray(stats.networks) ? stats.networks : [];
+  const youtube = Array.isArray(stats.youtube) ? stats.youtube : [];
   const formats = Array.isArray(stats.formats) ? stats.formats : [];
   const waiting = Number(stats.zap?.waiting_now) || 0;
 
@@ -144,9 +145,20 @@ function Report({ r }: { r: ZapReportRow }) {
         </div>
       ) : null}
 
+      {youtube.length ? (
+        <div>
+          <Table
+            title="YouTube this week"
+            head={['Channel', 'Subscribers', 'Videos', 'Views', 'Likes', 'Comments']}
+            rows={youtube.map((y: any) => [String(y.name), y.subscribers ?? '-', y.videos, y.views, y.likes, y.comments])}
+          />
+          <p className="mt-2 px-1 text-xs text-muted">Each channel on its own, exactly as YouTube counts it. Not part of the numbers above.</p>
+        </div>
+      ) : null}
+
       <p className="text-xs text-muted">
         Time saved is an estimate: about 2 minutes a reply, 3 a message, 20 a post and 10 a rule. Deals are conversations you marked as a deal in Activity, paid
-        shop orders and form sign-ups on your link page. Views and likes are from every post of yours, not only Zap's.
+        shop orders and form sign-ups on your link page. Views and likes are from every post of yours, not only Zap's{youtube.length ? ', without YouTube' : ''}.
       </p>
     </article>
   );

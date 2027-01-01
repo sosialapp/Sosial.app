@@ -35,6 +35,8 @@ export default function FlowCanvas({
   selected,
   run,
   disabled,
+  minHeight = 380,
+  drawIn,
   onSelect,
   onAdd,
 }: {
@@ -46,6 +48,10 @@ export default function FlowCanvas({
   selected: FlowStep | null;
   run: FlowRun | null;
   disabled?: boolean;
+  /** Room for one row of steps, so it still reads as a canvas. */
+  minHeight?: number;
+  /** Draw it step by step when it first shows (a flow Zap just made). */
+  drawIn?: boolean;
   onSelect: (s: FlowStep) => void;
   onAdd: (s: 'reply' | 'dm') => void;
 }) {
@@ -74,8 +80,7 @@ export default function FlowCanvas({
   const w = wide ? Math.min(MAX_W, (width - PAD * 2 - GAP * 2) / 3) : Math.min(300, Math.max(0, width - PAD * 2));
   const colH = thens.length * H + (thens.length - 1) * 26;
   const left = wide ? Math.max(PAD, (width - (w * 3 + GAP * 2)) / 2) : Math.max(PAD, (width - w) / 2);
-  // Room above and below, so one row of steps still reads as a canvas.
-  const top = wide ? Math.max(PAD, (380 - colH) / 2) : PAD;
+  const top = wide ? Math.max(PAD, (minHeight - colH) / 2) : PAD;
   const midY = top + (colH - H) / 2;
   const at: { when: Box; if: Box; then: Box[] } = wide
     ? {
@@ -121,8 +126,8 @@ export default function FlowCanvas({
         type="button"
         aria-pressed={selected === s}
         onClick={() => onSelect(s)}
-        style={{ left: pos.x, top: pos.y, width: w, height: H }}
-        className={`flow-node ${selected === s ? 'is-on' : ''} ${gap ? 'is-gap' : ''} ${ok ? 'is-ok' : ''} ${stop ? 'is-stop' : ''}`}
+        style={{ left: pos.x, top: pos.y, width: w, height: H, animationDelay: drawIn ? `${s === 'when' ? 0 : s === 'if' ? 260 : 520}ms` : undefined }}
+        className={`flow-node ${drawIn ? 'is-in' : ''} ${selected === s ? 'is-on' : ''} ${gap ? 'is-gap' : ''} ${ok ? 'is-ok' : ''} ${stop ? 'is-stop' : ''}`}
       >
         <span className="flex items-center gap-2">
           <span className="flow-icon">{icon}</span>
@@ -142,12 +147,18 @@ export default function FlowCanvas({
   };
 
   return (
-    <div ref={box} className="flow-canvas" style={{ height: width ? height : 380 }}>
+    <div ref={box} className="flow-canvas" style={{ height: width ? height : minHeight }}>
       {width ? (
         <>
           <svg aria-hidden="true" className="absolute inset-0 h-full w-full">
-            {lines.map((l) => (
-              <path key={l.key} d={l.d} className={`flow-line ${l.hot ? 'is-hot' : ''} ${l.ghost ? 'is-ghost' : ''}`} />
+            {lines.map((l, i) => (
+              <path
+                key={l.key}
+                d={l.d}
+                pathLength={drawIn ? 1 : undefined}
+                style={drawIn ? { animationDelay: `${i ? 400 : 140}ms` } : undefined}
+                className={`flow-line ${drawIn ? 'is-draw' : ''} ${l.hot ? 'is-hot' : ''} ${l.ghost ? 'is-ghost' : ''}`}
+              />
             ))}
           </svg>
           {node(

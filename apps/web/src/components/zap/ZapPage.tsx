@@ -77,7 +77,8 @@ export default function ZapPage({
   onFlows?: () => void;
 }) {
   // The chat is the front door (Phase 7); only owners and admins can talk to Zap.
-  const tabs: Tab[] = canManage ? ['chat', 'activity', 'flows', 'report', 'setup'] : ['activity', 'report', 'setup'];
+  // On computers the chat and the flows are one screen, so one tab leads back to it.
+  const tabs: Tab[] = !canManage ? ['activity', 'report', 'setup'] : onFlows ? ['flows', 'activity', 'report', 'setup'] : ['chat', 'activity', 'flows', 'report', 'setup'];
   const [tab, setTab] = useState<Tab>(
     initialTab && tabs.includes(initialTab) ? initialTab : !initialSetup.enabled ? 'setup' : canManage ? 'chat' : 'activity',
   );
@@ -282,7 +283,7 @@ export default function ZapPage({
       </p>
       {status ? <Usage status={status} /> : null}
 
-      <nav className="mt-5 flex gap-2 lg:gap-1" aria-label="Zap sections">
+      <nav className="mt-5 flex gap-2 lg:gap-1" aria-label="Zap sections" data-tour="zap-more">
         {tabs.map((t) => (
           <button
             key={t}
@@ -291,7 +292,7 @@ export default function ZapPage({
             className={`rounded-full px-4 py-2 text-sm font-bold lg:px-3.5 ${tab === t ? 'bg-ink text-paper lg:bg-card lg:text-ink' : 'bg-paper text-soft hover:text-ink lg:bg-transparent lg:text-muted'}`}
             aria-pressed={tab === t}
           >
-            {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t]}
+            {t === 'activity' && waiting.length ? `Activity (${waiting.length})` : TAB_LABEL[t === 'flows' && onFlows ? 'chat' : t]}
           </button>
         ))}
       </nav>
@@ -400,7 +401,7 @@ function Usage({ status }: { status: ZapStatus }) {
 
 /* ------------------------------------------------------------------- cards --- */
 
-function ActionCard({
+export function ActionCard({
   a,
   channel,
   canManage,

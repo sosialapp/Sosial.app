@@ -57,9 +57,12 @@ import {
   maskPersonal,
   measuredLines,
   pickExamples,
+  postSamples,
   postsPerWeek,
   readPost,
+  spellingSamples,
   trackable,
+  withoutZapPosts,
   type HourCell,
   type VoiceSources,
 } from './zapSkills';
@@ -89,6 +92,8 @@ interface ZapAgentReply {
   facts_text?: string;
   /** voice task */
   profile?: string;
+  /** How the owner really spells (supabase/functions/_shared/spelling.ts). */
+  habits?: Record<string, unknown>;
   /** post task */
   post?: unknown;
   /** review task (weekly report) */
@@ -99,6 +104,10 @@ interface ZapAgentReply {
 interface Voice {
   profile: string;
   examples: { source: string; asked: string; said: string }[];
+  /** How the owner really spells; zap-agent writes that way. */
+  habits?: Record<string, unknown>;
+  /** network → the owner's own posts there (post drafts). */
+  samples?: Record<string, string[]>;
 }
 
 interface ConsumeResult {
@@ -207,12 +216,36 @@ async function finishRun(runId: string | null, body: Record<string, unknown>): P
 /** How this account writes, with the past exchanges closest to this text. */
 async function voiceFor(workspaceId: string, text: string, kind: 'comment' | 'message' | 'caption', limit: number): Promise<Voice> {
   try {
-    const v = await callRpc<Voice | null>('zap_voice_for', { p_workspace_id: workspaceId, p_text: text.slice(0, 1000), p_kind: kind, p_limit: limit });
-    return { profile: String(v?.profile ?? ''), examples: Array.isArray(v?.examples) ? v!.examples : [] };
+    const [v, rows] = await Promise.all([
+      callRpc<Voice | null>('zap_voice_for', { p_workspace_id: workspaceId, p_text: text.slice(0, 1000), p_kind: kind, p_limit: limit }),
+      rest<{ stats: VoiceStats | null }[]>(`/rest/v1/zap_voice?workspace_id=eq.${q(workspaceId)}&select=stats`).catch(() => []),
+    ]);
+    return { profile: String(v?.profile ?? ''), examples: Array.isArray(v?.examples) ? v!.examples : [], habits: rows?.[0]?.stats?.habits ?? {} };
   } catch (e: any) {
     warn(`zap: voice not loaded (${String(e?.message ?? e).slice(0, 120)})`);
     return { profile: '', examples: [] };
   }
+}
+
+/** The owner's own posts on these networks, for a draft to sound like. */
+async function ownPosts(workspaceId: string, networks: string[]): Promise<Record<string, string[]>> {
+  try {
+    const rows = await rest<{ said: string; score: number; said_at: string; connected_channels: { provider: string } | null }[]>(
+      `/rest/v1/zap_voice_examples?workspace_id=eq.${q(workspaceId)}&source=eq.caption&select=said,score,said_at,connected_channels(provider)&order=said_at.desc&limit=100`,
+    );
+    return postSamples((rows ?? []).map((r) => ({ provider: r.connected_channels?.provider ?? '', said: r.said, score: Number(r.score) || 0, said_at: r.said_at })), networks);
+  } catch (e: any) {
+    warn(`zap: own posts not loaded (${String(e?.message ?? e).slice(0, 120)})`);
+    return {};
+  }
+}
+
+/** The text of every post Zap drafted: not to be learned from. */
+async function zapCaptions(workspaceId: string): Promise<string[]> {
+  const rows = await rest<{ payload: { captions?: Record<string, unknown> } | null }[]>(
+    `/rest/v1/zap_actions?workspace_id=eq.${q(workspaceId)}&kind=eq.post&select=payload&order=created_at.desc&limit=300`,
+  );
+  return (rows ?? []).flatMap((r) => Object.values(r.payload?.captions ?? {})).filter((t): t is string => typeof t === 'string');
 }
 
 /** What the published link pages say, as plain lines. */
@@ -533,28 +566,36 @@ const POSTS_PER_RUN = 2;
 
 interface Spend { steps: number; tokensIn: number; tokensOut: number; costMicros: number }
 
+interface VoiceStats { replies?: number; captions?: number; habits?: Record<string, unknown> }
+
 /** Learn how the account writes: once a week, or sooner while there was
- *  nothing to learn from. A failed AI call keeps the last profile. */
+ *  nothing to learn from or the spelling was never counted. A failed AI call keeps the last profile. */
 async function learnVoice(workspaceId: string, spend: Spend): Promise<string> {
-  const rows = await rest<{ profile: string; learned_at: string | null; stats: { replies?: number; captions?: number } | null }[]>(
+  const rows = await rest<{ profile: string; learned_at: string | null; stats: VoiceStats | null }[]>(
     `/rest/v1/zap_voice?workspace_id=eq.${q(workspaceId)}&select=profile,learned_at,stats`,
   );
   const last = rows?.[0];
-  const had = (last?.stats?.replies ?? 0) + (last?.stats?.captions ?? 0) > 0;
+  const had = (last?.stats?.replies ?? 0) + (last?.stats?.captions ?? 0) > 0 && !!last?.stats?.habits;
   if (last?.learned_at && had && ageMinutes(last.learned_at) < VOICE_EVERY_DAYS * 24 * 60 - 60) return 'up to date';
 
-  const src = await callRpc<VoiceSources>('zap_voice_sources', { p_workspace_id: workspaceId });
+  const [found, zapWrote] = await Promise.all([
+    callRpc<VoiceSources>('zap_voice_sources', { p_workspace_id: workspaceId }),
+    zapCaptions(workspaceId),
+  ]);
+  const src = withoutZapPosts(found, zapWrote);
   const examples = pickExamples(src);
   if (!examples.length) return 'nothing to learn from yet';
   const replies = examples.filter((e) => e.source !== 'caption');
   const captions = examples.filter((e) => e.source === 'caption');
   const measured = measuredLines(examples);
+  const samples = spellingSamples(src);
 
   const res = await callFunction<ZapAgentReply>('zap-agent', {
     task: 'voice',
     workspace_id: workspaceId,
     replies: [...replies].sort((a, b) => b.said_at.localeCompare(a.said_at)).slice(0, 40).map((e) => ({ source: e.source, asked: e.asked, said: e.said })),
     captions: captions.slice(0, 15).map((e) => e.said),
+    samples,
     measured,
   }, AI_CALL_MS);
   const rules = res?.ok ? String(res.profile ?? '').trim() : '';
@@ -573,7 +614,7 @@ async function learnVoice(workspaceId: string, spend: Spend): Promise<string> {
   await callRpc<number>('zap_voice_save', {
     p_workspace_id: workspaceId,
     p_profile: [measured, rules].filter(Boolean).join('\n'),
-    p_stats: rules ? { replies: replies.length, captions: captions.length } : {},
+    p_stats: rules ? { replies: replies.length, captions: captions.length, habits: res!.habits ?? {} } : {},
     p_examples: examples,
   });
   return `learned from ${replies.length} replies and ${captions.length} captions`;
@@ -646,8 +687,12 @@ async function proposePost(zs: ZapWorkerSettings, day: string, cal: Calendar, ru
   }
 
   try {
-    const voice = await voiceFor(ws, '', 'caption', 6);
-    const performance = await lastFocus(ws);
+    const [learned, samples, performance] = await Promise.all([
+      voiceFor(ws, '', 'caption', 6),
+      ownPosts(ws, networks.map((n) => n.provider)),
+      lastFocus(ws),
+    ]);
+    const voice: Voice = { ...learned, samples };
     const when = new Intl.DateTimeFormat('en-GB', { timeZone: cal.timezone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(slot.at);
     const res = await callFunction<ZapAgentReply>('zap-agent', {
       task: 'post',
@@ -855,6 +900,8 @@ export async function handleZapChatPost(job: Job): Promise<void> {
   const runId = await startRun(workspaceId, 'chat');
   const spend: Spend = { steps: 0, tokensIn: 0, tokensOut: 0, costMicros: 0 };
   const notes: string[] = [];
+  // The first post should already sound like the owner (no-op once learned).
+  await learnVoice(workspaceId, spend).catch((e: any) => warn(`zap_chat_post ${workspaceId}: voice ${String(e?.message ?? e).slice(0, 160)}`));
   try {
     const cal = await callRpc<Calendar>('zap_calendar', { p_workspace_id: workspaceId });
     const days = chatPostDays(typeof p.start === 'string' ? p.start : null, cal.timezone, count);

@@ -21,6 +21,8 @@ export interface WeekStats {
     prev: { posts: number; views: number; engagement: number };
     followers: { before: number; now: number; change: number; channels: number };
   };
+  /** Each YouTube channel on its own (p389). Shown to the owner, never added to the rest, not given to the AI review. */
+  youtube?: { name: string; subscribers: number | null; videos: number; views: number; likes: number; comments: number }[];
   networks: { provider: string; posts: number; views: number; engagement: number }[];
   formats: { format: string; posts: number; avg_engagement: number; avg_views: number }[];
   top: { provider: string; url?: string; text: string; format: string; views: number; engagement: number }[];
@@ -167,5 +169,6 @@ export function readReview(raw: unknown, s: WeekStats, d: Derived): Review {
 /** The data the AI sees: the week plus the derived numbers, no URLs. */
 export function reviewInput(s: WeekStats, d: Derived): string {
   const strip = (rows: { url?: string }[]) => rows.map(({ url: _u, ...rest }) => rest);
-  return JSON.stringify({ ...s, top: strip(s.top ?? []), derived: d });
+  const { youtube: _yt, ...week } = s;
+  return JSON.stringify({ ...week, top: strip(s.top ?? []), derived: d });
 }

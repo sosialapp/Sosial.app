@@ -147,6 +147,52 @@ export function pickExamples(src: VoiceSources): LearnedExample[] {
   return out;
 }
 
+const captionKey = (t: string) => normalizeMatchText(clean(t).replace(FOOTER, ''));
+
+/** The sources without posts Zap drafted, or Zap would slowly learn from itself. */
+export function withoutZapPosts(src: VoiceSources, zapWrote: string[]): VoiceSources {
+  const ours = new Set(zapWrote.map(captionKey).filter(Boolean));
+  return { ...src, captions: (src.captions ?? []).filter((c) => !ours.has(captionKey(c.said))) };
+}
+
+/** Every text the owner wrote, for counting how they really spell: replies,
+ *  and posts per network. Texts Sosial sent by itself are left out. */
+export function spellingSamples(src: VoiceSources): { scope: string; text: string }[] {
+  const automated = (src.automated ?? []).filter((t) => typeof t === 'string');
+  const ours = new Set(automated.map(captionKey).filter(Boolean));
+  const out: { scope: string; text: string }[] = [];
+  const seen = new Set<string>();
+  const add = (scope: string, raw: string) => {
+    const text = clean(raw).replace(FOOTER, '').trim();
+    const key = normalizeMatchText(text);
+    if (!key || ours.has(key) || seen.has(`${scope}|${key}`)) return;
+    seen.add(`${scope}|${key}`);
+    out.push({ scope, text });
+  };
+  for (const c of src.captions ?? []) add(c.provider, c.said);
+  for (const r of [...(src.dms ?? []), ...(src.comments ?? [])]) {
+    if (!looksLikeOurReply(clean(r.said), automated)) add('replies', maskPersonal(clean(r.said), r.person));
+  }
+  return out;
+}
+
+export interface OwnPost { provider: string; said: string; score: number; said_at: string }
+
+/** The owner's own posts to copy the style of, per network: mostly the newest,
+ *  plus the two that did best. */
+export function postSamples(posts: OwnPost[], networks: string[]): Record<string, string[]> {
+  const each = networks.length <= 2 ? 8 : 4;
+  const out: Record<string, string[]> = {};
+  for (const p of networks) {
+    const mine = posts.filter((x) => x.provider === p);
+    const best = [...mine].sort((a, b) => b.score - a.score).slice(0, 2);
+    const newest = [...mine].sort((a, b) => b.said_at.localeCompare(a.said_at));
+    const texts = [...new Set([...newest.slice(0, each - best.length), ...best, ...newest].map((x) => x.said.slice(0, 500)))].slice(0, each);
+    if (texts.length) out[p] = texts;
+  }
+  return out;
+}
+
 const median = (n: number[]) => (n.length ? [...n].sort((a, b) => a - b)[Math.floor(n.length / 2)] : 0);
 const EMOJI = /\p{Extended_Pictographic}/u;
 

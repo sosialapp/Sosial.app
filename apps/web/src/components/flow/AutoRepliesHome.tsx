@@ -109,6 +109,7 @@ export default function AutoRepliesHome({
       <CommunitySections value="auto" />
       <div className="mb-4 flex min-h-9 items-center gap-3">
         <SegmentedPills
+          tour="replies-tabs"
           ariaLabel={t('tabFlows')}
           role="tablist"
           className="w-fit"
@@ -123,9 +124,11 @@ export default function AutoRepliesHome({
         <span className="ml-auto" />
         {canEdit && rules.length ? (
           <>
-            <span className="text-[13px] text-muted">{t('repliesOn')}</span>
-            <Switch on={!settings.paused} label={t('repliesOn')} onChange={(on) => void flows.saveSettings({ paused: !on })} />
-            <button type="button" className="btn btn-bolt btn-sm ml-2" disabled={full} onClick={() => create()}>
+            <span className="flex items-center gap-3" data-tour="replies-switch">
+              <span className="text-[13px] text-muted">{t('repliesOn')}</span>
+              <Switch on={!settings.paused} label={t('repliesOn')} onChange={(on) => void flows.saveSettings({ paused: !on })} />
+            </span>
+            <button type="button" className="btn btn-bolt btn-sm ml-2" disabled={full} onClick={() => create()} data-tour="replies-new">
               <Plus className="h-4 w-4" aria-hidden="true" />
               {t('new')}
             </button>
@@ -147,7 +150,7 @@ export default function AutoRepliesHome({
               <p className="mx-auto mt-1 max-w-md text-sm text-muted">{t('emptySub')}</p>
               {canEdit ? (
                 <>
-                  <button type="button" className="btn btn-bolt mt-5" onClick={() => create()}>
+                  <button type="button" className="btn btn-bolt mt-5" onClick={() => create()} data-tour="replies-new">
                     <Plus className="h-4 w-4" aria-hidden="true" />
                     {t('new')}
                   </button>

@@ -26,10 +26,14 @@ const en: Record<string, string> = {
   tabFlows: 'Auto-replies', tabAi: 'AI replies', tabLog: 'History', new: 'New auto-reply', repliesOn: 'Replies on',
   empty: 'Answer the same question once.', emptySub: 'Pick the words. Write the reply. Sosial answers for you, day and night.', orStart: 'Or start from one of these',
   logEmpty: 'Nothing yet. Every reply shows here.', logAll: 'All', logSent: 'Sent', logNot: 'Not sent',
-  zapAsk: 'What should Zap do?', zapPh: 'When someone comments “price” on my newest post, reply and message them the price list', build: 'Build it', building: 'Zap is building your flow',
+  zapAsk: 'What should Zap do?', zapPh: 'When someone comments “price” on my newest post, reply and message them the price list', building: 'Zap is building your flow',
   ex1: 'When someone comments “price”, reply and send them my price list by message', ex2: 'Reply to “where are you?” with our address', ex3: 'When someone messages “hello”, say hi and ask what they need', ex4: 'On my newest post, send the link to everyone who comments “link”',
-  yours: 'Your flows', change: 'Ask Zap to change something', changePh: 'Make the reply shorter', apply: 'Change it', of: '{n} of {total}',
-  mChat: 'Chat with Zap', mActivity: 'Activity', mReport: 'Report', mSetup: 'Setup', menu: 'More', waiting: '{n} waiting for you', toFlows: 'Back to flows',
+  yours: 'Your flows',
+  mActivity: 'Activity', mReport: 'Report', mSetup: 'Setup', menu: 'More', waiting: '{n} waiting for you', toFlows: 'Back to flows',
+  past: 'Past chats', newChat: 'New chat', today: 'Today', yesterday: 'Yesterday', earlier: 'Earlier', noChats: 'Your chats with Zap show here.', delChat: 'Delete this chat? Flows you turned on stay on.', talkPh: 'Answer, or ask for a change',
+  edit: 'Edit', replaced: 'Replaced', doIt: 'Apply', applied: 'Applied', noAnswer: 'Zap could not answer. Try again.', postsSoon: 'Zap is writing your posts. They show here in about a minute.',
+  stThink: 'Thinking', stNumbers: 'Reading your numbers', stCalendar: 'Looking at your calendar', stSetup: 'Checking your account', stPosts: 'Starting your posts',
+  setPosts: 'Posts', setReplies: 'Replies and messages', askMe: 'Ask me first', autopilot: 'Autopilot', pauseZap: 'Pause Zap', resumeZap: 'Resume Zap',
 };
 
 const es: Record<string, string> = {
@@ -54,10 +58,14 @@ const es: Record<string, string> = {
   tabFlows: 'Respuestas automáticas', tabAi: 'Respuestas con IA', tabLog: 'Historial', new: 'Nueva respuesta', repliesOn: 'Respuestas activas',
   empty: 'Responde la misma pregunta una sola vez.', emptySub: 'Elige las palabras. Escribe la respuesta. Sosial contesta por ti, de día y de noche.', orStart: 'O empieza con una de estas',
   logEmpty: 'Nada todavía. Aquí verás cada respuesta.', logAll: 'Todas', logSent: 'Enviadas', logNot: 'No enviadas',
-  zapAsk: '¿Qué quieres que haga Zap?', zapPh: 'Cuando alguien comente “precio” en mi última publicación, responde y envíale la lista de precios', build: 'Crear', building: 'Zap está creando tu flujo',
+  zapAsk: '¿Qué quieres que haga Zap?', zapPh: 'Cuando alguien comente “precio” en mi última publicación, responde y envíale la lista de precios', building: 'Zap está creando tu flujo',
   ex1: 'Cuando alguien comente “precio”, responde y envíale mi lista de precios por mensaje', ex2: 'Responde a “¿dónde están?” con nuestra dirección', ex3: 'Cuando alguien escriba “hola”, saluda y pregunta qué necesita', ex4: 'En mi última publicación, envía el enlace a quien comente “link”',
-  yours: 'Tus flujos', change: 'Pide un cambio a Zap', changePh: 'Haz la respuesta más corta', apply: 'Cambiar', of: '{n} de {total}',
-  mChat: 'Hablar con Zap', mActivity: 'Actividad', mReport: 'Informe', mSetup: 'Ajustes', menu: 'Más', waiting: '{n} te esperan', toFlows: 'Volver a los flujos',
+  yours: 'Tus flujos',
+  mActivity: 'Actividad', mReport: 'Informe', mSetup: 'Ajustes', menu: 'Más', waiting: '{n} te esperan', toFlows: 'Volver a los flujos',
+  past: 'Chats anteriores', newChat: 'Nuevo chat', today: 'Hoy', yesterday: 'Ayer', earlier: 'Antes', noChats: 'Aquí verás tus chats con Zap.', delChat: '¿Eliminar este chat? Los flujos que activaste siguen activos.', talkPh: 'Responde o pide un cambio',
+  edit: 'Editar', replaced: 'Reemplazado', doIt: 'Aplicar', applied: 'Aplicado', noAnswer: 'Zap no pudo responder. Inténtalo otra vez.', postsSoon: 'Zap está escribiendo tus publicaciones. Aparecen aquí en un minuto.',
+  stThink: 'Pensando', stNumbers: 'Leyendo tus números', stCalendar: 'Mirando tu calendario', stSetup: 'Revisando tu cuenta', stPosts: 'Empezando tus publicaciones',
+  setPosts: 'Publicaciones', setReplies: 'Respuestas y mensajes', askMe: 'Preguntarme antes', autopilot: 'Piloto automático', pauseZap: 'Pausar Zap', resumeZap: 'Reanudar Zap',
 };
 
 const fr: Record<string, string> = {
@@ -82,10 +90,14 @@ const fr: Record<string, string> = {
   tabFlows: 'Réponses auto', tabAi: 'Réponses IA', tabLog: 'Historique', new: 'Nouvelle réponse', repliesOn: 'Réponses actives',
   empty: 'Répondez une seule fois à la même question.', emptySub: 'Choisissez les mots. Écrivez la réponse. Sosial répond pour vous, jour et nuit.', orStart: 'Ou partez d’un exemple',
   logEmpty: 'Rien pour l’instant. Chaque réponse s’affiche ici.', logAll: 'Toutes', logSent: 'Envoyées', logNot: 'Non envoyées',
-  zapAsk: 'Que doit faire Zap ?', zapPh: 'Quand quelqu’un commente « prix » sur mon dernier post, réponds et envoie-lui la liste des prix', build: 'Créer', building: 'Zap prépare votre flux',
+  zapAsk: 'Que doit faire Zap ?', zapPh: 'Quand quelqu’un commente « prix » sur mon dernier post, réponds et envoie-lui la liste des prix', building: 'Zap prépare votre flux',
   ex1: 'Quand quelqu’un commente « prix », réponds et envoie-lui mes tarifs par message', ex2: 'Réponds à « où êtes-vous ? » avec notre adresse', ex3: 'Quand quelqu’un écrit « bonjour », salue et demande son besoin', ex4: 'Sur mon dernier post, envoie le lien à ceux qui commentent « lien »',
-  yours: 'Vos flux', change: 'Demander une modification à Zap', changePh: 'Raccourcis la réponse', apply: 'Modifier', of: '{n} sur {total}',
-  mChat: 'Discuter avec Zap', mActivity: 'Activité', mReport: 'Rapport', mSetup: 'Réglages', menu: 'Plus', waiting: '{n} en attente', toFlows: 'Retour aux flux',
+  yours: 'Vos flux',
+  mActivity: 'Activité', mReport: 'Rapport', mSetup: 'Réglages', menu: 'Plus', waiting: '{n} en attente', toFlows: 'Retour aux flux',
+  past: 'Anciennes discussions', newChat: 'Nouvelle discussion', today: 'Aujourd’hui', yesterday: 'Hier', earlier: 'Avant', noChats: 'Vos discussions avec Zap s’affichent ici.', delChat: 'Supprimer cette discussion ? Les flux activés restent actifs.', talkPh: 'Répondez ou demandez une modification',
+  edit: 'Modifier', replaced: 'Remplacé', doIt: 'Appliquer', applied: 'Appliqué', noAnswer: 'Zap n’a pas pu répondre. Réessayez.', postsSoon: 'Zap écrit vos posts. Ils s’affichent ici dans une minute environ.',
+  stThink: 'Réflexion', stNumbers: 'Lecture de vos chiffres', stCalendar: 'Lecture de votre calendrier', stSetup: 'Vérification de votre compte', stPosts: 'Préparation de vos posts',
+  setPosts: 'Posts', setReplies: 'Réponses et messages', askMe: 'Me demander d’abord', autopilot: 'Pilote automatique', pauseZap: 'Mettre Zap en pause', resumeZap: 'Relancer Zap',
 };
 
 const de: Record<string, string> = {
@@ -110,10 +122,14 @@ const de: Record<string, string> = {
   tabFlows: 'Auto-Antworten', tabAi: 'KI-Antworten', tabLog: 'Verlauf', new: 'Neue Auto-Antwort', repliesOn: 'Antworten an',
   empty: 'Beantworte dieselbe Frage nur einmal.', emptySub: 'Wörter wählen. Antwort schreiben. Sosial antwortet für dich, Tag und Nacht.', orStart: 'Oder mit einem Beispiel starten',
   logEmpty: 'Noch nichts. Jede Antwort steht hier.', logAll: 'Alle', logSent: 'Gesendet', logNot: 'Nicht gesendet',
-  zapAsk: 'Was soll Zap tun?', zapPh: 'Wenn jemand „Preis“ unter meinem neuesten Beitrag kommentiert, antworte und schick die Preisliste', build: 'Erstellen', building: 'Zap baut deinen Ablauf',
+  zapAsk: 'Was soll Zap tun?', zapPh: 'Wenn jemand „Preis“ unter meinem neuesten Beitrag kommentiert, antworte und schick die Preisliste', building: 'Zap baut deinen Ablauf',
   ex1: 'Wenn jemand „Preis“ kommentiert, antworte und schick meine Preisliste per Nachricht', ex2: 'Beantworte „Wo seid ihr?“ mit unserer Adresse', ex3: 'Wenn jemand „Hallo“ schreibt, grüße und frag, was er braucht', ex4: 'Schick allen den Link, die „Link“ unter meinem neuesten Beitrag schreiben',
-  yours: 'Deine Abläufe', change: 'Zap etwas ändern lassen', changePh: 'Mach die Antwort kürzer', apply: 'Ändern', of: '{n} von {total}',
-  mChat: 'Mit Zap chatten', mActivity: 'Aktivität', mReport: 'Bericht', mSetup: 'Einrichtung', menu: 'Mehr', waiting: '{n} warten auf dich', toFlows: 'Zurück zu den Abläufen',
+  yours: 'Deine Abläufe',
+  mActivity: 'Aktivität', mReport: 'Bericht', mSetup: 'Einrichtung', menu: 'Mehr', waiting: '{n} warten auf dich', toFlows: 'Zurück zu den Abläufen',
+  past: 'Frühere Chats', newChat: 'Neuer Chat', today: 'Heute', yesterday: 'Gestern', earlier: 'Früher', noChats: 'Hier siehst du deine Chats mit Zap.', delChat: 'Diesen Chat löschen? Eingeschaltete Abläufe bleiben an.', talkPh: 'Antworte oder bitte um eine Änderung',
+  edit: 'Bearbeiten', replaced: 'Ersetzt', doIt: 'Übernehmen', applied: 'Übernommen', noAnswer: 'Zap konnte nicht antworten. Versuch es noch mal.', postsSoon: 'Zap schreibt deine Beiträge. Sie erscheinen hier in etwa einer Minute.',
+  stThink: 'Zap denkt nach', stNumbers: 'Zap liest deine Zahlen', stCalendar: 'Zap schaut in deinen Kalender', stSetup: 'Zap prüft dein Konto', stPosts: 'Zap beginnt mit deinen Beiträgen',
+  setPosts: 'Beiträge', setReplies: 'Antworten und Nachrichten', askMe: 'Erst fragen', autopilot: 'Autopilot', pauseZap: 'Zap pausieren', resumeZap: 'Zap fortsetzen',
 };
 
 const ja: Record<string, string> = {
@@ -138,10 +154,14 @@ const ja: Record<string, string> = {
   tabFlows: '自動返信', tabAi: 'AI返信', tabLog: '履歴', new: '新しい自動返信', repliesOn: '返信オン',
   empty: '同じ質問への返信は一度だけ。', emptySub: '言葉を選び、返信を書くだけ。あとは昼も夜もSosialが返信します。', orStart: '例から始める',
   logEmpty: 'まだありません。返信はすべてここに表示されます。', logAll: 'すべて', logSent: '送信済み', logNot: '未送信',
-  zapAsk: 'Zapに何を任せますか？', zapPh: '最新の投稿に「価格」とコメントした人に返信して、価格表をメッセージで送って', build: '作る', building: 'Zapがフローを作っています',
+  zapAsk: 'Zapに何を任せますか？', zapPh: '最新の投稿に「価格」とコメントした人に返信して、価格表をメッセージで送って', building: 'Zapがフローを作っています',
   ex1: '「価格」とコメントした人に返信して、価格表をメッセージで送る', ex2: '「場所はどこ？」に住所を返信する', ex3: '「こんにちは」と届いたら、あいさつして用件を聞く', ex4: '最新の投稿で「リンク」とコメントした人にリンクを送る',
-  yours: 'あなたのフロー', change: 'Zapに変更を頼む', changePh: '返信を短くして', apply: '変更', of: '{total}件中{n}件目',
-  mChat: 'Zapとチャット', mActivity: 'アクティビティ', mReport: 'レポート', mSetup: '設定', menu: 'その他', waiting: '{n}件が確認待ち', toFlows: 'フローに戻る',
+  yours: 'あなたのフロー',
+  mActivity: 'アクティビティ', mReport: 'レポート', mSetup: '設定', menu: 'その他', waiting: '{n}件が確認待ち', toFlows: 'フローに戻る',
+  past: '過去のチャット', newChat: '新しいチャット', today: '今日', yesterday: '昨日', earlier: '以前', noChats: 'Zapとのチャットはここに表示されます。', delChat: 'このチャットを削除しますか？オンにしたフローはそのまま動きます。', talkPh: '返事や変更したいことを入力',
+  edit: '編集', replaced: '新しい案に変更', doIt: '適用', applied: '適用済み', noAnswer: 'Zapが答えられませんでした。もう一度お試しください。', postsSoon: 'Zapが投稿を書いています。1分ほどでここに表示されます。',
+  stThink: '考えています', stNumbers: '数字を確認しています', stCalendar: 'カレンダーを確認しています', stSetup: 'アカウントを確認しています', stPosts: '投稿の準備をしています',
+  setPosts: '投稿', setReplies: '返信とメッセージ', askMe: '先に確認する', autopilot: '自動運転', pauseZap: 'Zapを一時停止', resumeZap: 'Zapを再開',
 };
 
 const ko: Record<string, string> = {
@@ -166,10 +186,14 @@ const ko: Record<string, string> = {
   tabFlows: '자동 답장', tabAi: 'AI 답장', tabLog: '기록', new: '새 자동 답장', repliesOn: '답장 켜짐',
   empty: '같은 질문에는 한 번만 답하세요.', emptySub: '단어를 고르고 답을 쓰면, 밤낮으로 Sosial이 대신 답합니다.', orStart: '예시로 시작하기',
   logEmpty: '아직 없습니다. 모든 답장이 여기에 표시됩니다.', logAll: '전체', logSent: '보냄', logNot: '안 보냄',
-  zapAsk: 'Zap에게 무엇을 맡길까요?', zapPh: '최신 게시물에 “가격”이라고 댓글을 달면 답하고 가격표를 메시지로 보내줘', build: '만들기', building: 'Zap이 흐름을 만드는 중',
+  zapAsk: 'Zap에게 무엇을 맡길까요?', zapPh: '최신 게시물에 “가격”이라고 댓글을 달면 답하고 가격표를 메시지로 보내줘', building: 'Zap이 흐름을 만드는 중',
   ex1: '“가격”이라고 댓글을 달면 답하고 가격표를 메시지로 보내기', ex2: '“어디예요?”에 주소로 답하기', ex3: '“안녕하세요”라고 오면 인사하고 무엇이 필요한지 묻기', ex4: '최신 게시물에 “링크”라고 댓글 단 사람에게 링크 보내기',
-  yours: '내 흐름', change: 'Zap에게 수정 요청', changePh: '답을 더 짧게', apply: '수정', of: '{total}개 중 {n}번째',
-  mChat: 'Zap과 대화', mActivity: '활동', mReport: '보고서', mSetup: '설정', menu: '더 보기', waiting: '{n}개 확인 필요', toFlows: '흐름으로 돌아가기',
+  yours: '내 흐름',
+  mActivity: '활동', mReport: '보고서', mSetup: '설정', menu: '더 보기', waiting: '{n}개 확인 필요', toFlows: '흐름으로 돌아가기',
+  past: '지난 채팅', newChat: '새 채팅', today: '오늘', yesterday: '어제', earlier: '이전', noChats: 'Zap과 나눈 채팅이 여기에 표시됩니다.', delChat: '이 채팅을 삭제할까요? 켜 둔 흐름은 그대로 작동합니다.', talkPh: '답하거나 바꾸고 싶은 점을 말해 주세요',
+  edit: '수정', replaced: '새 버전으로 바뀜', doIt: '적용', applied: '적용됨', noAnswer: 'Zap이 답하지 못했습니다. 다시 시도해 주세요.', postsSoon: 'Zap이 게시물을 쓰고 있습니다. 1분쯤 뒤 여기에 표시됩니다.',
+  stThink: '생각하는 중', stNumbers: '수치를 읽는 중', stCalendar: '캘린더를 보는 중', stSetup: '계정을 확인하는 중', stPosts: '게시물을 준비하는 중',
+  setPosts: '게시물', setReplies: '답글과 메시지', askMe: '먼저 물어보기', autopilot: '자동 실행', pauseZap: 'Zap 일시중지', resumeZap: 'Zap 다시 시작',
 };
 
 const zh: Record<string, string> = {
@@ -194,10 +218,14 @@ const zh: Record<string, string> = {
   tabFlows: '自动回复', tabAi: 'AI 回复', tabLog: '记录', new: '新自动回复', repliesOn: '回复已开',
   empty: '同样的问题，只回答一次。', emptySub: '选关键词，写回复，Sosial 日夜替你回答。', orStart: '或从示例开始',
   logEmpty: '还没有记录。每条回复都会显示在这里。', logAll: '全部', logSent: '已发送', logNot: '未发送',
-  zapAsk: '想让 Zap 做什么？', zapPh: '有人在我最新的帖子评论“价格”时，回复并把价目表私信给他', build: '生成', building: 'Zap 正在搭建流程',
+  zapAsk: '想让 Zap 做什么？', zapPh: '有人在我最新的帖子评论“价格”时，回复并把价目表私信给他', building: 'Zap 正在搭建流程',
   ex1: '有人评论“价格”时，回复并私信我的价目表', ex2: '有人问“在哪里”，回复我们的地址', ex3: '有人私信“你好”，打招呼并问需要什么', ex4: '在最新帖子里，把链接发给评论“链接”的人',
-  yours: '你的流程', change: '让 Zap 修改', changePh: '回复短一点', apply: '修改', of: '第 {n} 个，共 {total} 个',
-  mChat: '和 Zap 聊天', mActivity: '动态', mReport: '报告', mSetup: '设置', menu: '更多', waiting: '{n} 个等你处理', toFlows: '返回流程',
+  yours: '你的流程',
+  mActivity: '动态', mReport: '报告', mSetup: '设置', menu: '更多', waiting: '{n} 个等你处理', toFlows: '返回流程',
+  past: '历史聊天', newChat: '新聊天', today: '今天', yesterday: '昨天', earlier: '更早', noChats: '你和 Zap 的聊天会显示在这里。', delChat: '删除这个聊天？已开启的流程会继续运行。', talkPh: '回复，或说说要改什么',
+  edit: '编辑', replaced: '已被替换', doIt: '应用', applied: '已应用', noAnswer: 'Zap 没能回答，请再试一次。', postsSoon: 'Zap 正在写你的帖子，大约一分钟后显示在这里。',
+  stThink: '正在思考', stNumbers: '正在查看你的数据', stCalendar: '正在查看你的日历', stSetup: '正在检查你的账号', stPosts: '正在准备你的帖子',
+  setPosts: '帖子', setReplies: '回复和私信', askMe: '先问我', autopilot: '自动处理', pauseZap: '暂停 Zap', resumeZap: '恢复 Zap',
 };
 
 const ms: Record<string, string> = {
@@ -222,10 +250,14 @@ const ms: Record<string, string> = {
   tabFlows: 'Balasan auto', tabAi: 'Balasan AI', tabLog: 'Sejarah', new: 'Balasan auto baru', repliesOn: 'Balasan hidup',
   empty: 'Jawab soalan yang sama sekali saja.', emptySub: 'Pilih perkataan. Tulis balasan. Sosial jawab untuk anda, siang dan malam.', orStart: 'Atau mula dengan contoh ini',
   logEmpty: 'Belum ada. Setiap balasan akan muncul di sini.', logAll: 'Semua', logSent: 'Dihantar', logNot: 'Tak dihantar',
-  zapAsk: 'Nak Zap buat apa?', zapPh: 'Bila orang komen “harga” pada post terbaru saya, balas dan mesej senarai harga', build: 'Bina', building: 'Zap sedang bina aliran anda',
+  zapAsk: 'Nak Zap buat apa?', zapPh: 'Bila orang komen “harga” pada post terbaru saya, balas dan mesej senarai harga', building: 'Zap sedang bina aliran anda',
   ex1: 'Bila orang komen “harga”, balas dan mesej senarai harga saya', ex2: 'Balas “dekat mana?” dengan alamat kami', ex3: 'Bila orang mesej “hai”, sapa dan tanya apa yang diperlukan', ex4: 'Pada post terbaru, hantar link kepada yang komen “link”',
-  yours: 'Aliran anda', change: 'Minta Zap ubah sesuatu', changePh: 'Pendekkan balasan', apply: 'Ubah', of: '{n} daripada {total}',
-  mChat: 'Sembang dengan Zap', mActivity: 'Aktiviti', mReport: 'Laporan', mSetup: 'Tetapan', menu: 'Lagi', waiting: '{n} menunggu anda', toFlows: 'Kembali ke aliran',
+  yours: 'Aliran anda',
+  mActivity: 'Aktiviti', mReport: 'Laporan', mSetup: 'Tetapan', menu: 'Lagi', waiting: '{n} menunggu anda', toFlows: 'Kembali ke aliran',
+  past: 'Sembang lalu', newChat: 'Sembang baharu', today: 'Hari ini', yesterday: 'Semalam', earlier: 'Sebelum ini', noChats: 'Sembang anda dengan Zap muncul di sini.', delChat: 'Padam sembang ini? Aliran yang sudah dihidupkan kekal hidup.', talkPh: 'Jawab, atau minta perubahan',
+  edit: 'Edit', replaced: 'Diganti', doIt: 'Guna', applied: 'Sudah diguna', noAnswer: 'Zap tidak dapat menjawab. Cuba lagi.', postsSoon: 'Zap sedang menulis hantaran anda. Ia muncul di sini dalam kira-kira seminit.',
+  stThink: 'Sedang berfikir', stNumbers: 'Membaca angka anda', stCalendar: 'Melihat kalendar anda', stSetup: 'Menyemak akaun anda', stPosts: 'Memulakan hantaran anda',
+  setPosts: 'Hantaran', setReplies: 'Balasan dan mesej', askMe: 'Tanya saya dahulu', autopilot: 'Autopilot', pauseZap: 'Jeda Zap', resumeZap: 'Sambung Zap',
 };
 
 const id: Record<string, string> = {
@@ -250,10 +282,14 @@ const id: Record<string, string> = {
   tabFlows: 'Balasan otomatis', tabLog: 'Riwayat', new: 'Balasan otomatis baru', repliesOn: 'Balasan aktif',
   empty: 'Jawab pertanyaan yang sama cukup sekali.', emptySub: 'Pilih kata. Tulis balasan. Sosial menjawab untuk Anda, siang dan malam.', orStart: 'Atau mulai dari contoh ini',
   logEmpty: 'Belum ada. Setiap balasan muncul di sini.', logSent: 'Terkirim', logNot: 'Tidak terkirim',
-  zapAsk: 'Zap harus melakukan apa?', zapPh: 'Saat ada yang komentar “harga” di postingan terbaru saya, balas dan kirim daftar harga', build: 'Buat', building: 'Zap sedang membuat alur Anda',
+  zapAsk: 'Zap harus melakukan apa?', zapPh: 'Saat ada yang komentar “harga” di postingan terbaru saya, balas dan kirim daftar harga', building: 'Zap sedang membuat alur Anda',
   ex1: 'Saat ada yang komentar “harga”, balas dan kirim daftar harga lewat pesan', ex2: 'Balas “lokasinya di mana?” dengan alamat kami', ex3: 'Saat ada yang mengirim “halo”, sapa dan tanya kebutuhannya', ex4: 'Di postingan terbaru, kirim link ke yang komentar “link”',
-  yours: 'Alur Anda', change: 'Minta Zap mengubah sesuatu', changePh: 'Buat balasannya lebih pendek', of: '{n} dari {total}',
-  mChat: 'Ngobrol dengan Zap', mActivity: 'Aktivitas', mSetup: 'Pengaturan', menu: 'Lainnya', waiting: '{n} menunggu Anda', toFlows: 'Kembali ke alur',
+  yours: 'Alur Anda',
+  mActivity: 'Aktivitas', mSetup: 'Pengaturan', menu: 'Lainnya', waiting: '{n} menunggu Anda', toFlows: 'Kembali ke alur',
+  past: 'Obrolan sebelumnya', newChat: 'Obrolan baru', today: 'Hari ini', yesterday: 'Kemarin', earlier: 'Lebih lama', noChats: 'Obrolan Anda dengan Zap muncul di sini.', delChat: 'Hapus obrolan ini? Alur yang sudah aktif tetap aktif.', talkPh: 'Jawab, atau minta perubahan',
+  edit: 'Edit', replaced: 'Diganti', doIt: 'Terapkan', applied: 'Diterapkan', noAnswer: 'Zap tidak bisa menjawab. Coba lagi.', postsSoon: 'Zap sedang menulis postingan Anda. Muncul di sini sekitar semenit lagi.',
+  stThink: 'Sedang berpikir', stNumbers: 'Membaca angka Anda', stCalendar: 'Melihat kalender Anda', stSetup: 'Memeriksa akun Anda', stPosts: 'Menyiapkan postingan Anda',
+  setPosts: 'Postingan', setReplies: 'Balasan dan pesan', askMe: 'Tanya saya dulu', autopilot: 'Autopilot', pauseZap: 'Jeda Zap', resumeZap: 'Lanjutkan Zap',
 };
 
 const th: Record<string, string> = {
@@ -278,10 +314,14 @@ const th: Record<string, string> = {
   tabFlows: 'ตอบอัตโนมัติ', tabAi: 'AI ตอบ', tabLog: 'ประวัติ', new: 'สร้างการตอบใหม่', repliesOn: 'เปิดการตอบ',
   empty: 'คำถามเดิม ตอบแค่ครั้งเดียว', emptySub: 'เลือกคำ เขียนคำตอบ แล้ว Sosial จะตอบแทนคุณทั้งวันทั้งคืน', orStart: 'หรือเริ่มจากตัวอย่าง',
   logEmpty: 'ยังไม่มีอะไร ทุกคำตอบจะอยู่ที่นี่', logAll: 'ทั้งหมด', logSent: 'ส่งแล้ว', logNot: 'ไม่ได้ส่ง',
-  zapAsk: 'อยากให้ Zap ทำอะไร', zapPh: 'เมื่อมีคนคอมเมนต์ “ราคา” ในโพสต์ล่าสุด ให้ตอบและส่งรายการราคาทางข้อความ', build: 'สร้าง', building: 'Zap กำลังสร้างโฟลว์ของคุณ',
+  zapAsk: 'อยากให้ Zap ทำอะไร', zapPh: 'เมื่อมีคนคอมเมนต์ “ราคา” ในโพสต์ล่าสุด ให้ตอบและส่งรายการราคาทางข้อความ', building: 'Zap กำลังสร้างโฟลว์ของคุณ',
   ex1: 'เมื่อมีคนคอมเมนต์ “ราคา” ให้ตอบและส่งรายการราคาทางข้อความ', ex2: 'ตอบ “อยู่ที่ไหน” ด้วยที่อยู่ของเรา', ex3: 'เมื่อมีคนทัก “สวัสดี” ให้ทักทายและถามว่าต้องการอะไร', ex4: 'ในโพสต์ล่าสุด ส่งลิงก์ให้คนที่คอมเมนต์ “ลิงก์”',
-  yours: 'โฟลว์ของคุณ', change: 'ขอให้ Zap แก้ไข', changePh: 'ทำให้คำตอบสั้นลง', apply: 'แก้ไข', of: '{n} จาก {total}',
-  mChat: 'คุยกับ Zap', mActivity: 'กิจกรรม', mReport: 'รายงาน', mSetup: 'ตั้งค่า', menu: 'เพิ่มเติม', waiting: 'รอคุณ {n} รายการ', toFlows: 'กลับไปที่โฟลว์',
+  yours: 'โฟลว์ของคุณ',
+  mActivity: 'กิจกรรม', mReport: 'รายงาน', mSetup: 'ตั้งค่า', menu: 'เพิ่มเติม', waiting: 'รอคุณ {n} รายการ', toFlows: 'กลับไปที่โฟลว์',
+  past: 'แชทที่ผ่านมา', newChat: 'แชทใหม่', today: 'วันนี้', yesterday: 'เมื่อวาน', earlier: 'ก่อนหน้านี้', noChats: 'แชทของคุณกับ Zap จะแสดงที่นี่', delChat: 'ลบแชทนี้ไหม โฟลว์ที่เปิดไว้จะยังทำงานต่อ', talkPh: 'ตอบ หรือบอกสิ่งที่อยากแก้',
+  edit: 'แก้ไข', replaced: 'ถูกแทนที่แล้ว', doIt: 'ใช้', applied: 'ใช้แล้ว', noAnswer: 'Zap ตอบไม่ได้ ลองอีกครั้ง', postsSoon: 'Zap กำลังเขียนโพสต์ให้คุณ จะแสดงที่นี่ในราวหนึ่งนาที',
+  stThink: 'กำลังคิด', stNumbers: 'กำลังอ่านตัวเลขของคุณ', stCalendar: 'กำลังดูปฏิทินของคุณ', stSetup: 'กำลังตรวจบัญชีของคุณ', stPosts: 'กำลังเริ่มโพสต์ของคุณ',
+  setPosts: 'โพสต์', setReplies: 'การตอบกลับและข้อความ', askMe: 'ถามฉันก่อน', autopilot: 'ทำงานอัตโนมัติ', pauseZap: 'พัก Zap', resumeZap: 'ให้ Zap ทำงานต่อ',
 };
 
 const vi: Record<string, string> = {
@@ -306,10 +346,14 @@ const vi: Record<string, string> = {
   tabFlows: 'Trả lời tự động', tabAi: 'AI trả lời', tabLog: 'Lịch sử', new: 'Tạo trả lời mới', repliesOn: 'Đang trả lời',
   empty: 'Cùng một câu hỏi, chỉ trả lời một lần.', emptySub: 'Chọn từ. Viết câu trả lời. Sosial trả lời thay bạn, ngày và đêm.', orStart: 'Hoặc bắt đầu từ mẫu',
   logEmpty: 'Chưa có gì. Mọi câu trả lời sẽ hiện ở đây.', logAll: 'Tất cả', logSent: 'Đã gửi', logNot: 'Không gửi',
-  zapAsk: 'Bạn muốn Zap làm gì?', zapPh: 'Khi ai đó bình luận “giá” ở bài mới nhất, trả lời và nhắn bảng giá cho họ', build: 'Tạo', building: 'Zap đang tạo luồng cho bạn',
+  zapAsk: 'Bạn muốn Zap làm gì?', zapPh: 'Khi ai đó bình luận “giá” ở bài mới nhất, trả lời và nhắn bảng giá cho họ', building: 'Zap đang tạo luồng cho bạn',
   ex1: 'Khi ai đó bình luận “giá”, trả lời và nhắn bảng giá của tôi', ex2: 'Trả lời “ở đâu?” bằng địa chỉ của chúng tôi', ex3: 'Khi ai đó nhắn “chào”, chào lại và hỏi họ cần gì', ex4: 'Ở bài mới nhất, gửi link cho người bình luận “link”',
-  yours: 'Luồng của bạn', change: 'Nhờ Zap sửa', changePh: 'Viết câu trả lời ngắn hơn', apply: 'Sửa', of: '{n} trên {total}',
-  mChat: 'Trò chuyện với Zap', mActivity: 'Hoạt động', mReport: 'Báo cáo', mSetup: 'Cài đặt', menu: 'Thêm', waiting: '{n} đang chờ bạn', toFlows: 'Về danh sách luồng',
+  yours: 'Luồng của bạn',
+  mActivity: 'Hoạt động', mReport: 'Báo cáo', mSetup: 'Cài đặt', menu: 'Thêm', waiting: '{n} đang chờ bạn', toFlows: 'Về danh sách luồng',
+  past: 'Cuộc trò chuyện cũ', newChat: 'Cuộc trò chuyện mới', today: 'Hôm nay', yesterday: 'Hôm qua', earlier: 'Trước đó', noChats: 'Các cuộc trò chuyện với Zap sẽ hiện ở đây.', delChat: 'Xóa cuộc trò chuyện này? Các luồng đã bật vẫn chạy.', talkPh: 'Trả lời, hoặc nhờ sửa',
+  edit: 'Sửa', replaced: 'Đã được thay thế', doIt: 'Áp dụng', applied: 'Đã áp dụng', noAnswer: 'Zap không trả lời được. Hãy thử lại.', postsSoon: 'Zap đang viết bài cho bạn. Bài sẽ hiện ở đây sau khoảng một phút.',
+  stThink: 'Đang suy nghĩ', stNumbers: 'Đang đọc số liệu của bạn', stCalendar: 'Đang xem lịch của bạn', stSetup: 'Đang kiểm tra tài khoản của bạn', stPosts: 'Đang bắt đầu viết bài',
+  setPosts: 'Bài đăng', setReplies: 'Trả lời và tin nhắn', askMe: 'Hỏi tôi trước', autopilot: 'Tự động', pauseZap: 'Tạm dừng Zap', resumeZap: 'Tiếp tục Zap',
 };
 
 export const flowMessages: Record<Locale, Record<string, string>> = { en, es, fr, de, ja, ko, zh, ms, id, th, vi };
